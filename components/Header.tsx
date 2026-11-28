@@ -7,6 +7,7 @@ import {
 	Globe2,
 	GraduationCap,
 	Menu as HamburgerIcon,
+	LayoutDashboard,
 	Settings,
 	Wallet2,
 	WalletCards,
@@ -168,7 +169,7 @@ export default function Header({
 
 							<div className="p-5 border-b border-t-border-subtle flex items-center gap-3 bg-black/5 dark:bg-white/5">
 								<Link
-									href="/"
+									href={isDemoMode ? "/demo" : "/"}
 									onClick={() => setIsMobileOpen(false)}
 									className="flex items-center gap-3 group hover:cursor-pointer"
 								>
@@ -200,22 +201,54 @@ export default function Header({
 							</div>
 
 							<div className="flex-1 flex flex-col p-4 space-y-1.5 overflow-y-auto">
+								{/* Top-level Global Overview entry (hidden in demo mode to avoid duplicate /demo link) */}
+								{!isDemoMode && (
+									<Link
+										href="/"
+										onClick={() => setIsMobileOpen(false)}
+										className={cn(
+											"flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-bold tracking-wide transition-all",
+											pathname === "/"
+												? "bg-theme-soft text-theme-primary"
+												: "hover:bg-black/5 dark:hover:bg-white/5 text-t-text-secondary hover:text-t-text-primary",
+										)}
+									>
+										<LayoutDashboard
+											className={cn(
+												"w-5 h-5",
+												pathname === "/"
+													? "text-theme-primary"
+													: "text-t-text-tertiary",
+											)}
+										/>
+										<span>Przegląd</span>
+									</Link>
+								)}
+
 								{NAV_ITEMS.map((item) => {
+									const isDashboardItem = item.href === "/dashboard";
 									const isActive = isDemoMode
-										? item.href === "/dashboard"
+										? isDashboardItem
 											? pathname === "/demo"
 											: pathname.startsWith(`/demo${item.href}`)
-										: pathname.startsWith(item.href);
+										: isDashboardItem
+											? pathname.startsWith("/dashboard") &&
+												!pathname.includes("/settings")
+											: pathname.startsWith(item.href);
 
 									let finalHref = item.href;
 									if (isDemoMode) {
-										if (item.href === "/dashboard") finalHref = "/demo";
+										if (isDashboardItem) finalHref = "/demo";
 										if (item.href === "/portfolios")
 											finalHref = "/demo/portfolios";
 										if (item.href === "/planner") finalHref = "/demo/planner";
 										if (strategy) finalHref += `?s=${strategy}`;
 									} else if (rawId) {
-										finalHref += `?portfolioId=${rawId}`;
+										if (isDashboardItem) {
+											finalHref = `/dashboard/${rawId}`;
+										} else {
+											finalHref += `?portfolioId=${rawId}`;
+										}
 									}
 
 									return (
@@ -255,7 +288,12 @@ export default function Header({
 									<Link
 										href={`/dashboard/${rawId}/settings`}
 										onClick={() => setIsMobileOpen(false)}
-										className="flex items-center gap-3 p-2 rounded-xl text-t-text-tertiary hover:text-t-text-primary hover:bg-black/10 dark:hover:bg-white/10 transition-colors font-bold text-sm tracking-wide"
+										className={cn(
+											"flex items-center gap-3 p-2 rounded-xl transition-colors font-bold text-sm tracking-wide",
+											pathname.startsWith(`/dashboard/${rawId}/settings`)
+												? "bg-theme-soft text-theme-primary"
+												: "text-t-text-tertiary hover:text-t-text-primary hover:bg-black/10 dark:hover:bg-white/10",
+										)}
 									>
 										<Wrench className="w-5 h-5" />
 										<span>Narzędzia Portfela</span>
@@ -263,9 +301,19 @@ export default function Header({
 								)}
 
 								<Link
-									href="/settings"
+									href={
+										rawId && !isDemoMode
+											? `/settings?portfolioId=${rawId}`
+											: "/settings"
+									}
 									onClick={() => setIsMobileOpen(false)}
-									className="flex items-center gap-3 p-2 rounded-xl text-t-text-tertiary hover:text-t-text-primary hover:bg-black/10 dark:hover:bg-white/10 transition-colors font-bold text-sm tracking-wide"
+									className={cn(
+										"flex items-center gap-3 p-2 rounded-xl transition-colors font-bold text-sm tracking-wide",
+										pathname.startsWith("/settings")
+											? "bg-theme-soft text-theme-primary"
+											: "text-t-text-tertiary hover:text-t-text-primary hover:bg-black/10 dark:hover:bg-white/10",
+										isDemoMode && "opacity-30 pointer-events-none",
+									)}
 								>
 									<Settings className="w-5 h-5" />
 									<span>Ustawienia Systemu</span>
@@ -278,7 +326,7 @@ export default function Header({
 									<div className="flex items-center gap-2">
 										<ModeToggle />
 
-										{/* EN: Mobile currency selector */}
+										{/* Mobile currency selector */}
 										<Select
 											value={currency}
 											onValueChange={(val) => setCurrency(val)}
@@ -314,7 +362,6 @@ export default function Header({
 						</SheetContent>
 					</Sheet>
 				</div>
-
 				{/* KONTEKSTOWY SELEKTOR PORTFELA */}
 				<div className=" md:w-full">
 					{isGlobalPage ? (

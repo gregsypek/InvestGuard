@@ -429,9 +429,7 @@ export function UserDashboard(props: UserDashboardProps) {
 						</SectionLayout>
 					);
 				})()}
-			{/* =========================================
-                 RADAR RYNKOWY (Z KARTAMI KLIKALNYMI)       
-            ========================================= */}
+
 			{/* =========================================
                  MARKET RADAR (MONOCHROME / INSTITUTIONAL)
             ========================================= */}

@@ -1,21 +1,19 @@
 "use client";
 
-import { ArrowUpRight, TrendingDown, TrendingUp } from "lucide-react";
 import React, { useId } from "react";
 
+import { ArrowUpRight } from "lucide-react";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
 
 /* =========================================
-   SPARKLINE (line + gradient area fill)
+   SPARKLINE (monochrome line + subtle fill)
    ========================================= */
 function Sparkline({
 	data,
-	isPositive,
 	className,
 }: {
 	data: number[];
-	isPositive: boolean;
 	className?: string;
 }) {
 	const gradientId = `spark-${useId().replace(/:/g, "")}`;
@@ -46,15 +44,14 @@ function Sparkline({
 			viewBox={`0 0 ${W} ${H}`}
 			preserveAspectRatio="none"
 			className={cn(
-				"w-full h-10 overflow-visible",
-				isPositive ? "text-gain" : "text-loss",
+				"w-full h-10 overflow-visible text-t-text-tertiary",
 				className,
 			)}
 			aria-hidden="true"
 		>
 			<defs>
 				<linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-					<stop offset="0%" stopColor="currentColor" stopOpacity="0.28" />
+					<stop offset="0%" stopColor="currentColor" stopOpacity="0.14" />
 					<stop offset="100%" stopColor="currentColor" stopOpacity="0" />
 				</linearGradient>
 			</defs>
@@ -63,7 +60,7 @@ function Sparkline({
 				d={line}
 				fill="none"
 				stroke="currentColor"
-				strokeWidth="1.75"
+				strokeWidth="1.5"
 				strokeLinecap="round"
 				strokeLinejoin="round"
 				vectorEffect="non-scaling-stroke"
@@ -148,7 +145,7 @@ function AssetLogo({
 	return (
 		<div
 			className={cn(
-				"shrink-0 w-8 h-8 rounded-full bg-t-bg-sticky border border-t-border flex items-center justify-center overflow-hidden p-1.5 shadow-sm",
+				"shrink-0 w-8 h-8 rounded-full bg-t-bg-sticky border border-t-border flex items-center justify-center overflow-hidden p-1.5",
 				className,
 			)}
 		>
@@ -195,7 +192,6 @@ export function PremiumMarketCard({
 	historyData?: number[];
 	variant?: "index" | "asset";
 }) {
-	const isPositive = change >= 0;
 	const resolvedVariant =
 		variant ?? (historyData && historyData.length > 1 ? "index" : "asset");
 	const { cleanName, isETF } = formatAssetName(
@@ -203,11 +199,16 @@ export function PremiumMarketCard({
 		resolvedVariant === "index",
 	);
 
-	const TrendIcon = isPositive ? TrendingUp : TrendingDown;
-	const formattedChange = `${isPositive ? "+" : ""}${change.toFixed(2)}%`;
+	const formattedChange = `${change > 0 ? "+" : ""}${change.toFixed(2)}%`;
+	const changeColorClass =
+		change > 0
+			? "text-gain"
+			: change < 0
+				? "text-loss"
+				: "text-t-text-tertiary";
 
 	const cardBase =
-		"group-hover:border-theme-border group-hover:shadow-lg group-hover:-translate-y-0.5 transition-all duration-300";
+		"border-t-text-tertiary/50 bg-t-bg-base/80 group-hover:border-t-text-tertiary/50 group-hover:bg-t-bg-panel transition-colors duration-200";
 
 	const subtitleText = [ticker, sessionLabel].filter(Boolean).join(" • ");
 
@@ -216,21 +217,12 @@ export function PremiumMarketCard({
 		return (
 			<div
 				className={cn(
-					"relative flex flex-col gap-3 w-full min-w-0 overflow-hidden rounded-2xl border border-t-border bg-t-bg-panel p-3 sm:p-4",
+					"relative flex flex-col gap-3 w-full min-w-0 overflow-hidden rounded-2xl border border-t-border bg-t-bg-panel p-3.5 sm:p-4",
 					cardBase,
 				)}
 			>
-				<div
-					className={cn(
-						"pointer-events-none absolute -top-12 -right-12 w-32 h-32 rounded-full blur-3xl transition-colors duration-500",
-						isPositive
-							? "bg-gain/10 group-hover:bg-gain/20"
-							: "bg-loss/10 group-hover:bg-loss/20",
-					)}
-				/>
-
 				{/* Header */}
-				<div className="relative flex items-center gap-2.5 min-w-0">
+				<div className="flex items-center gap-2.5 min-w-0">
 					<AssetLogo logo={logo} name={name} />
 					<div className="flex flex-col min-w-0 flex-1">
 						<p
@@ -245,32 +237,22 @@ export function PremiumMarketCard({
 							</p>
 						)}
 					</div>
-					<ArrowUpRight className="w-4 h-4 shrink-0 text-t-text-tertiary opacity-0 -translate-x-1 translate-y-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:translate-y-0 transition-all duration-300" />
+					<ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-t-text-tertiary opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
 				</div>
 
 				{/* Change % + Current Quote */}
-				<div className="relative flex items-baseline justify-between gap-2">
-					<div className="flex items-center gap-2">
-						<p
-							className={cn(
-								"font-mono num text-xl sm:text-2xl font-semibold tracking-tight",
-								isPositive ? "text-gain" : "text-loss",
-							)}
-						>
-							{formattedChange}
-						</p>
-						<span
-							className={cn(
-								"flex items-center justify-center w-5 h-5 rounded-md",
-								isPositive ? "bg-gain/10 text-gain" : "bg-loss/10 text-loss",
-							)}
-						>
-							<TrendIcon className="w-3 h-3" />
-						</span>
-					</div>
+				<div className="flex items-baseline justify-between gap-2">
+					<p
+						className={cn(
+							"font-mono num text-xl sm:text-2xl font-semibold tracking-tight",
+							changeColorClass,
+						)}
+					>
+						{formattedChange}
+					</p>
 
 					{price != null && price > 0 && (
-						<span className="font-mono num text-xs sm:text-sm font-semibold text-t-text-secondary truncate">
+						<span className="font-mono num text-xs sm:text-sm font-medium text-t-text-secondary truncate">
 							{formatMarketPrice(price, currency)}
 						</span>
 					)}
@@ -280,12 +262,12 @@ export function PremiumMarketCard({
 				{historyData && historyData.length > 1 && (
 					<div className="relative -mx-1 mt-auto">
 						{sparklineRangeLabel && (
-							<span className="pointer-events-none absolute top-0 right-1 z-10 px-1.5 py-0.5 rounded bg-t-bg-panel/85 backdrop-blur-xs border border-t-border-subtle text-[8px] font-bold uppercase tracking-wider text-t-text-tertiary">
+							<span className="pointer-events-none absolute top-0 right-1 z-10 px-1.5 py-0.5 rounded bg-t-bg-panel/90 border border-t-border-subtle text-[8px] font-mono font-semibold uppercase tracking-wider text-t-text-tertiary">
 								{sparklineRangeLabel}
 							</span>
 						)}
-						<div className="opacity-65">
-							<Sparkline data={historyData} isPositive={isPositive} />
+						<div className="opacity-60">
+							<Sparkline data={historyData} />
 						</div>
 					</div>
 				)}
@@ -314,7 +296,7 @@ export function PremiumMarketCard({
 							{cleanName}
 						</p>
 						{isETF && (
-							<span className="shrink-0 px-1 rounded bg-theme-soft border border-theme-border text-[7px] font-bold uppercase text-theme-primary tracking-widest hidden xs:inline-block">
+							<span className="shrink-0 px-1 rounded bg-t-bg-sticky border border-t-border-subtle text-[7px] font-bold uppercase text-t-text-tertiary tracking-widest hidden xs:inline-block">
 								ETF
 							</span>
 						)}
@@ -328,25 +310,15 @@ export function PremiumMarketCard({
 			</div>
 
 			{/* Change % + Unit Price */}
-			<div className="flex items-center justify-between gap-2">
-				<div className="flex items-center gap-1.5">
-					<p
-						className={cn(
-							"font-mono num text-sm font-semibold tracking-tight",
-							isPositive ? "text-gain" : "text-loss",
-						)}
-					>
-						{formattedChange}
-					</p>
-					<span
-						className={cn(
-							"flex items-center justify-center w-5 h-5 rounded-md",
-							isPositive ? "bg-gain/10 text-gain" : "bg-loss/10 text-loss",
-						)}
-					>
-						<TrendIcon className="w-3 h-3" />
-					</span>
-				</div>
+			<div className="flex items-baseline justify-between gap-2">
+				<p
+					className={cn(
+						"font-mono num text-sm font-semibold tracking-tight",
+						changeColorClass,
+					)}
+				>
+					{formattedChange}
+				</p>
 
 				{price != null && price > 0 && (
 					<span className="font-mono num text-xs font-medium text-t-text-secondary truncate">
@@ -355,29 +327,22 @@ export function PremiumMarketCard({
 				)}
 			</div>
 
-			{/* Mini-sparkline with Range Tag (or fallback bar when no history yet) */}
+			{/* Mini-sparkline with Range Tag (or neutral fallback bar) */}
 			{historyData && historyData.length > 1 ? (
 				<div className="relative -mx-1 mt-auto">
 					{sparklineRangeLabel && (
-						<span className="pointer-events-none absolute -top-0.5 right-1 z-10 px-1 py-0.2 rounded bg-t-bg-panel/85 backdrop-blur-xs border border-t-border-subtle text-[8px] font-bold uppercase tracking-wider text-t-text-tertiary">
+						<span className="pointer-events-none absolute -top-0.5 right-1 z-10 px-1 py-0.2 rounded bg-t-bg-panel/90 border border-t-border-subtle text-[8px] font-mono font-semibold uppercase tracking-wider text-t-text-tertiary">
 							{sparklineRangeLabel}
 						</span>
 					)}
-					<div className="opacity-70">
-						<Sparkline
-							data={historyData}
-							isPositive={isPositive}
-							className="h-5"
-						/>
+					<div className="opacity-60">
+						<Sparkline data={historyData} className="h-5" />
 					</div>
 				</div>
 			) : (
-				<div className="h-0.5 w-full rounded-full bg-t-border overflow-hidden">
+				<div className="h-0.5 w-full rounded-full bg-t-border-subtle overflow-hidden">
 					<div
-						className={cn(
-							"h-full rounded-full transition-all duration-700 opacity-60",
-							isPositive ? "bg-gain" : "bg-loss",
-						)}
+						className="h-full rounded-full bg-t-text-tertiary/40 transition-all duration-500"
 						style={{ width: `${Math.max(meterWidth, 4)}%` }}
 					/>
 				</div>

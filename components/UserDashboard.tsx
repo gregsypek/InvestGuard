@@ -409,7 +409,7 @@ export function UserDashboard(props: UserDashboardProps) {
 											<div className="flex items-center gap-2 pt-3 border-t border-t-border-subtle">
 												<Link
 													href={`/dashboard/${portfolio.id}?from=overview`}
-													className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-theme-soft hover:bg-theme-primary text-theme-primary hover:text-white border border-theme-border hover:border-transparent text-[10px] font-bold uppercase tracking-widest transition-all"
+													className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl  hover:bg-theme-primary  hover:text-white border border-theme-border hover:border-transparent text-[10px] font-bold uppercase tracking-widest transition-all"
 												>
 													<span>Otwórz portfel</span>
 												</Link>
@@ -432,6 +432,9 @@ export function UserDashboard(props: UserDashboardProps) {
 			{/* =========================================
                  RADAR RYNKOWY (Z KARTAMI KLIKALNYMI)       
             ========================================= */}
+			{/* =========================================
+                 MARKET RADAR (MONOCHROME / INSTITUTIONAL)
+            ========================================= */}
 			<SectionLayout
 				title="Radar Rynkowy"
 				titleIcon={Activity}
@@ -453,7 +456,7 @@ export function UserDashboard(props: UserDashboardProps) {
 								disabled={isRefreshing || isRateLimited}
 								title={tooltipText}
 								className={cn(
-									"flex-1 sm:flex-none flex justify-center items-center gap-1.5 px-3 h-9 sm:h-10 rounded-xl sm:rounded-2xl bg-theme-soft text-theme-primary border border-theme-border hover:bg-theme-primary/20 text-[10px] font-bold uppercase tracking-widest transition-colors w-full sm:w-auto shadow-sm",
+									"flex-1 sm:flex-none flex justify-center items-center gap-1.5 px-3 h-9 sm:h-10 rounded-xl bg-t-bg-base text-t-text-secondary border border-t-border hover:text-t-text-primary hover:bg-t-hover text-[10px] font-bold uppercase tracking-widest transition-colors w-full sm:w-auto shadow-xs",
 									(isRefreshing || isRateLimited) &&
 										"opacity-50 cursor-not-allowed",
 								)}
@@ -478,22 +481,22 @@ export function UserDashboard(props: UserDashboardProps) {
 				}
 			>
 				<div className="flex flex-col gap-5 lg:gap-6">
-					{/* ---------- PODSUMOWANIE DNIA ---------- */}
+					{/* ---------- DAILY SUMMARY BAR ---------- */}
 					{radarTotal > 0 && (
 						<div className="grid grid-cols-1 sm:grid-cols-3 sm:divide-x divide-y sm:divide-y-0 divide-t-border-subtle rounded-2xl border border-t-border bg-t-bg-panel overflow-hidden">
-							<div className="p-3 sm:p-4 flex flex-col gap-2.5">
+							<div className="p-3.5 sm:p-4 flex flex-col gap-2.5">
 								<div className="flex items-baseline justify-between gap-2">
-									<span className="text-xs font-semibold text-t-text-primary">
+									<span className="text-xs font-semibold text-t-text-secondary">
 										Nastroje w portfelu
 									</span>
-									<span className="text-[10px] font-medium text-t-text-tertiary num">
+									<span className="text-[10px] font-mono text-t-text-tertiary num">
 										{radarTotal} walorów
 									</span>
 								</div>
-								<div className="flex h-1.5 w-full overflow-hidden opacity-60 rounded-full bg-t-border gap-px">
+								<div className="flex h-1 w-full overflow-hidden rounded-full bg-t-border-subtle gap-px">
 									{radarAdvancing > 0 && (
 										<div
-											className="h-full bg-gain transition-all duration-700"
+											className="h-full bg-gain/75 transition-all duration-700"
 											style={{
 												width: `${(radarAdvancing / radarTotal) * 100}%`,
 											}}
@@ -501,39 +504,41 @@ export function UserDashboard(props: UserDashboardProps) {
 									)}
 									{radarDeclining > 0 && (
 										<div
-											className="h-full bg-loss transition-all duration-700"
+											className="h-full bg-loss/75 transition-all duration-700"
 											style={{
 												width: `${(radarDeclining / radarTotal) * 100}%`,
 											}}
 										/>
 									)}
 								</div>
-								<div className="flex items-center gap-4 text-[11px] font-medium num">
-									<span className="flex items-center gap-1.5 text-gain">
-										<TrendingUp className="w-3.5 h-3.5" />
+								<div className="flex items-center gap-4 text-[11px] font-medium text-t-text-secondary num">
+									<span className="flex items-center gap-1.5">
+										<span className="w-1.5 h-1.5 rounded-full bg-gain/80" />
 										{radarAdvancing} rośnie
 									</span>
-									<span className="flex items-center gap-1.5 text-loss">
-										<TrendingDown className="w-3.5 h-3.5" />
+									<span className="flex items-center gap-1.5">
+										<span className="w-1.5 h-1.5 rounded-full bg-loss/80" />
 										{radarDeclining} spada
 									</span>
 								</div>
 							</div>
-							<div className="p-3 sm:p-4 flex flex-col gap-1">
-								<span className="text-xs font-semibold text-t-text-secondary">
+
+							<div className="p-3.5 sm:p-4 flex flex-col justify-between gap-1">
+								<span className="text-xs font-semibold text-t-text-tertiary">
 									Najmocniejszy dziś
 								</span>
 								<div className="flex items-baseline justify-between gap-2 min-w-0">
 									<span className="text-sm font-semibold text-t-text-primary truncate">
 										{radarBest?.ticker ?? radarBest?.name}
 									</span>
-									<span className="font-mono num text-sm font-semibold text-gain shrink-0">
+									<span className="font-mono num text-xs font-semibold text-gain shrink-0">
 										{formatRadarChange(radarBest?.dailyChange ?? 0)}
 									</span>
 								</div>
 							</div>
-							<div className="p-3 sm:p-4 flex flex-col gap-1">
-								<span className="text-xs font-semibold text-t-text-secondary">
+
+							<div className="p-3.5 sm:p-4 flex flex-col justify-between gap-1">
+								<span className="text-xs font-semibold text-t-text-tertiary">
 									Najsłabszy dziś
 								</span>
 								<div className="flex items-baseline justify-between gap-2 min-w-0">
@@ -542,10 +547,10 @@ export function UserDashboard(props: UserDashboardProps) {
 									</span>
 									<span
 										className={cn(
-											"font-mono num text-sm font-semibold shrink-0",
+											"font-mono num text-xs font-semibold shrink-0",
 											(radarWorst?.dailyChange ?? 0) < 0
 												? "text-loss"
-												: "text-gain",
+												: "text-t-text-secondary",
 										)}
 									>
 										{formatRadarChange(radarWorst?.dailyChange ?? 0)}
@@ -555,14 +560,14 @@ export function UserDashboard(props: UserDashboardProps) {
 						</div>
 					)}
 
-					{/* ---------- INDEKSY ---------- */}
+					{/* ---------- GLOBAL INDICES ---------- */}
 					{props.userIndices && props.userIndices.length > 0 && (
 						<div className="flex flex-col gap-2.5">
 							<div className="flex items-center gap-2">
-								<h4 className="text-xs font-bold text-t-text-primary">
+								<h4 className="text-xs font-bold text-t-text-secondary">
 									Indeksy
 								</h4>
-								<span className="px-1.5 py-0.5 rounded-md bg-t-bg-sticky border border-t-border-subtle text-[9px] font-bold text-t-text-tertiary num">
+								<span className="px-1.5 py-0.5 rounded-md bg-t-bg-sticky border border-t-border-subtle text-[9px] font-mono font-bold text-t-text-tertiary num">
 									{props.userIndices.length}
 								</span>
 								<div className="h-px flex-1 bg-t-border-subtle" />
@@ -595,10 +600,10 @@ export function UserDashboard(props: UserDashboardProps) {
 												setSelectedMarketId(isSelected ? null : indexId)
 											}
 											className={cn(
-												"group block w-full text-left rounded-2xl cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/60",
+												"group block w-full text-left rounded-2xl cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-t-text-tertiary",
 												isSelected
-													? "ring-2 ring-blue-500 scale-[1.02] shadow-md"
-													: "active:scale-[0.98]",
+													? "ring-1 ring-t-text-primary/40 bg-t-hover/40 shadow-sm"
+													: "hover:opacity-95",
 											)}
 										>
 											<PremiumMarketCard
@@ -623,7 +628,8 @@ export function UserDashboard(props: UserDashboardProps) {
 									);
 								})}
 							</div>
-							{/* Expanded chart for selected global index */}
+
+							{/* Expanded chart for selected global index with unified slate line */}
 							{selectedMarketId &&
 								props.userIndices.includes(selectedMarketId) && (
 									<MarketDetailChart
@@ -632,7 +638,7 @@ export function UserDashboard(props: UserDashboardProps) {
 											selectedMarketId
 										}
 										ticker={selectedMarketId}
-										color={INDEX_COLORS[selectedMarketId] || "#3b82f6"}
+										color="#64748b"
 										srcCurrency={
 											GLOBAL_INDICES_MAP[selectedMarketId]?.currency || "USD"
 										}
@@ -649,14 +655,15 @@ export function UserDashboard(props: UserDashboardProps) {
 								)}
 						</div>
 					)}
-					{/* ---------- WALORY ---------- */}
+
+					{/* ---------- PORTFOLIO ASSETS ---------- */}
 					<div className="flex flex-col gap-2.5">
 						<div className="flex items-center gap-2">
-							<h4 className="text-xs font-bold text-t-text-primary">
+							<h4 className="text-xs font-bold text-t-text-secondary">
 								Twoje aktywa
 							</h4>
 							{radarTotal > 0 && (
-								<span className="px-1.5 py-0.5 rounded-md bg-t-bg-sticky border border-t-border-subtle text-[9px] font-bold text-t-text-tertiary num">
+								<span className="px-1.5 py-0.5 rounded-md bg-t-bg-sticky border border-t-border-subtle text-[9px] font-mono font-bold text-t-text-tertiary num">
 									{radarTotal}
 								</span>
 							)}
@@ -666,32 +673,6 @@ export function UserDashboard(props: UserDashboardProps) {
 						<div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
 							{observedAssets.length > 0 ? (
 								<>
-									{/* {observedAssets.slice(0, visibleAssetsCount).map((asset) => {
-										const isSelected = selectedMarketId === asset.id;
-										return (
-											<button
-												key={asset.id}
-												type="button"
-												onClick={() =>
-													setSelectedMarketId(isSelected ? null : asset.id)
-												}
-												className={cn(
-													"group block w-full text-left rounded-xl cursor-pointer transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/60",
-													isSelected
-														? "ring-2 ring-blue-500 scale-[1.02] shadow-md"
-														: "active:scale-[0.98]",
-												)}
-											>
-												<PremiumMarketCard
-													variant="asset"
-													name={asset.name}
-													ticker={asset.ticker}
-													change={asset.dailyChange || 0}
-													logo={getStockLogo(asset.ticker ?? "")}
-												/>
-											</button>
-										);
-									})} */}
 									{processedAssets.slice(0, visibleAssetsCount).map((asset) => {
 										const isSelected = selectedMarketId === asset.id;
 
@@ -724,10 +705,10 @@ export function UserDashboard(props: UserDashboardProps) {
 													setSelectedMarketId(isSelected ? null : asset.id)
 												}
 												className={cn(
-													"group block w-full text-left rounded-xl cursor-pointer transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/60",
+													"group block w-full text-left rounded-xl cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-t-text-tertiary",
 													isSelected
-														? "ring-2 ring-blue-500 scale-[1.02] shadow-md"
-														: "active:scale-[0.98]",
+														? "ring-1 ring-t-text-primary/40 bg-t-hover/40 shadow-sm"
+														: "hover:opacity-95",
 												)}
 											>
 												<PremiumMarketCard
@@ -753,15 +734,15 @@ export function UserDashboard(props: UserDashboardProps) {
 										);
 									})}
 
-									{/* 🚀 KARTA DODAWANIA (PLUS) */}
+									{/* Neutral monochrome add-asset card */}
 									<Link
 										href="/settings?from=overview"
-										className="group flex flex-col items-center justify-center gap-2 w-full h-full min-h-[80px] rounded-xl border border-dashed border-t-border bg-t-bg-panel hover:bg-t-bg-base hover:border-blue-500/40 transition-all duration-200 cursor-pointer active:scale-[0.98]"
+										className="group flex flex-col items-center justify-center gap-2 w-full h-full min-h-[80px] rounded-xl border border-dashed border-t-border bg-t-bg-panel/60 hover:bg-t-bg-base hover:border-t-text-tertiary transition-all duration-200 cursor-pointer"
 									>
-										<div className="w-8 h-8 rounded-full bg-blue-500/10 flex items-center justify-center group-hover:bg-blue-500/20 transition-colors">
-											<Plus className="w-4 h-4 text-blue-500" />
+										<div className="w-7 h-7 rounded-full bg-black/5 dark:bg-white/5 flex items-center justify-center group-hover:bg-black/10 dark:group-hover:bg-white/10 transition-colors">
+											<Plus className="w-3.5 h-3.5 text-t-text-tertiary group-hover:text-t-text-primary transition-colors" />
 										</div>
-										<span className="text-[10px] font-bold text-t-text-tertiary group-hover:text-blue-500 uppercase tracking-widest transition-colors">
+										<span className="text-[10px] font-bold text-t-text-tertiary group-hover:text-t-text-primary uppercase tracking-widest transition-colors">
 											Dodaj walor
 										</span>
 									</Link>
@@ -788,18 +769,14 @@ export function UserDashboard(props: UserDashboardProps) {
 							)}
 						</div>
 
-						{/* ROZWIJANY WYKRES DLA WALORÓW Z PORTFELA */}
+						{/* Expanded chart for selected portfolio asset */}
 						{selectedMarketId &&
 							observedAssets.some((a) => a.id === selectedMarketId) &&
 							(() => {
 								const selectedAsset = observedAssets.find(
 									(a) => a.id === selectedMarketId,
 								);
-
-								// Wyciągamy ticker wybranego waloru (klucz w bazie IndexHistory)
 								const assetTicker = selectedAsset?.ticker || "";
-
-								// Przekształcamy obiekt { '2026-11-02': 150 } na tablicę [{ date: '2026-11-02', value: 150 }]
 								const chartData = Object.entries(
 									props.indexQuotesHistory?.[assetTicker] || {},
 								)
@@ -813,10 +790,9 @@ export function UserDashboard(props: UserDashboardProps) {
 									<MarketDetailChart
 										name={selectedAsset?.name || ""}
 										ticker={selectedAsset?.ticker || undefined}
-										// Wnioskujemy walutę po tickerze
 										srcCurrency={inferCurrencyFromTicker(selectedAsset?.ticker)}
-										color="#3b82f6"
-										data={chartData} // 🚀 Przekazujemy właściwą tablicę z danymi historycznymi
+										color="#64748b"
+										data={chartData}
 										onClose={() => setSelectedMarketId(null)}
 									/>
 								);
@@ -827,7 +803,7 @@ export function UserDashboard(props: UserDashboardProps) {
 								{visibleAssetsCount < observedAssets.length ? (
 									<button
 										onClick={() => setVisibleAssetsCount((prev) => prev + 6)}
-										className="group flex items-center gap-2 px-4 h-9 rounded-xl bg-t-bg-panel border border-t-border text-t-text-secondary hover:text-t-text-primary hover:border-theme-border text-[10px] font-bold uppercase tracking-widest transition-all shadow-sm"
+										className="group flex items-center gap-2 px-4 h-9 rounded-xl bg-t-bg-panel border border-t-border text-t-text-secondary hover:text-t-text-primary text-[10px] font-bold uppercase tracking-widest transition-all shadow-xs"
 									>
 										Pokaż więcej ({observedAssets.length - visibleAssetsCount}{" "}
 										kolejnych)
@@ -836,7 +812,7 @@ export function UserDashboard(props: UserDashboardProps) {
 								) : (
 									<button
 										onClick={() => setVisibleAssetsCount(6)}
-										className="group flex items-center gap-2 px-4 h-9 rounded-xl bg-t-bg-panel border border-t-border text-t-text-tertiary hover:text-t-text-primary hover:border-theme-border text-[10px] font-bold uppercase tracking-widest transition-all shadow-sm"
+										className="group flex items-center gap-2 px-4 h-9 rounded-xl bg-t-bg-panel border border-t-border text-t-text-tertiary hover:text-t-text-primary text-[10px] font-bold uppercase tracking-widest transition-all shadow-xs"
 									>
 										Zwiń listę
 										<ChevronDown className="w-3.5 h-3.5 rotate-180 transition-transform group-hover:-translate-y-0.5" />
@@ -847,7 +823,6 @@ export function UserDashboard(props: UserDashboardProps) {
 					</div>
 				</div>
 			</SectionLayout>
-
 			{/* =========================================
 				CENTRUM ANALIZY (TAB VIEW)      
 			========================================= */}

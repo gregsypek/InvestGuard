@@ -1,5 +1,6 @@
 import Aside from "@/components/Aside";
 import { ChartProvider } from "@/components/providers/ChartProvider";
+import Footer from "@/components/shared/Footer";
 import Header from "@/components/Header";
 import { MarketTicker } from "@/components/MarketTicker";
 import UserButton from "@/components/shared/header/UserButton";
@@ -142,7 +143,7 @@ export default async function RootLayout({
 	return (
 		<div
 			id="app-wrapper"
-			className="flex h-screen overflow-hidden bg-background"
+			className="flex h-dvh overflow-hidden bg-background"
 			data-theme={effectiveTheme}
 		>
 			<ChartProvider initialCurrency={initialCurrency} exchangeRates={ratesMap}>
@@ -155,12 +156,13 @@ export default async function RootLayout({
 						userRole={userRole}
 						lastUpdated={lastUpdated}
 					/>
-					<main className="flex-1 overflow-y-auto">
+					<main className="flex-1 overflow-y-auto overflow-x-hidden flex flex-col">
 						{!hideMarketTicker && tickerData.length > 0 && (
 							<MarketTicker data={tickerData} />
 						)}
-						<div className="w-full min-h-screen bg-t-bg-base transition-colors duration-300">
-							<div className="page-container section-gap pb-10">{children}</div>
+						<div className="w-full flex-1 flex flex-col justify-between bg-t-bg-base transition-colors duration-300">
+							<div className="page-container section-gap pb-12">{children}</div>
+							<Footer />
 						</div>
 					</main>
 				</div>

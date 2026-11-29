@@ -8,8 +8,9 @@ import { DashboardBreadcrumbs } from "@/components/DashboardBreadcrumbs";
 import DashboardClientView from "@/components/ui/DashboardClientView";
 import DashboardGoal from "@/components/DashboardGoal";
 import { DashboardHeader } from "@/components/DashboardHeader";
-import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { getCachedSession } from "@/app/lib/data/session-cache";
+// import { getCachedSession } from "@/lib/data/session-cache";
 import { getGuardedPortfolio } from "@/components/shared/portfolio-guard";
 import { getPortfolioSnapshotsHistory } from "@/lib/history-engine";
 import { redirect } from "next/navigation";
@@ -22,21 +23,32 @@ interface Props {
 }
 
 export default async function DashboardPage({ params, searchParams }: Props) {
-	const session = await auth();
+	// Resolve deduplicated session alongside route params in parallel
+	const [session, resolvedSearchParams, { id }] = await Promise.all([
+		getCachedSession(),
+		searchParams,
+		params,
+	]);
+
 	if (!session?.user?.id) redirect("/sign-in");
 
-	const resolvedSearchParams = await searchParams;
-	const { id } = await params;
-
+	const userId = session.user.id;
 	const isFromOverview = resolvedSearchParams?.from === "overview";
 	const historySearchParams = isFromOverview
 		? { ...resolvedSearchParams, from: undefined }
 		: resolvedSearchParams;
 
-	const guardedResult = await getGuardedPortfolio({
-		searchParams: Promise.resolve({ portfolioId: id }),
-		userId: session.user.id,
-	});
+	// Fetch active portfolio and cash-target portfolios concurrently to remove waterfall
+	const [guardedResult, allPortfoliosWithCash] = await Promise.all([
+		getGuardedPortfolio({
+			searchParams: Promise.resolve({ portfolioId: id }),
+			userId,
+		}),
+		db.portfolio.findMany({
+			where: { userId, targetCash: { gt: 0 } },
+			select: { id: true, name: true },
+		}),
+	]);
 
 	if (guardedResult.errorComponent || !guardedResult.portfolio) {
 		return guardedResult.errorComponent;
@@ -45,6 +57,7 @@ export default async function DashboardPage({ params, searchParams }: Props) {
 	let portfolio = guardedResult.portfolio;
 	const hasBonds = portfolio.assets.some((a) => a.category === "BONDS");
 
+	// Only load bond inflation/config dictionaries when the portfolio actually holds bonds
 	if (hasBonds) {
 		const { inflationMap, configMap } = await getBondDictionaries();
 		portfolio = {
@@ -69,18 +82,13 @@ export default async function DashboardPage({ params, searchParams }: Props) {
 		};
 	}
 
-	const allPortfoliosWithCash = await db.portfolio.findMany({
-		where: { userId: session.user.id, targetCash: { gt: 0 } },
-		select: { id: true, name: true },
-	});
-
 	const portfolioStatus = calculateGapAnalysis(portfolio);
 
 	const { simulatedSnapshots, realSnapshots, oldestRealSnapshotDate } =
 		await getPortfolioSnapshotsHistory(
 			[portfolio],
 			historySearchParams,
-			session.user.id,
+			userId,
 		);
 
 	const { name, totalValue, progress, remaining, goal } =

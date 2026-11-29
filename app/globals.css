@@ -540,6 +540,17 @@
 				60%,
 			color-mix(in srgb, var(--t-bg-panel) 97%, var(--theme-primary)) 100%
 		);
+	--footer-gradient:
+		radial-gradient(
+			38% 120% at 100% 0%,
+			color-mix(in srgb, var(--theme-primary) 8%, transparent) 0%,
+			transparent 70%
+		),
+		linear-gradient(
+			180deg,
+			var(--t-bg-panel) 0%,
+			color-mix(in srgb, var(--t-bg-panel) 98.5%, var(--theme-primary)) 100%
+		);
 }
 
 .dark {
@@ -558,6 +569,18 @@
 			180deg,
 			color-mix(in srgb, var(--t-bg-panel) 94%, var(--theme-primary)) 0%,
 			var(--t-bg-panel) 55%,
+			var(--t-bg-base) 100%
+		);
+	--footer-gradient:
+		radial-gradient(
+			38% 120% at 100% 0%,
+			color-mix(in srgb, var(--theme-primary) 6%, transparent) 0%,
+			transparent 70%
+		),
+		linear-gradient(
+			180deg,
+			color-mix(in srgb, var(--t-bg-panel) 97%, var(--theme-primary)) 0%,
+			var(--t-bg-panel) 45%,
 			var(--t-bg-base) 100%
 		);
 }
@@ -586,6 +609,15 @@
 			color-mix(in oklab, var(--theme-primary) 40%, transparent) 100%
 		);
 	} */
+}
+/* Reusable subtle theme-tinted panel gradient (shared with Aside) */
+@utility bg-theme-panel-gradient {
+	background-color: var(--t-bg-panel);
+	background-image: var(--aside-gradient);
+}
+@utility bg-footer-gradient {
+	background-color: var(--t-bg-panel);
+	background-image: var(--footer-gradient);
 }
 
 @utility header-filter-bar {

@@ -7,7 +7,7 @@ import ModeToggle from "./header/ModeToggle";
 
 function Footer() {
 	return (
-		<footer className="relative overflow-hidden w-full border-t border-t-border bg-t-bg-panel pt-10 pb-6">
+		<footer className="relative overflow-hidden w-full border-t border-t-border bg-footer-gradient pt-10 pb-6">
 			{/* Oversized inline SVG allocation ring cropped on the right edge */}
 			<div
 				aria-hidden="true"
@@ -56,7 +56,6 @@ function Footer() {
 					</g>
 				</svg>
 			</div>
-
 			<div className="relative z-10 page-container">
 				<div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
 					{/* Column 1: Brand Wordmark & Compact Newsletter */}

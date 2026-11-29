@@ -1,22 +1,15 @@
-import {
-	Activity,
-	Banknote,
-	ChartArea,
-	ListOrdered,
-	Rocket,
-} from "lucide-react";
+import { Activity, Banknote, ChartArea, ListOrdered } from "lucide-react";
 import { SectionNavTabs, SectionTab } from "@/components/shared/SectionNavTabs";
 
 import { AlphaHeader } from "@/components/AlphaHeader";
 import AlphaLedgerTable from "@/components/AlphaLedgerTable";
 import { AlphaPnLClient } from "@/components/alpha/AlphaPnLClient";
 import { AlphaStressTest } from "@/components/alpha/AlphaStressTest";
-import { Button } from "@/components/ui/button";
 import { InteractiveChartSection } from "@/components/InteractiveChartSection";
-import Link from "next/link";
 import { SectionLayout } from "@/components/shared/SectionLayout";
-import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { getActivePortfolioId } from "@/lib/session";
+import { getCachedSession } from "@/lib/data/session-cache";
 import { getGuardedPortfolio } from "@/components/shared/portfolio-guard";
 import { redirect } from "next/navigation";
 import { unstable_cache } from "next/cache";
@@ -77,28 +70,37 @@ export default async function AlphaSelectionPage({
 }: {
 	searchParams: Promise<{ portfolioId?: string }>;
 }) {
-	const session = await auth();
+	// Resolve deduplicated session and active portfolioId (from URL or cookie) in parallel
+	const [session, preResolvedPortfolioId] = await Promise.all([
+		getCachedSession(),
+		getActivePortfolioId(searchParams),
+	]);
+
 	if (!session?.user?.id) redirect("/sign-in");
 
-	// =====================================================================
-	// 1. PORTFOLIO GUARD (Fetches portfolio, assets, and history)
-	// =====================================================================
-	const { portfolio, portfolioId, errorComponent } = await getGuardedPortfolio({
-		searchParams,
-		userId: session.user.id,
-		transactionCategories: ["BOOSTER", "CRYPTO"],
-	});
+	// Fetch guarded portfolio concurrently with cached snapshots when portfolioId is already known
+	const [guardedResult, preFetchedSnapshots] = await Promise.all([
+		getGuardedPortfolio({
+			searchParams,
+			userId: session.user.id,
+			transactionCategories: ["BOOSTER", "CRYPTO"],
+		}),
+		preResolvedPortfolioId
+			? getCachedAlphaSnapshots(preResolvedPortfolioId)
+			: Promise.resolve(null),
+	]);
 
-	if (errorComponent) return errorComponent;
+	const { portfolio, portfolioId, errorComponent } = guardedResult;
 
-	// =====================================================================
-	// 2. FETCH CACHED SNAPSHOT HISTORY (For Nominal PnL chart curve)
-	// =====================================================================
-	const absoluteChartData = await getCachedAlphaSnapshots(portfolioId);
+	if (errorComponent || !portfolio || !portfolioId) {
+		return errorComponent;
+	}
 
-	// =====================================================================
-	// 3. DATA PREPARATION (Filtering Booster and Crypto assets)
-	// =====================================================================
+	// Fallback if portfolioId was auto-selected inside getGuardedPortfolio (single-portfolio user without cookie)
+	const absoluteChartData =
+		preFetchedSnapshots ?? (await getCachedAlphaSnapshots(portfolioId));
+
+	// Prepare numeric fields for client components
 	const formattedAssets = portfolio.assets.map((asset) => ({
 		...asset,
 		investedCapital: Number(asset.investedCapital),
@@ -106,7 +108,7 @@ export default async function AlphaSelectionPage({
 		ticker: asset.ticker || null,
 	}));
 
-	const formattedTransactions = portfolio.transactionHistories.map((tx) => ({
+	const alphaTransactions = portfolio.transactionHistories.map((tx) => ({
 		...tx,
 		type: tx.type,
 		executedValue: Number(tx.executedValue),
@@ -121,15 +123,7 @@ export default async function AlphaSelectionPage({
 	const alphaAssets = formattedAssets.filter((a) =>
 		alphaCategories.includes(a.category),
 	);
-	const alphaTransactions = formattedTransactions.filter((t) =>
-		alphaCategories.includes(t.category),
-	);
 
-	const targetUrl = `/dashboard/${portfolioId}/add-asset?cat=BOOSTER&source=alpha`;
-
-	// =====================================================================
-	// 4. VIEW RENDERING
-	// =====================================================================
 	return (
 		<div>
 			<AlphaHeader assets={alphaAssets} globalTotalValue={globalTotalValue} />
@@ -143,17 +137,6 @@ export default async function AlphaSelectionPage({
 					titleIcon={ChartArea}
 					subtitle="Wydajność strategii"
 					description="Wizualizacja trendu wartości oraz historia wpłat dla kapitału podwyższonego ryzyka (Booster i Krypto)."
-					// action={
-					// 	<Button
-					// 		asChild
-					// 		className="bg-[color-mix(in_srgb,var(--theme-primary),black_10%)] text-white hover:bg-[color-mix(in_srgb,var(--theme-primary),black_10%)] hover:opacity-90 hover:shadow-[0_4px_20px_var(--theme-soft)] cursor-pointer font-bold rounded-xl shadow-sm transition-all h-10 px-5"
-					// 	>
-					// 		<Link href={targetUrl} className="flex items-center gap-2">
-					// 			<Rocket className="w-4 h-4" />
-					// 			Nowa Teza
-					// 		</Link>
-					// 	</Button>
-					// }
 				>
 					<div className="w-full bg-t-bg-panel border border-t-border rounded-2xl p-4 sm:p-6 lg:p-8 shadow-sm">
 						<InteractiveChartSection

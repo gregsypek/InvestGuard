@@ -24,6 +24,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { AbsoluteDailyPnLChart } from "./dashboard/AbsoluteDailyPnLChart";
 import AccordionInfo from "./shared/AccordionInfo";
+import { DashboardHelpAndPlans } from "./dashboard/DashboardHelpAndPlans";
+import Footer from "./shared/Footer";
 import { GlobalDashboardHeader } from "./dashboard/GlobalDashboardHeader";
 import Link from "next/link";
 import { MarketDetailChart } from "./dashboard/MarketDetailChart";
@@ -409,7 +411,7 @@ export function UserDashboard(props: UserDashboardProps) {
 											<div className="flex items-center gap-2 pt-3 border-t border-t-border-subtle">
 												<Link
 													href={`/dashboard/${portfolio.id}?from=overview`}
-													className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl  hover:bg-theme-primary  hover:text-white border border-theme-border hover:border-transparent text-[10px] font-bold uppercase tracking-widest transition-all"
+													className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl  hover:bg-theme-primary  hover:text-white border border-theme-border hover:border-transparent text-[10px] font-bold uppercase tracking-widest bg-t-bg-base transition-all"
 												>
 													<span>Otwórz portfel</span>
 												</Link>
@@ -429,7 +431,6 @@ export function UserDashboard(props: UserDashboardProps) {
 						</SectionLayout>
 					);
 				})()}
-
 			{/* =========================================
                  MARKET RADAR (MONOCHROME / INSTITUTIONAL)
             ========================================= */}
@@ -984,6 +985,22 @@ export function UserDashboard(props: UserDashboardProps) {
 					</div>
 				</SectionLayout>
 			</div>
+
+			<DashboardHelpAndPlans
+				userRole={props.role}
+				portfoliosCount={props.portfolios.length}
+				assetsCount={props.portfolios.reduce(
+					(sum, p) => sum + p.assets.length,
+					0,
+				)}
+				hasGoalConfigured={props.portfolios.some(
+					(p) => Number(p.goal || 0) > 0,
+				)}
+				hasRadarConfigured={
+					(props.userIndices?.length || 0) > 0 || observedAssets.length > 0
+				}
+				primaryPortfolioId={props.portfolios[0]?.id}
+			/>
 		</div>
 	);
 }

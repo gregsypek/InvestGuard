@@ -356,7 +356,7 @@ export function UserDashboard(props: UserDashboardProps) {
 												{/* Share of total consolidated wealth bar */}
 												<div className="h-1.5 w-full rounded-full bg-t-border overflow-hidden">
 													<div
-														className="h-full bg-theme-primary rounded-full transition-all duration-500"
+														className="h-full  bg-gray-300 dark:bg-gray-500   rounded-full transition-all duration-500"
 														style={{ width: `${Math.min(100, sharePct)}%` }}
 													/>
 												</div>

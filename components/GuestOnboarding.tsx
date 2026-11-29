@@ -1,6 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import { Button } from "./ui/button";
 import { ChartProvider } from "./providers/ChartProvider";
+import FaqSection from "./home/FaqSection";
 import FeatureBentoGrid from "./home/FeatureBentoGrid";
 import Footer from "./shared/Footer";
 import Image from "next/image";
@@ -196,37 +197,7 @@ export default function GuestOnboarding() {
 				{/* ========================================= */}
 				{/* 5. FAQ SECTION */}
 				{/* ========================================= */}
-				<section className=" relative z-10 py-24 container mx-auto px-4 max-w-3xl">
-					<h2 className="text-2xl font-black uppercase mb-12 text-center text-t-text-primary">
-						Najczęstsze pytania
-					</h2>
-					<div className="space-y-4">
-						{[
-							{
-								q: "Czy moje dane są bezpieczne?",
-								a: "Tak, nie przechowujemy Twoich haseł. Używamy szyfrowanych tokenów.",
-							},
-							{
-								q: "Jakie domy maklerskie obsługujecie?",
-								a: "Pełne wsparcie dla XTB oraz PKO BP (obligacje skarbowe).",
-							},
-							{
-								q: "Czy mogę używać tego do IKE/IKZE?",
-								a: "Tak, mechanizmy sumowania kapitału są idealne do śledzenia limitów rocznych.",
-							},
-						].map((item, i) => (
-							<details
-								key={i}
-								className="group bg-t-bg-panel p-6 rounded-2xl border border-t-border"
-							>
-								<summary className="font-bold cursor-pointer text-t-text-primary">
-									{item.q}
-								</summary>
-								<p className="mt-4 text-t-text-secondary text-sm">{item.a}</p>
-							</details>
-						))}
-					</div>
-				</section>
+				<FaqSection />
 				{/* ========================================= */}
 				{/* 6. FOOTER */}
 				{/* ========================================= */}

@@ -1,4 +1,4 @@
-import { AlertCircle, BarChart3, ChartArea, ListOrdered } from "lucide-react";
+import { AlertCircle, ChartArea, ListOrdered } from "lucide-react";
 import { Category, Prisma } from "@prisma/client";
 import {
 	Pagination,
@@ -17,14 +17,14 @@ import { ActivityHeader } from "@/components/ActivityHeader";
 import ActivityTable from "@/components/shared/ActivityTable";
 import { HistoryChartSection } from "@/components/history/HistoryChartSection";
 import { MonthlyPurchasesSection } from "@/components/history/MonthlyPurchaseSection";
-// import { MonthlyPurchasesSection } from "@/components/history/MonthlyPurchasesSection";
 import PortfolioEmptyState from "@/components/PortfolioEmptyState";
 import { SectionLayout } from "@/components/shared/SectionLayout";
-import { auth } from "@/auth";
 import { cn } from "@/lib/utils";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { formatCurrency } from "@/lib/utils/format-currency";
+import { getCachedSession } from "@/app/lib/data/session-cache";
+// import { getCachedSession } from "@/lib/data/session-cache";
 import { getPortfolioSnapshotsHistory } from "@/lib/history-engine";
 import { getTransactionHistory } from "@/lib/actions/history.actions";
 import { redirect } from "next/navigation";
@@ -49,28 +49,94 @@ export default async function ActivityPage({
 		range?: string;
 	}>;
 }) {
-	const session = await auth();
+	// Resolve deduplicated session, cookies, and searchParams concurrently
+	const [session, cookieStore, resolvedParams] = await Promise.all([
+		getCachedSession(),
+		cookies(),
+		searchParams,
+	]);
+
 	if (!session?.user?.id) redirect("/sign-in");
 
-	const cookieStore = await cookies();
+	const userId = session.user.id;
 	const defaultPortfolioId = cookieStore.get("selectedPortfolioId")?.value;
 
-	const rawUserPortfolios = await db.portfolio.findMany({
-		where: { userId: session.user.id },
-		include: {
-			assets: true,
-			transactionHistories: {
-				orderBy: { executedAt: "desc" },
+	const currentPage = Number(resolvedParams.page) || 1;
+	const search = resolvedParams.search || "";
+	const category = resolvedParams.category || "ALL";
+	const sort = resolvedParams.sort || "date_desc";
+	const portfolioFilter =
+		resolvedParams.portfolio ||
+		resolvedParams.portfolioId ||
+		defaultPortfolioId ||
+		"ALL";
+
+	const hasActiveFilters =
+		search !== "" || category !== "ALL" || portfolioFilter !== "ALL";
+
+	const kpiWhereClause: Prisma.TransactionHistoryWhereInput = {
+		portfolio: { userId },
+		...(portfolioFilter !== "ALL" ? { portfolioId: portfolioFilter } : {}),
+		...(category !== "ALL" ? { category: category as Category } : {}),
+		...(search
+			? {
+					OR: [
+						{ assetName: { contains: search, mode: "insensitive" } },
+						{ ticker: { contains: search, mode: "insensitive" } },
+					],
+				}
+			: {}),
+	};
+
+	// Fetch portfolios, paginated ledger, and KPI aggregates in a single parallel batch
+	const [rawUserPortfolios, result, kpiGrouped] = await Promise.all([
+		db.portfolio.findMany({
+			where: { userId },
+			include: {
+				assets: true,
+				transactionHistories: {
+					orderBy: { executedAt: "desc" },
+				},
 			},
-		},
-		orderBy: { createdAt: "desc" },
-	});
+			orderBy: { createdAt: "desc" },
+		}),
+		getTransactionHistory(
+			currentPage,
+			10,
+			userId,
+			search,
+			category,
+			sort,
+			portfolioFilter,
+		),
+		db.transactionHistory.groupBy({
+			by: ["type"],
+			where: kpiWhereClause,
+			_count: { _all: true },
+			_sum: { executedValue: true },
+		}),
+	]);
 
 	if (rawUserPortfolios.length === 0) {
 		return <PortfolioEmptyState variant="PORTFOLIOS" />;
 	}
 
-	// Enrich bond assets with live accrued interest so monthly bond purchases show accurate profit
+	if (!result.success || !result.data) {
+		return (
+			<div className="flex flex-col items-center justify-center h-[50vh] text-rose-500 space-y-4">
+				<AlertCircle className="h-10 w-10" />
+				<p className="font-bold text-t-text-primary tracking-tight">
+					Błąd wczytywania historii transakcji.
+				</p>
+			</div>
+		);
+	}
+
+	if (result.meta.totalCount === 0 && !hasActiveFilters) {
+		return <PortfolioEmptyState variant="ACTIVITY" />;
+	}
+
+	// Enrich bond assets with live accrued interest only when bonds exist
 	const hasBonds = rawUserPortfolios.some((p) =>
 		p.assets.some((a) => a.category === "BONDS"),
 	);
@@ -100,97 +166,37 @@ export default async function ActivityPage({
 		}));
 	}
 
-	const resolvedParams = await searchParams;
-	const currentPage = Number(resolvedParams.page) || 1;
-	const search = resolvedParams.search || "";
-	const category = resolvedParams.category || "ALL";
-	const sort = resolvedParams.sort || "date_desc";
-	const portfolioFilter =
-		resolvedParams.portfolio ||
-		resolvedParams.portfolioId ||
-		defaultPortfolioId ||
-		"ALL";
-
-	const hasActiveFilters =
-		search !== "" || category !== "ALL" || portfolioFilter !== "ALL";
-
-	const kpiWhereClause: Prisma.TransactionHistoryWhereInput = {
-		portfolio: { userId: session.user.id },
-		...(portfolioFilter !== "ALL" ? { portfolioId: portfolioFilter } : {}),
-		...(category !== "ALL" ? { category: category as Category } : {}),
-		...(search
-			? {
-					OR: [
-						{ assetName: { contains: search, mode: "insensitive" } },
-						{ ticker: { contains: search, mode: "insensitive" } },
-					],
-				}
-			: {}),
-	};
-
-	const buyWhereClause: Prisma.TransactionHistoryWhereInput = {
-		portfolio: { userId: session.user.id },
-		type: "BUY",
-		category: { not: "CASH" },
-		...(portfolioFilter !== "ALL" ? { portfolioId: portfolioFilter } : {}),
-		...(category !== "ALL" ? { category: category as Category } : {}),
-	};
-
-	const [snapshotsResult, result, kpiGrouped, buyTransactions] =
-		await Promise.all([
-			getPortfolioSnapshotsHistory(
-				userPortfolios,
-				{ range: resolvedParams.range || "1Y" },
-				session.user.id,
-			),
-			getTransactionHistory(
-				currentPage,
-				10,
-				session.user.id,
-				search,
-				category,
-				sort,
-				portfolioFilter,
-			),
-			db.transactionHistory.groupBy({
-				by: ["type"],
-				where: kpiWhereClause,
-				_count: { _all: true },
-				_sum: { executedValue: true },
-			}),
-			db.transactionHistory.findMany({
-				where: buyWhereClause,
-				orderBy: { executedAt: "desc" },
-				select: {
-					id: true,
-					portfolioId: true,
-					assetName: true,
-					ticker: true,
-					category: true,
-					quantity: true,
-					executedValue: true,
-					executedAt: true,
-				},
-			}),
-		]);
-
 	const { simulatedSnapshots, realSnapshots, oldestRealSnapshotDate } =
-		snapshotsResult;
-
-	if (!result.success || !result.data) {
-		return (
-			<div className="flex flex-col items-center justify-center h-[50vh] text-rose-500 space-y-4">
-				<AlertCircle className="h-10 w-10" />
-				<p className="font-bold text-t-text-primary tracking-tight">
-					Błąd wczytywania historii transakcji.
-				</p>
-			</div>
+		await getPortfolioSnapshotsHistory(
+			userPortfolios,
+			{ range: resolvedParams.range || "1Y" },
+			userId,
 		);
-	}
 
-	if (result.meta.totalCount === 0 && !hasActiveFilters) {
-		return <PortfolioEmptyState variant="ACTIVITY" />;
-	}
+	// Derive filtered BUY transactions in memory from already fetched portfolio histories (avoids extra DB query)
+	const buyTransactions = rawUserPortfolios
+		.flatMap((p) => p.transactionHistories)
+		.filter(
+			(tx) =>
+				tx.type === "BUY" &&
+				tx.category !== "CASH" &&
+				(portfolioFilter === "ALL" || tx.portfolioId === portfolioFilter) &&
+				(category === "ALL" || tx.category === (category as Category)),
+		)
+		.sort(
+			(a, b) =>
+				new Date(b.executedAt).getTime() - new Date(a.executedAt).getTime(),
+		)
+		.map((tx) => ({
+			id: tx.id,
+			portfolioId: tx.portfolioId,
+			assetName: tx.assetName,
+			ticker: tx.ticker,
+			category: tx.category,
+			quantity: tx.quantity != null ? Number(tx.quantity) : null,
+			executedValue: Number(tx.executedValue),
+			executedAt: tx.executedAt,
+		}));
 
 	const { data: transactions, meta } = result;
 
@@ -336,11 +342,7 @@ export default async function ActivityPage({
 
 			{/* SECTION 3: MONTHLY PURCHASES CARDS */}
 			<MonthlyPurchasesSection
-				buyTransactions={buyTransactions.map((tx) => ({
-					...tx,
-					executedValue: Number(tx.executedValue),
-					quantity: tx.quantity != null ? Number(tx.quantity) : null,
-				}))}
+				buyTransactions={buyTransactions}
 				portfolios={userPortfolios}
 			/>
 

@@ -1,13 +1,15 @@
+import { getCachedSession, getCachedUser } from "../lib/data/session-cache";
+
 import Aside from "@/components/Aside";
 import { ChartProvider } from "@/components/providers/ChartProvider";
 import Footer from "@/components/shared/Footer";
 import Header from "@/components/Header";
 import { MarketTicker } from "@/components/MarketTicker";
 import UserButton from "@/components/shared/header/UserButton";
-import { auth } from "@/auth";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { formatCurrency } from "@/lib/utils/format-currency";
+// import { getCachedSession, getCachedUser } from "@/lib/data/session-cache";
 import { getStockLogo } from "@/lib/utils";
 
 export default async function RootLayout({
@@ -15,29 +17,22 @@ export default async function RootLayout({
 }: {
 	children: React.ReactNode;
 }) {
-	const session = await auth();
+	const session = await getCachedSession();
 
-	// =========================================================================
-	// 🚀 TARCZA OCHRONNA (EARLY RETURN) - Blokuje "spalanie" bazy danych
-	// Jeśli nie ma sesji, renderujemy tylko szkielet potrzebny do ekranu logowania
-	// i NIE wykonujemy ŻADNEGO zapytania do bazy danych poniżej.
-	// =========================================================================
+	// Early return for unauthenticated visitors to avoid unnecessary DB queries
 	if (!session?.user?.id) {
 		return (
 			<div
 				id="app-wrapper"
-				className="flex h-screen overflow-hidden bg-background"
+				className="flex h-dvh overflow-hidden bg-background"
 			>
-				<main className="flex-1 overflow-y-auto page-container section-gap pb-10">
+				<main className="flex-1 overflow-y-auto overflow-x-hidden page-container section-gap pb-10">
 					{children}
 				</main>
 			</div>
 		);
 	}
 
-	// =========================================================================
-	// SEKCJA DLA ZALOGOWANYCH UŻYTKOWNIKÓW (Odpytywanie bazy)
-	// =========================================================================
 	const cookieStore = await cookies();
 	const hideMarketTicker =
 		cookieStore.get("hide_market_ticker")?.value === "true";
@@ -47,13 +42,16 @@ export default async function RootLayout({
 	const userId = session.user.id;
 	const userRole = session.user.role || "REGULAR";
 
-	// 1. Równoległe pobranie podstawowych danych zoptymalizowane pod wydajność
+	const shouldFetchTickerAssets =
+		!hideMarketTicker &&
+		Boolean(selectedPortfolioId) &&
+		selectedPortfolioId !== "ALL" &&
+		!selectedPortfolioId.startsWith("demo-");
+
+	// Fetch user settings, portfolios, FX rates (always needed for ChartProvider), and conditional ticker data
 	const [dbUser, portfolios, fxRates, tickerIndices, marketAssets] =
 		await Promise.all([
-			db.user.findUnique({
-				where: { id: userId },
-				select: { mainCurrency: true },
-			}),
+			getCachedUser(userId),
 			db.portfolio.findMany({
 				where: { userId },
 				select: {
@@ -69,24 +67,33 @@ export default async function RootLayout({
 				: db.marketIndex.findMany({
 						select: { symbol: true, price: true, dailyChange: true },
 					}),
-			db.asset.findMany({
-				where: {
-					portfolioId: selectedPortfolioId,
-					category: { notIn: ["BONDS", "CASH"] },
-				},
-			}),
+			shouldFetchTickerAssets
+				? db.asset.findMany({
+						where: {
+							portfolioId: selectedPortfolioId,
+							category: { notIn: ["BONDS", "CASH"] },
+						},
+						select: {
+							name: true,
+							ticker: true,
+							quantity: true,
+							currentValue: true,
+							dailyChange: true,
+						},
+					})
+				: Promise.resolve([]),
 		]);
 
-	// --- GLOBALNA WALUTA ---
+	// Global currency and FX map for ChartProvider
 	const initialCurrency = dbUser?.mainCurrency || "PLN";
 	const ratesMap: Record<string, number> = { PLN: 1.0 };
 
 	fxRates.forEach((rate) => {
-		const currencyCode = rate.code.replace("PLN", ""); // np. USDPLN -> USD
+		const currencyCode = rate.code.replace("PLN", "");
 		ratesMap[currencyCode] = rate.value;
 	});
 
-	// --- LOGIKA PORTFELI I MOTYWU ---
+	// Active portfolio metadata and theme resolution
 	const activePortfolio = portfolios.find((p) => p.id === selectedPortfolioId);
 	const lastUpdated = activePortfolio?.lastRefreshedAt
 		? activePortfolio.lastRefreshedAt.toISOString()
@@ -101,44 +108,46 @@ export default async function RootLayout({
 
 	const userControl = <UserButton />;
 
-	// --- MARKET TICKER ---
-	const tickerData = [
-		...fxRates.map((fx) => ({
-			label: fx.code.replace("PLN", "/PLN"),
-			value: fx.value.toFixed(4) + " PLN",
-			change: (fx.change >= 0 ? "+" : "") + fx.change.toFixed(2) + "%",
-			logo: `https://www.google.com/s2/favicons?domain=${fx.code.substring(0, 3).toLowerCase()}.com&sz=128`,
-		})),
-		...marketAssets.map((asset) => {
-			const currentPrice =
-				asset.quantity > 0 ? asset.currentValue / asset.quantity : 0;
-			const displayChange = asset.dailyChange || 0;
-			return {
-				label: (asset.name || asset.ticker || "").slice(0, 25),
-				value: formatCurrency(currentPrice) + " PLN",
-				change:
-					(displayChange >= 0 ? "+" : "") + displayChange.toFixed(2) + "%",
-				logo: getStockLogo(asset.ticker),
-			};
-		}),
-		...tickerIndices.map((idx) => {
-			const isPositive = idx.dailyChange >= 0;
-			return {
-				label: idx.symbol === "GOLD" ? "ZŁOTO" : idx.symbol,
-				value: formatCurrency(idx.price),
-				change: (isPositive ? "+" : "") + idx.dailyChange.toFixed(2) + "%",
-				logo: `https://www.google.com/s2/favicons?domain=${
-					idx.symbol === "SP500"
-						? "spglobal.com"
-						: idx.symbol === "NASDAQ"
-							? "nasdaq.com"
-							: idx.symbol === "BTC"
-								? "bitcoin.org"
-								: "finance.yahoo.com"
-				}&sz=128`,
-			};
-		}),
-	];
+	// Build ticker items only when ticker is visible
+	const tickerData = hideMarketTicker
+		? []
+		: [
+				...fxRates.map((fx) => ({
+					label: fx.code.replace("PLN", "/PLN"),
+					value: fx.value.toFixed(4) + " PLN",
+					change: (fx.change >= 0 ? "+" : "") + fx.change.toFixed(2) + "%",
+					logo: `https://www.google.com/s2/favicons?domain=${fx.code.substring(0, 3).toLowerCase()}.com&sz=128`,
+				})),
+				...marketAssets.map((asset) => {
+					const currentPrice =
+						asset.quantity > 0 ? asset.currentValue / asset.quantity : 0;
+					const displayChange = asset.dailyChange || 0;
+					return {
+						label: (asset.name || asset.ticker || "").slice(0, 25),
+						value: formatCurrency(currentPrice) + " PLN",
+						change:
+							(displayChange >= 0 ? "+" : "") + displayChange.toFixed(2) + "%",
+						logo: getStockLogo(asset.ticker),
+					};
+				}),
+				...tickerIndices.map((idx) => {
+					const isPositive = idx.dailyChange >= 0;
+					return {
+						label: idx.symbol === "GOLD" ? "ZŁOTO" : idx.symbol,
+						value: formatCurrency(idx.price),
+						change: (isPositive ? "+" : "") + idx.dailyChange.toFixed(2) + "%",
+						logo: `https://www.google.com/s2/favicons?domain=${
+							idx.symbol === "SP500"
+								? "spglobal.com"
+								: idx.symbol === "NASDAQ"
+									? "nasdaq.com"
+									: idx.symbol === "BTC"
+										? "bitcoin.org"
+										: "finance.yahoo.com"
+						}&sz=128`,
+					};
+				}),
+			];
 
 	return (
 		<div

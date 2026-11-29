@@ -1,6 +1,9 @@
+// import { getCachedSession, getCachedUser } from "@/lib/data/session-cache";
+
+import { getCachedSession, getCachedUser } from "../lib/data/session-cache";
+
 import GuestOnboarding from "@/components/GuestOnboarding";
 import { UserDashboard } from "@/components/UserDashboard";
-import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getPortfolioSnapshotsHistory } from "../../lib/history-engine";
 import { syncBondsWithMarket } from "@/lib/actions/bond-actions";
@@ -56,16 +59,18 @@ const getCachedMarketHistory = unstable_cache(
 
 export default async function HomePage(props: { searchParams: SearchParams }) {
 	const searchParams = await props.searchParams;
-	const session = await auth();
+	const session = await getCachedSession();
 
 	if (!session?.user?.id) {
 		return <GuestOnboarding />;
 	}
 
-	// Fetch portfolios + user's observed indices in parallel
+	const userId = session.user.id;
+
+	// Fetch portfolios + deduplicated user record in parallel
 	const [portfolios, dbUser] = await Promise.all([
 		db.portfolio.findMany({
-			where: { userId: session.user.id },
+			where: { userId },
 			include: {
 				assets: true,
 				// Limit transaction history payload on dashboard to recent records
@@ -75,14 +80,13 @@ export default async function HomePage(props: { searchParams: SearchParams }) {
 				},
 			},
 		}),
-		db.user.findUnique({
-			where: { id: session.user.id },
-			select: { observedIndices: true },
-		}),
+		getCachedUser(userId),
 	]);
 
-	// Sync bonds with market in parallel across portfolios
-	await Promise.all(portfolios.map((p) => syncBondsWithMarket(p.id)));
+	// Only sync portfolios that actually hold treasury bonds
+	const bondPortfolioIds = portfolios
+		.filter((p) => p.assets.some((a) => a.category === "BONDS"))
+		.map((p) => p.id);
 
 	const allAssets = portfolios.flatMap((p) => p.assets);
 	const userIndices = dbUser?.observedIndices || [];
@@ -95,17 +99,28 @@ export default async function HomePage(props: { searchParams: SearchParams }) {
 		new Set([...userIndices, ...observedAssetTickers]),
 	).sort();
 
-	// Execute snapshots history, current market indices, and cached 5Y benchmark history in parallel
+	// Run bond sync + snapshot history in parallel with market indices & cached 5Y history
 	const [snapshotsResult, dbIndices, indexQuotesHistory] = await Promise.all([
-		getPortfolioSnapshotsHistory(portfolios, searchParams, session.user.id),
-		db.marketIndex.findMany({
-			where: { symbol: { in: userIndices } },
-			select: {
-				symbol: true,
-				dailyChange: true,
-				updatedAt: true,
-			},
-		}),
+		(async () => {
+			if (bondPortfolioIds.length > 0) {
+				await Promise.all(
+					bondPortfolioIds.map((portfolioId) =>
+						syncBondsWithMarket(portfolioId),
+					),
+				);
+			}
+			return getPortfolioSnapshotsHistory(portfolios, searchParams, userId);
+		})(),
+		userIndices.length > 0
+			? db.marketIndex.findMany({
+					where: { symbol: { in: userIndices } },
+					select: {
+						symbol: true,
+						dailyChange: true,
+						updatedAt: true,
+					},
+				})
+			: Promise.resolve([]),
 		getCachedMarketHistory(combinedSymbolsForHistory),
 	]);
 

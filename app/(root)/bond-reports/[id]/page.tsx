@@ -19,9 +19,10 @@ import { InteractiveChartSection } from "@/components/InteractiveChartSection";
 import Link from "next/link";
 import PortfolioEmptyState from "@/components/PortfolioEmptyState";
 import { SectionLayout } from "@/components/shared/SectionLayout";
-import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getBondsData } from "@/lib/actions/bond-actions";
+import { getCachedSession } from "@/app/lib/data/session-cache";
+// import { getCachedSession } from "@/lib/data/session-cache";
 import { getGuardedPortfolio } from "@/components/shared/portfolio-guard";
 import { unstable_cache } from "next/cache";
 
@@ -93,46 +94,46 @@ const getCachedInflationHistory = unstable_cache(
 );
 
 export default async function BondReportsPage({ params, searchParams }: Props) {
-	const session = await auth();
+	// Resolve deduplicated session alongside route params and searchParams in parallel
+	const [session, { id }, resolvedParams] = await Promise.all([
+		getCachedSession(),
+		params,
+		searchParams,
+	]);
+
 	if (!session?.user?.id) redirect("/sign-in");
 
-	const { id } = await params;
+	const userId = session.user.id;
 
-	// =====================================================================
-	// 1. PORTFOLIO GUARD: Securely fetch portfolio (replaces findUnique)
-	// =====================================================================
-	const { portfolio, errorComponent } = await getGuardedPortfolio({
-		searchParams: Promise.resolve({ portfolioId: id }),
-		userId: session.user.id,
-		transactionCategories: ["BONDS"],
-	});
-
-	// Return error component if user attempts to access another user's portfolio ID
-	if (errorComponent || !portfolio) return errorComponent;
-
-	// =====================================================================
-	// 2. PARALLEL DATA FETCHING FOR BONDS VIEW
-	// =====================================================================
+	// Execute portfolio guard and all independent bond data queries in a single parallel batch
 	const [
+		guardedResult,
 		allPortfoliosWithCash,
-		resolvedParams,
 		data,
 		inflationHistory,
 		absoluteChartData,
 	] = await Promise.all([
+		getGuardedPortfolio({
+			searchParams: Promise.resolve({ portfolioId: id }),
+			userId,
+			transactionCategories: ["BONDS"],
+		}),
 		db.portfolio.findMany({
 			where: {
-				userId: session.user.id,
+				userId,
 				targetCash: { gt: 0 },
 			},
 			select: { id: true, name: true },
 		}),
-		searchParams,
 		getBondsData(id),
 		getCachedInflationHistory(),
-		getCachedBondSnapshots(portfolio.id),
+		getCachedBondSnapshots(id),
 	]);
 
+	const { portfolio, errorComponent } = guardedResult;
+
+	// Return error component if user attempts to access another user's portfolio ID
+	if (errorComponent || !portfolio) return errorComponent;
 	if (!data) return notFound();
 
 	const highlightedId = resolvedParams?.portfolioId || null;
@@ -165,20 +166,6 @@ export default async function BondReportsPage({ params, searchParams }: Props) {
 					titleIcon={History}
 					subtitle="Ostatnio dodane serie"
 					description="Lista ostatnio zakupionych transz obligacji z możliwością szybkiego podglądu."
-					// action={
-					// 	<Button
-					// 		asChild
-					// 		className="bg-[color-mix(in_srgb,var(--theme-primary),black_10%)] text-white hover:bg-[color-mix(in_srgb,var(--theme-primary),black_10%)] hover:opacity-90 hover:shadow-[0_4px_20px_var(--theme-soft)] cursor-pointer font-bold rounded-xl shadow-sm transition-all h-10 px-5"
-					// 	>
-					// 		<Link
-					// 			href={`/dashboard/${id}/add-asset?cat=BONDS&source=bonds`}
-					// 			className="flex items-center gap-2"
-					// 		>
-					// 			<Plus className="w-4 h-4" />
-					// 			Dodaj Serię
-					// 		</Link>
-					// 	</Button>
-					// }
 				>
 					<div className="flex flex-wrap gap-4">
 						{recentBonds.length === 0 ? (

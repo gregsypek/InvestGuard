@@ -1,5 +1,14 @@
-import { auth } from "@/auth";
-import { getGuardedPortfolio } from "@/components/shared/portfolio-guard";
+import {
+	getCachedSession,
+	getCachedUserPortfolios,
+} from "@/app/lib/data/session-cache";
+
+import PortfolioEmptyState from "@/components/PortfolioEmptyState";
+import { getActivePortfolioId } from "@/lib/session";
+// import {
+// 	getCachedSession,
+// 	getCachedUserPortfolios,
+// } from "@/lib/data/session-cache";
 import { redirect } from "next/navigation";
 
 interface Props {
@@ -7,24 +16,45 @@ interface Props {
 }
 
 export default async function BondReportsLanding({ searchParams }: Props) {
-	const session = await auth();
+	// Resolve deduplicated session and active portfolioId (from URL or cookie) in parallel
+	const [session, requestedPortfolioId] = await Promise.all([
+		getCachedSession(),
+		getActivePortfolioId(searchParams),
+	]);
+
 	if (!session?.user?.id) redirect("/sign-in");
 
-	// 1. Strażnik weryfikuje ciasteczka, bazę i puste konta
-	const { portfolioId, errorComponent } = await getGuardedPortfolio({
-		searchParams,
-		userId: session.user.id,
-	});
+	// Reuse request-cached portfolio list from RootLayout (avoids fetching full assets/transactions before redirect)
+	const userPortfolios = await getCachedUserPortfolios(session.user.id);
 
-	// 2. Jeśli brakuje portfela, strażnik wyrzuci idealny ekran (np. PORTFOLIOS)
-	if (errorComponent) {
-		return <main className="container mx-auto">{errorComponent}</main>;
+	if (userPortfolios.length === 0) {
+		return (
+			<main className="container mx-auto">
+				<PortfolioEmptyState variant="PORTFOLIOS" />
+			</main>
+		);
 	}
 
-	// 3. Przekierowanie do właściwego portfela
-	if (portfolioId) {
-		redirect(`/bond-reports/${portfolioId}`);
+	if (requestedPortfolioId) {
+		const hasAccess = userPortfolios.some((p) => p.id === requestedPortfolioId);
+		if (!hasAccess) {
+			return (
+				<main className="container mx-auto">
+					<PortfolioEmptyState variant="NOT_FOUND" />
+				</main>
+			);
+		}
+		redirect(`/bond-reports/${requestedPortfolioId}`);
 	}
 
-	return null;
+	// Auto-select when the user owns exactly one portfolio
+	if (userPortfolios.length === 1) {
+		redirect(`/bond-reports/${userPortfolios[0].id}`);
+	}
+
+	return (
+		<main className="container mx-auto">
+			<PortfolioEmptyState variant="NOT_SELECTED" />
+		</main>
+	);
 }

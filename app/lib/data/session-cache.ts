@@ -20,3 +20,15 @@ export const getCachedUser = cache(async (userId: string) => {
 		},
 	});
 });
+
+export const getCachedUserPortfolios = cache(async (userId: string) => {
+	return db.portfolio.findMany({
+		where: { userId },
+		select: {
+			id: true,
+			name: true,
+			colorTheme: true,
+			lastRefreshedAt: true,
+		},
+	});
+});

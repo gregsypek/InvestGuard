@@ -1,4 +1,8 @@
-import { getCachedSession, getCachedUser } from "../lib/data/session-cache";
+import {
+	getCachedSession,
+	getCachedUser,
+	getCachedUserPortfolios,
+} from "../lib/data/session-cache";
 
 import Aside from "@/components/Aside";
 import { ChartProvider } from "@/components/providers/ChartProvider";
@@ -52,15 +56,7 @@ export default async function RootLayout({
 	const [dbUser, portfolios, fxRates, tickerIndices, marketAssets] =
 		await Promise.all([
 			getCachedUser(userId),
-			db.portfolio.findMany({
-				where: { userId },
-				select: {
-					id: true,
-					name: true,
-					colorTheme: true,
-					lastRefreshedAt: true,
-				},
-			}),
+			getCachedUserPortfolios(userId),
 			db.exchangeRate.findMany(),
 			hideMarketTicker
 				? Promise.resolve([])

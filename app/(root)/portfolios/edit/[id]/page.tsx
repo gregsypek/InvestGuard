@@ -5,8 +5,8 @@ import Link from "next/link";
 import PortfolioForm from "@/components/PortfolioForm";
 import { PortfoliosHeader } from "@/components/PortfoliosHeader";
 import { SectionLayout } from "@/components/shared/SectionLayout";
-import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { getCachedSession } from "@/app/lib/data/session-cache";
 import { getGlobalStats } from "@/lib/calculations";
 
 interface Props {
@@ -14,15 +14,14 @@ interface Props {
 }
 
 export default async function EditPortfolioPage({ params }: Props) {
-	const session = await auth();
+	// Resolve deduplicated session and route params concurrently
+	const [session, { id }] = await Promise.all([getCachedSession(), params]);
+
 	if (!session?.user?.id) {
 		redirect("/sign-in");
 	}
 
-	const { id } = await params;
-
-	// Single query: fetches all user portfolios with minimal asset fields for header stats,
-	// and extracts the edited portfolio directly from the result
+	// Single lightweight query: fetches all user portfolios for header stats and extracts edited portfolio
 	const allPortfolios = await db.portfolio.findMany({
 		where: {
 			userId: session.user.id,
@@ -76,14 +75,10 @@ export default async function EditPortfolioPage({ params }: Props) {
 			/>
 
 			<SectionLayout
-				title={portfolio ? `Edycja: ${portfolio.name}` : "Nowy Portfel"}
+				title={`Edycja: ${portfolio.name}`}
 				titleIcon={Settings2}
 				subtitle="Konfiguracja parametrów"
-				description={
-					portfolio
-						? "Zaktualizuj główne założenia, cel finansowy oraz docelową alokację procentową dla tego portfela."
-						: "Zdefiniuj podstawowe parametry, cel finansowy i idealną alokację kapitału dla swojej nowej strategii."
-				}
+				description="Zaktualizuj główne założenia, cel finansowy oraz docelową alokację procentową dla tego portfela."
 			>
 				<PortfolioForm initialData={portfolio} portfolioId={id} />
 			</SectionLayout>

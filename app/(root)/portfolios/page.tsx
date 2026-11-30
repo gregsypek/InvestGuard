@@ -1,6 +1,7 @@
+import { getCachedSession, getCachedUser } from "@/app/lib/data/session-cache";
+
 import PortfolioEmptyState from "@/components/PortfolioEmptyState";
 import PortfoliosClientView from "@/components/ui/PortfolioClientView";
-import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActivePortfolioId } from "@/lib/session";
 import { getGlobalStats } from "@/lib/calculations";
@@ -17,22 +18,26 @@ interface Props {
 }
 
 export default async function PortfoliosPage({ searchParams }: Props) {
-	const session = await auth();
+	// Resolve deduplicated session and route searchParams concurrently
+	const [session, resolvedSearchParams] = await Promise.all([
+		getCachedSession(),
+		searchParams,
+	]);
 
 	if (!session?.user?.id) {
 		redirect("/sign-in");
 	}
 
-	const resolvedSearchParams = await searchParams;
+	const userId = session.user.id;
 	const isFromOverview = resolvedSearchParams?.from === "overview";
 	const historySearchParams = isFromOverview
 		? { ...resolvedSearchParams, from: undefined }
 		: resolvedSearchParams;
 
-	// Fetch portfolios (with lightweight transactionHistories projection), user settings, and active portfolio ID in parallel
+	// Fetch portfolios, deduplicated user profile (defaultPortfolioId), and active portfolio ID in parallel
 	const [portfolios, user, rawPortfolioId] = await Promise.all([
 		db.portfolio.findMany({
-			where: { userId: session.user.id },
+			where: { userId },
 			include: {
 				assets: true,
 				transactionHistories: {
@@ -53,11 +58,8 @@ export default async function PortfoliosPage({ searchParams }: Props) {
 			},
 			orderBy: { createdAt: "desc" },
 		}),
-		db.user.findUnique({
-			where: { id: session.user.id },
-			select: { defaultPortfolioId: true },
-		}),
-		getActivePortfolioId(searchParams),
+		getCachedUser(userId),
+		getActivePortfolioId(Promise.resolve(resolvedSearchParams)),
 	]);
 
 	if (portfolios.length === 0) {
@@ -70,11 +72,7 @@ export default async function PortfoliosPage({ searchParams }: Props) {
 		getGlobalStats(portfolios as any);
 
 	const { simulatedSnapshots, realSnapshots, oldestRealSnapshotDate } =
-		await getPortfolioSnapshotsHistory(
-			portfolios,
-			resolvedSearchParams,
-			session.user.id,
-		);
+		await getPortfolioSnapshotsHistory(portfolios, historySearchParams, userId);
 
 	return (
 		<div className="space-y-10">

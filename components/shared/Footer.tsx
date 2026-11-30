@@ -1,17 +1,22 @@
 import { APP_NAME } from "@/lib/constants";
 import { Button } from "../ui/button";
 import { Globe } from "lucide-react";
+import { HeaderTexture } from "./HeaderTexture";
+// import { HeaderTexture } from "@/components/HeaderTexture";
 import { Input } from "../ui/input";
 import Link from "next/link";
 import ModeToggle from "./header/ModeToggle";
 
 function Footer() {
 	return (
-		<footer className="relative overflow-hidden w-full border-t border-t-border bg-footer-gradient pt-10 pb-6">
-			{/* Oversized inline SVG allocation ring cropped on the right edge */}
+		<footer className="page-container relative overflow-hidden w-full rounded-t-2xl shadow-lg bg-slate-950 bg-linear-to-r from-theme-primary-light dark:from-theme-primary-dark via-slate-900 to-slate-950 border-t border-theme-primary/20 text-slate-200 pt-10 pb-6">
+			{/* Dynamic theme-aware background texture shared with AppHeaderLayout */}
+			{/* <HeaderTexture /> */}
+
+			{/* Oversized inline SVG allocation ring balancing the right dark edge */}
 			<div
 				aria-hidden="true"
-				className="pointer-events-none select-none absolute -right-44 sm:-right-48 top-1/2 -translate-y-1/2 w-[380px] h-[380px] sm:w-[460px] sm:h-[460px] text-t-text-tertiary opacity-[0.08] dark:opacity-[0.1]"
+				className="pointer-events-none select-none absolute -right-44 sm:-right-48 top-1/2 -translate-y-1/2 w-[380px] h-[380px] sm:w-[460px] sm:h-[460px] text-theme-primary opacity-[0.14]"
 			>
 				<svg
 					viewBox="0 0 64 64"
@@ -56,18 +61,19 @@ function Footer() {
 					</g>
 				</svg>
 			</div>
+
 			<div className="relative z-10 page-container">
 				<div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
-					{/* Column 1: Brand Wordmark & Compact Newsletter */}
+					{/* Column 1: Brand Wordmark & Frosted Glass Newsletter */}
 					<div className="md:col-span-2 space-y-3">
 						<Link href="/" className="inline-block">
-							<span className="text-xl font-black tracking-tighter text-t-text-primary">
+							<span className="text-xl font-black tracking-tighter text-white drop-shadow-sm">
 								{APP_NAME}
-								<span className="text-t-text-tertiary">.</span>
+								<span className="text-theme-primary">.</span>
 							</span>
 						</Link>
 
-						<p className="text-t-text-secondary text-xs max-w-sm leading-relaxed">
+						<p className="text-slate-300/80 text-xs max-w-sm leading-relaxed">
 							Dołącz do inwestorów, którzy optymalizują swoje portfele na
 							wyższym poziomie. Otrzymuj informacje o nowych funkcjach i
 							integracjach.
@@ -77,12 +83,12 @@ function Footer() {
 							<Input
 								type="email"
 								placeholder="Twój adres email"
-								className="h-9 rounded-xl bg-t-bg-base border-t-border focus-visible:ring-1 focus-visible:ring-t-text-tertiary text-xs text-t-text-primary"
+								className="h-9 rounded-xl bg-white/5 border-white/10 backdrop-blur-md focus-visible:ring-1 focus-visible:ring-theme-primary/50 text-xs text-slate-200 placeholder:text-slate-400"
 							/>
 							<Button
 								type="button"
 								variant="outline"
-								className="h-9 px-4 rounded-xl border-t-border bg-t-bg-base hover:bg-t-hover text-t-text-secondary hover:text-t-text-primary font-bold uppercase tracking-widest text-[10px] transition-colors shrink-0 cursor-pointer"
+								className="h-9 px-4 rounded-xl border-white/15 bg-white/10 hover:bg-white/15 text-slate-200 hover:text-white font-bold uppercase tracking-widest text-[10px] transition-colors shrink-0 cursor-pointer"
 							>
 								Zapisz
 							</Button>
@@ -91,30 +97,30 @@ function Footer() {
 
 					{/* Column 2: Platform Navigation */}
 					<div className="flex flex-col space-y-2">
-						<h4 className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary mb-1">
+						<h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">
 							Platforma
 						</h4>
 						<Link
 							href="/"
-							className="text-xs text-t-text-secondary hover:text-t-text-primary transition-colors"
+							className="text-xs text-slate-300/80 hover:text-white transition-colors"
 						>
 							Przegląd Inwestycji
 						</Link>
 						<Link
 							href="/portfolios"
-							className="text-xs text-t-text-secondary hover:text-t-text-primary transition-colors"
+							className="text-xs text-slate-300/80 hover:text-white transition-colors"
 						>
 							Twoje Portfele
 						</Link>
 						<Link
 							href="/planner"
-							className="text-xs text-t-text-secondary hover:text-t-text-primary transition-colors"
+							className="text-xs text-slate-300/80 hover:text-white transition-colors"
 						>
 							Planowanie
 						</Link>
 						<Link
 							href="/demo"
-							className="text-xs text-t-text-secondary hover:text-t-text-primary transition-colors"
+							className="text-xs text-slate-300/80 hover:text-white transition-colors"
 						>
 							Wersja Demo
 						</Link>
@@ -122,30 +128,30 @@ function Footer() {
 
 					{/* Column 3: Legal & Support */}
 					<div className="flex flex-col space-y-2">
-						<h4 className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary mb-1">
+						<h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">
 							Zasoby
 						</h4>
 						<Link
 							href="/settings"
-							className="text-xs text-t-text-secondary hover:text-t-text-primary transition-colors"
+							className="text-xs text-slate-300/80 hover:text-white transition-colors"
 						>
 							Ustawienia Systemu
 						</Link>
 						<Link
 							href="#"
-							className="text-xs text-t-text-secondary hover:text-t-text-primary transition-colors"
+							className="text-xs text-slate-300/80 hover:text-white transition-colors"
 						>
 							Polityka Prywatności
 						</Link>
 						<Link
 							href="#"
-							className="text-xs text-t-text-secondary hover:text-t-text-primary transition-colors"
+							className="text-xs text-slate-300/80 hover:text-white transition-colors"
 						>
 							Regulamin
 						</Link>
 						<Link
 							href="#"
-							className="text-xs text-t-text-secondary hover:text-t-text-primary transition-colors"
+							className="text-xs text-slate-300/80 hover:text-white transition-colors"
 						>
 							Kontakt & Wsparcie
 						</Link>
@@ -153,17 +159,17 @@ function Footer() {
 				</div>
 
 				{/* Bottom Copyright, Locale & Theme Bar */}
-				<div className="pt-5 border-t border-t-border-subtle flex flex-col sm:flex-row justify-between items-center gap-4">
-					<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary text-center sm:text-left">
+				<div className="pt-5 border-t border-white/10 flex flex-col sm:flex-row justify-between items-center gap-4">
+					<p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center sm:text-left">
 						&copy; 2026 {APP_NAME}. Wszelkie prawa zastrzeżone.
 					</p>
 
-					<div className="flex items-center gap-3">
-						<span className="flex items-center gap-1.5 text-t-text-tertiary text-[10px] font-bold uppercase tracking-widest">
+					<div className="flex items-center gap-3 [&_button]:text-slate-300 [&_button]:hover:text-white [&_button]:hover:bg-white/10">
+						<span className="flex items-center gap-1.5 text-slate-400 text-[10px] font-bold uppercase tracking-widest">
 							<Globe className="w-3.5 h-3.5" />
 							<span>PL</span>
 						</span>
-						<div className="w-px h-4 bg-t-border" />
+						<div className="w-px h-4 bg-white/10" />
 						<ModeToggle />
 					</div>
 				</div>

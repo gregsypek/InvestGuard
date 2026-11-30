@@ -80,7 +80,9 @@
 	--color-cash: var(--cash);
 
 	/* Motyw portfela */
-	--color-theme-primary: var(--theme-primary);
+	/* --color-theme-primary: var(--theme-primary);
+	 */
+	--color-theme-primary: var(--theme-accent);
 
 	/*  oklab utrzymuje żywość, a #020617 (slate-950) zapobiega powstawaniu "błota" na słabych ekranach */
 	--color-theme-primary-dark: color-mix(
@@ -551,6 +553,7 @@
 			var(--t-bg-panel) 0%,
 			color-mix(in srgb, var(--t-bg-panel) 98.5%, var(--theme-primary)) 100%
 		);
+	--theme-accent: var(--theme-primary);
 }
 
 .dark {
@@ -583,6 +586,19 @@
 			var(--t-bg-panel) 45%,
 			var(--t-bg-base) 100%
 		);
+	--header-dark-gradient:
+		radial-gradient(
+			38% 120% at 0% 0%,
+			color-mix(in srgb, var(--theme-primary) 6%, transparent) 0%,
+			transparent 70%
+		),
+		linear-gradient(
+			180deg,
+			color-mix(in srgb, var(--t-bg-panel) 97%, var(--theme-primary)) 0%,
+			var(--t-bg-panel) 45%,
+			var(--t-bg-base) 100%
+		);
+	--theme-accent: color-mix(in oklab, var(--theme-primary) 75%, #94a3b8);
 }
 
 @layer components {
@@ -629,4 +645,9 @@
 
 @utility header-main-stat {
 	@apply text-4xl sm:text-5xl md:text-6xl font-black tracking-tighter text-white drop-shadow-sm truncate;
+}
+
+@utility bg-header-dark-gradient {
+	background-color: var(--t-bg-panel);
+	background-image: var(--header-dark-gradient);
 }

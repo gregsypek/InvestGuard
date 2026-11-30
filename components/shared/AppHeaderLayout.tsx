@@ -30,24 +30,7 @@ export function AppHeaderLayout({
 	return (
 		<header
 			className={cn(
-				"relative overflow-hidden flex flex-col gap-6 md:gap-6 -mx-3 md:-mx-10 px-3 md:px-10 py-3 md:py-6 rounded-b-2xl shadow-lg",
-
-				// ==========================================
-				//  TŁO I GRADIENTY NAGŁÓWKA
-				// ==========================================
-				"bg-slate-950", // 1. Baza: Najciemniejszy granat/czerń
-
-				// 2. Gradient: Z lewej strony mocny kolor motywu (np. /30 oznacza 30% widoczności).
-				// Jeśli chcesz mocniejszy kolor motywu, zmień /30 na /50 lub /80!
-				// "bg-gradient-to-r from-theme-primary/20 via-slate-900 to-slate-950",
-				"bg-linear-to-r from-theme-primary-light dark:from-theme-primary-dark via-slate-900 to-slate-950",
-				// 3. Ramka na samym dole (oddzielająca od jasnego tła reszty strony)
-				"border-b border-theme-primary/20",
-
-				// 4. Domyślny kolor tekstu wewnątrz (wymuszamy jasny, by był czytelny)
-				"text-slate-200",
-				// ==========================================
-
+				"relative overflow-hidden flex flex-col gap-6 md:gap-6 -mx-3 md:-mx-10 px-3 md:px-10 py-3 md:py-6 rounded-b-2xl shadow-lg border-b border-theme-primary/20 dark:border-t-border-subtle dark:bg-header-dark-gradient bg-linear-to-r from-theme-primary-dark via-slate-900 to-slate-950 text-slate-200",
 				className,
 			)}
 		>

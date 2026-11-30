@@ -7,11 +7,11 @@ import ModeToggle from "./header/ModeToggle";
 
 function Footer() {
 	return (
-		<footer className="page-container relative overflow-hidden w-full rounded-t-2xl shadow-lg bg-slate-950 bg-linear-to-r from-theme-primary-light dark:from-theme-primary-dark via-slate-900 to-slate-950 border-t border-theme-primary/20 text-slate-200 pt-10 pb-6">
+		<footer className="page-container relative overflow-hidden w-full rounded-t-2xl shadow-lg border-t border-theme-primary/20 dark:border-t-border-subtle dark:bg-footer-gradient bg-linear-to-r from-theme-primary-dark via-slate-900 to-slate-950 text-slate-200 pt-10 pb-6">
 			{/* Oversized inline SVG allocation ring balancing the right dark edge */}
 			<div
 				aria-hidden="true"
-				className="pointer-events-none select-none absolute -right-44 sm:-right-48 top-1/2 -translate-y-1/2 w-[380px] h-[380px] sm:w-[460px] sm:h-[460px] text-theme-primary opacity-[0.14]"
+				className="pointer-events-none select-none absolute -right-44 sm:-right-48 top-1/2 -translate-y-1/2 w-[380px] h-[380px] sm:w-[460px] sm:h-[460px] text-t-text-tertiary opacity-[0.14]"
 			>
 				<svg
 					viewBox="0 0 64 64"

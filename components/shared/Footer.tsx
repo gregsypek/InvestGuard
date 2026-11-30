@@ -1,8 +1,6 @@
 import { APP_NAME } from "@/lib/constants";
 import { Button } from "../ui/button";
 import { Globe } from "lucide-react";
-import { HeaderTexture } from "./HeaderTexture";
-// import { HeaderTexture } from "@/components/HeaderTexture";
 import { Input } from "../ui/input";
 import Link from "next/link";
 import ModeToggle from "./header/ModeToggle";
@@ -10,9 +8,6 @@ import ModeToggle from "./header/ModeToggle";
 function Footer() {
 	return (
 		<footer className="page-container relative overflow-hidden w-full rounded-t-2xl shadow-lg bg-slate-950 bg-linear-to-r from-theme-primary-light dark:from-theme-primary-dark via-slate-900 to-slate-950 border-t border-theme-primary/20 text-slate-200 pt-10 pb-6">
-			{/* Dynamic theme-aware background texture shared with AppHeaderLayout */}
-			{/* <HeaderTexture /> */}
-
 			{/* Oversized inline SVG allocation ring balancing the right dark edge */}
 			<div
 				aria-hidden="true"

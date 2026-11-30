@@ -379,7 +379,7 @@ export function MonthlyPurchasesSection({
 							icon={Plus}
 							variant="outline"
 							href={`/dashboard/${targetPortfolioId}/add-asset?source=activity`}
-							className="border-slate-800 bg-slate-800 hover:text-slate-300 text-theme-primary"
+							className="border-slate-800 bg-slate-800 dark:hover:text-slate-300 text-slate-300 dark:text-theme-primary hover:text-theme-primary"
 						/>
 					)
 				}

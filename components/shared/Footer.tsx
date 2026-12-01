@@ -4,10 +4,11 @@ import { Globe } from "lucide-react";
 import { Input } from "../ui/input";
 import Link from "next/link";
 import ModeToggle from "./header/ModeToggle";
+import { NewsletterForm } from "./NewsletterForm";
 
 function Footer() {
 	return (
-		<footer className="page-container relative overflow-hidden w-full rounded-t-2xl shadow-lg border-t border-theme-primary/20 dark:border-t-border-subtle dark:bg-footer-gradient bg-linear-to-r from-theme-primary-dark via-slate-900 to-slate-950 text-slate-200 pt-10 pb-6">
+		<footer className="page-container relative overflow-hidden w-full rounded-t-2xl shadow-lg border-t border-theme-primary/20 dark:border-t-border-subtle dark:bg-footer-gradient bg-linear-to-r from-theme-primary-dark via-slate-900 to-slate-950 text-slate-200 pt-7 pb-5 sm:pt-10 sm:pb-6">
 			{/* Oversized inline SVG allocation ring balancing the right dark edge */}
 			<div
 				aria-hidden="true"
@@ -57,10 +58,10 @@ function Footer() {
 				</svg>
 			</div>
 
-			<div className="relative z-10 page-container">
-				<div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
-					{/* Column 1: Brand Wordmark & Frosted Glass Newsletter */}
-					<div className="md:col-span-2 space-y-3">
+			<div className="relative z-10">
+				<div className="grid grid-cols-1 md:grid-cols-4 gap-6 md:gap-8 mb-6 md:mb-8">
+					{/* Column 1-2: Brand Wordmark & Frosted Glass Newsletter */}
+					<div className="md:col-span-2 space-y-2.5 sm:space-y-3">
 						<Link href="/" className="inline-block">
 							<span className="text-xl font-black tracking-tighter text-white drop-shadow-sm">
 								{APP_NAME}
@@ -74,7 +75,7 @@ function Footer() {
 							integracjach.
 						</p>
 
-						<div className="flex gap-2 max-w-sm pt-1">
+						{/* <div className="flex gap-2 max-w-sm pt-1">
 							<Input
 								type="email"
 								placeholder="Twój adres email"
@@ -87,74 +88,78 @@ function Footer() {
 							>
 								Zapisz
 							</Button>
+						</div> */}
+						<NewsletterForm />
+					</div>
+
+					{/* Columns 3-4: Side-by-side navigation on both mobile and desktop */}
+					<div className="md:col-span-2 grid grid-cols-2 gap-6 sm:gap-8">
+						{/* Platform Navigation */}
+						<div className="flex flex-col space-y-1.5 sm:space-y-2">
+							<h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-0.5 sm:mb-1">
+								Platforma
+							</h4>
+							<Link
+								href="/"
+								className="text-xs text-slate-300/80 hover:text-white transition-colors"
+							>
+								Przegląd Inwestycji
+							</Link>
+							<Link
+								href="/portfolios"
+								className="text-xs text-slate-300/80 hover:text-white transition-colors"
+							>
+								Twoje Portfele
+							</Link>
+							<Link
+								href="/planner"
+								className="text-xs text-slate-300/80 hover:text-white transition-colors"
+							>
+								Planowanie
+							</Link>
+							<Link
+								href="/demo"
+								className="text-xs text-slate-300/80 hover:text-white transition-colors"
+							>
+								Wersja Demo
+							</Link>
 						</div>
-					</div>
 
-					{/* Column 2: Platform Navigation */}
-					<div className="flex flex-col space-y-2">
-						<h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">
-							Platforma
-						</h4>
-						<Link
-							href="/"
-							className="text-xs text-slate-300/80 hover:text-white transition-colors"
-						>
-							Przegląd Inwestycji
-						</Link>
-						<Link
-							href="/portfolios"
-							className="text-xs text-slate-300/80 hover:text-white transition-colors"
-						>
-							Twoje Portfele
-						</Link>
-						<Link
-							href="/planner"
-							className="text-xs text-slate-300/80 hover:text-white transition-colors"
-						>
-							Planowanie
-						</Link>
-						<Link
-							href="/demo"
-							className="text-xs text-slate-300/80 hover:text-white transition-colors"
-						>
-							Wersja Demo
-						</Link>
-					</div>
-
-					{/* Column 3: Legal & Support */}
-					<div className="flex flex-col space-y-2">
-						<h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">
-							Zasoby
-						</h4>
-						<Link
-							href="/settings"
-							className="text-xs text-slate-300/80 hover:text-white transition-colors"
-						>
-							Ustawienia Systemu
-						</Link>
-						<Link
-							href="#"
-							className="text-xs text-slate-300/80 hover:text-white transition-colors"
-						>
-							Polityka Prywatności
-						</Link>
-						<Link
-							href="#"
-							className="text-xs text-slate-300/80 hover:text-white transition-colors"
-						>
-							Regulamin
-						</Link>
-						<Link
-							href="#"
-							className="text-xs text-slate-300/80 hover:text-white transition-colors"
-						>
-							Kontakt & Wsparcie
-						</Link>
+						{/* Legal & Support */}
+						<div className="flex flex-col space-y-1.5 sm:space-y-2">
+							<h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-0.5 sm:mb-1">
+								Zasoby
+							</h4>
+							<Link
+								href="/settings"
+								className="text-xs text-slate-300/80 hover:text-white transition-colors"
+							>
+								Ustawienia Systemu
+							</Link>
+							<Link
+								href="#"
+								className="text-xs text-slate-300/80 hover:text-white transition-colors"
+							>
+								Polityka Prywatności
+							</Link>
+							<Link
+								href="#"
+								className="text-xs text-slate-300/80 hover:text-white transition-colors"
+							>
+								Regulamin
+							</Link>
+							<Link
+								href="#"
+								className="text-xs text-slate-300/80 hover:text-white transition-colors"
+							>
+								Kontakt & Wsparcie
+							</Link>
+						</div>
 					</div>
 				</div>
 
 				{/* Bottom Copyright, Locale & Theme Bar */}
-				<div className="pt-5 border-t border-white/10 flex flex-col sm:flex-row justify-between items-center gap-4">
+				<div className="pt-4 sm:pt-5 border-t border-white/10 flex flex-col sm:flex-row justify-between items-center gap-3 sm:gap-4">
 					<p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 text-center sm:text-left">
 						&copy; 2026 {APP_NAME}. Wszelkie prawa zastrzeżone.
 					</p>

@@ -305,3 +305,11 @@ model BondSeriesConfig {
   margin        Float? // Marża na kolejne lata (np. 2.00) - null dla stałoprocentowych (TOS/DOS)
   updatedAt     DateTime @updatedAt
 }
+
+model NewsletterSubscriber {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

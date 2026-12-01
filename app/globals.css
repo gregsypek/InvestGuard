@@ -82,7 +82,7 @@
 	/* Motyw portfela */
 	/* --color-theme-primary: var(--theme-primary);
 	 */
-	--color-theme-primary: var(--theme-accent);
+	/* --color-theme-primary: var(--theme-accent); */
 
 	/*  oklab utrzymuje żywość, a #020617 (slate-950) zapobiega powstawaniu "błota" na słabych ekranach */
 	--color-theme-primary-dark: color-mix(
@@ -97,6 +97,16 @@
 	);
 	--color-theme-soft: var(--theme-soft);
 	--color-theme-border: var(--theme-border);
+	--color-theme-primary: color-mix(
+		in oklab,
+		var(--theme-primary) var(--theme-chroma),
+		#94a3b8
+	);
+	--color-theme-border: color-mix(
+		in oklab,
+		var(--theme-primary) var(--theme-border-alpha),
+		transparent
+	);
 }
 
 /* =========================================
@@ -494,6 +504,8 @@
 	--t-text-primary: #e2e8f0;
 	--t-text-secondary: #94a3b8;
 	--t-text-tertiary: #64748b;
+	--theme-chroma: 100%;
+	--theme-border-alpha: 30%;
 }
 /* =========================================
    TICKER
@@ -546,7 +558,7 @@
 		radial-gradient(
 			38% 120% at 100% 0%,
 			color-mix(in srgb, var(--theme-primary) 8%, transparent) 0%,
-			transparent 70%
+			transparent 40%
 		),
 		linear-gradient(
 			180deg,
@@ -554,6 +566,8 @@
 			color-mix(in srgb, var(--t-bg-panel) 98.5%, var(--theme-primary)) 100%
 		);
 	--theme-accent: var(--theme-primary);
+	--theme-chroma: 100%;
+	--theme-border-alpha: 30%;
 }
 
 .dark {
@@ -578,7 +592,7 @@
 		radial-gradient(
 			38% 120% at 100% 0%,
 			color-mix(in srgb, var(--theme-primary) 6%, transparent) 0%,
-			transparent 70%
+			transparent 30%
 		),
 		linear-gradient(
 			180deg,
@@ -599,6 +613,8 @@
 			var(--t-bg-base) 100%
 		);
 	--theme-accent: color-mix(in oklab, var(--theme-primary) 75%, #94a3b8);
+	--theme-chroma: 75%;
+	--theme-border-alpha: 20%;
 }
 
 @layer components {

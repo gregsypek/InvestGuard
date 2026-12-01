@@ -58,7 +58,7 @@ export default function Aside({ onClose }: { onClose?: () => void }) {
 	const isOverviewActive = pathname === "/";
 
 	return (
-		<aside className="hidden md:flex flex-col md:w-20 lg:w-64 backdrop-blur-xl border-r border-t-border-subtle transition-all duration-300 shadow-sm z-40 bg-t-bg-panel">
+		<aside className="hidden md:flex flex-col md:w-20 lg:w-64 backdrop-blur-xl border-r border-t-border-subtle transition-all duration-300 shadow-sm z-40 bg-t-bg-panel dark:bg-footer-gradient">
 			{/* Brand Logo */}
 			<div className="p-3 lg:p-6 flex justify-center lg:justify-start">
 				<Link

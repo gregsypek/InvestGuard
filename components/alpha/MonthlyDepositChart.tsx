@@ -111,7 +111,9 @@ export function MonthlyDepositsChart({
 						dataKey="amount"
 						fill="var(--theme-primary)"
 						radius={[4, 4, 0, 0]}
-						maxBarSize={48} // 🚀 FIX: Zamiast sztywnego barSize={32}, pozwalamy słupkom oddychać, ale nie pozwalamy im urosnąć powyżej 48px
+						maxBarSize={48}
+						opacity={0.8}
+						// 🚀 FIX: Zamiast sztywnego barSize={32}, pozwalamy słupkom oddychać, ale nie pozwalamy im urosnąć powyżej 48px
 					/>
 
 					{/* 2. Następnie rysujemy linię (będzie na wierzchu) w kontrastowym kolorze */}

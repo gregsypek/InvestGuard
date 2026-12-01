@@ -1,4 +1,4 @@
-import { AlertCircle, ChartArea, ListOrdered } from "lucide-react";
+import { AlertCircle, BarChart3, ChartArea, ListOrdered } from "lucide-react";
 import { Category, Prisma } from "@prisma/client";
 import {
 	Pagination,
@@ -248,80 +248,87 @@ export default async function ActivityPage({
 				hasActiveFilters={hasActiveFilters}
 				portfolios={userPortfolios}
 			/>
-
 			<SectionNavTabs sections={ACTIVITY_SECTIONS} />
 
 			{/* KPI summary cards for transaction history */}
-			<div id="section-stats" className="scroll-mt-20 section-padding">
-				<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-					<div
-						className="bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-sm cursor-help"
-						title={volumeTooltipText}
-					>
-						<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1 underline decoration-dotted decoration-t-text-tertiary">
-							Łączny Wolumen Operacji
-						</span>
-						<span className="text-2xl font-black text-t-text-primary tabular-nums tracking-tight">
-							{formatCurrency(totalVolumeValue, 0)}{" "}
-							<span className="text-xs font-bold text-t-text-tertiary">
-								PLN
+			<div id="section-stats" className="scroll-mt-20">
+				<SectionLayout
+					title="Statystyki Operacji"
+					titleIcon={BarChart3}
+					subtitle="Kluczowe wskaźniki aktywności"
+					description="Zbiorcze zestawienie łącznego wolumenu obrotów, średniej wartości pojedynczej transakcji, relacji zakupów do sprzedaży oraz zaksięgowanego dochodu pasywnego."
+				>
+					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+						<div
+							className="bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-sm cursor-help"
+							title={volumeTooltipText}
+						>
+							<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1 underline decoration-dotted decoration-t-text-tertiary">
+								Łączny Wolumen Operacji
 							</span>
-						</span>
-						<span className="text-[10px] text-t-text-secondary mt-1 block">
-							Suma obrotów ({meaningfulCount} operacji)
-						</span>
-					</div>
-
-					<div className="bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-sm">
-						<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1">
-							Średnia Transakcja
-						</span>
-						<span className="text-2xl font-black text-blue-500 tabular-nums tracking-tight">
-							{formatCurrency(avgTransactionValue, 0)}{" "}
-							<span className="text-xs font-bold text-t-text-tertiary">
-								PLN
+							<span className="text-2xl font-black text-t-text-primary tabular-nums tracking-tight">
+								{formatCurrency(totalVolumeValue, 0)}{" "}
+								<span className="text-xs font-bold text-t-text-tertiary">
+									PLN
+								</span>
 							</span>
-						</span>
-						<span className="text-[10px] text-t-text-secondary mt-1 block">
-							Średnia wartość pojedynczej operacji
-						</span>
-					</div>
-
-					<div className="bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-sm">
-						<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1">
-							Zakupy / Sprzedaże
-						</span>
-						<div className="flex items-baseline gap-2 tabular-nums tracking-tight">
-							<span className="text-2xl font-black text-emerald-500">
-								{buyCount}
-							</span>
-							<span className="text-sm font-bold text-t-text-tertiary">/</span>
-							<span className="text-xl font-black text-rose-500">
-								{sellCount}
+							<span className="text-[10px] text-t-text-secondary mt-1 block">
+								Suma obrotów ({meaningfulCount} operacji)
 							</span>
 						</div>
-						<span className="text-[10px] text-t-text-secondary mt-1 block">
-							Akumulacja vs redukcja pozycji
-						</span>
-					</div>
 
-					<div className="bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-sm">
-						<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1">
-							Dywidendy i Odsetki
-						</span>
-						<span className="text-2xl font-black text-purple-500 tabular-nums tracking-tight">
-							+{formatCurrency(totalPassiveIncome, 0)}{" "}
-							<span className="text-xs font-bold text-t-text-tertiary">
-								PLN
+						<div className="bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-sm">
+							<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1">
+								Średnia Transakcja
 							</span>
-						</span>
-						<span className="text-[10px] text-t-text-secondary mt-1 block">
-							Zaksięgowany dochód pasywny
-						</span>
-					</div>
-				</div>
-			</div>
+							<span className="text-2xl font-black text-blue-500 tabular-nums tracking-tight">
+								{formatCurrency(avgTransactionValue, 0)}{" "}
+								<span className="text-xs font-bold text-t-text-tertiary">
+									PLN
+								</span>
+							</span>
+							<span className="text-[10px] text-t-text-secondary mt-1 block">
+								Średnia wartość pojedynczej operacji
+							</span>
+						</div>
 
+						<div className="bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-sm">
+							<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1">
+								Zakupy / Sprzedaże
+							</span>
+							<div className="flex items-baseline gap-2 tabular-nums tracking-tight">
+								<span className="text-2xl font-black text-emerald-500">
+									{buyCount}
+								</span>
+								<span className="text-sm font-bold text-t-text-tertiary">
+									/
+								</span>
+								<span className="text-xl font-black text-rose-500">
+									{sellCount}
+								</span>
+							</div>
+							<span className="text-[10px] text-t-text-secondary mt-1 block">
+								Akumulacja vs redukcja pozycji
+							</span>
+						</div>
+
+						<div className="bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-sm">
+							<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1">
+								Dywidendy i Odsetki
+							</span>
+							<span className="text-2xl font-black text-purple-500 tabular-nums tracking-tight">
+								+{formatCurrency(totalPassiveIncome, 0)}{" "}
+								<span className="text-xs font-bold text-t-text-tertiary">
+									PLN
+								</span>
+							</span>
+							<span className="text-[10px] text-t-text-secondary mt-1 block">
+								Zaksięgowany dochód pasywny
+							</span>
+						</div>
+					</div>
+				</SectionLayout>
+			</div>
 			{/* SECTION 2: CHART ANALYSIS */}
 			<div id="section-history-chart" className="scroll-mt-20">
 				<SectionLayout
@@ -339,13 +346,11 @@ export default async function ActivityPage({
 					/>
 				</SectionLayout>
 			</div>
-
 			{/* SECTION 3: MONTHLY PURCHASES CARDS */}
 			<MonthlyPurchasesSection
 				buyTransactions={buyTransactions}
 				portfolios={userPortfolios}
 			/>
-
 			{/* SECTION 4: TRANSACTION LEDGER */}
 			<div id="section-activity-table" className="scroll-mt-20">
 				<SectionLayout
@@ -360,7 +365,6 @@ export default async function ActivityPage({
 					/>
 				</SectionLayout>
 			</div>
-
 			{/* PAGINATION */}
 			{meta.totalPages > 1 && (
 				<div className="pt-2 pb-12 flex justify-center">

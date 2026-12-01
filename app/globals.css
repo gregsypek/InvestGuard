@@ -180,7 +180,7 @@
 	@apply w-full max-w-360 mx-auto px-4 sm:px-6 lg:px-8;
 }
 @utility section-padding {
-	@apply py-6 sm:py-8 lg:py-10;
+	@apply py-6 sm:py-8 lg:py-10 xl:py-18;
 }
 @utility content-mt {
 	@apply mt-5 md:mt-6 lg:mt-8;

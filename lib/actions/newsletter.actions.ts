@@ -1,7 +1,8 @@
 "use server";
 
+import { RESEND_FROM_EMAIL, resend } from "@/lib/resend";
+
 import { APP_NAME } from "@/lib/constants";
-import { Resend } from "resend";
 import { db } from "@/lib/db";
 import { z } from "zod";
 
@@ -55,12 +56,11 @@ export async function subscribeToNewsletter(
 			});
 		}
 
-		// Send welcome email asynchronously without failing the subscription if mail delivery errors
-		if (process.env.RESEND_API_KEY) {
+		// Send welcome email asynchronously without failing subscription if mail delivery errors
+		if (resend) {
 			try {
-				const resend = new Resend(process.env.RESEND_API_KEY);
 				await resend.emails.send({
-					from: `${APP_NAME} <onboarding@resend.dev>`,
+					from: RESEND_FROM_EMAIL,
 					to: email,
 					subject: `Witaj w ${APP_NAME} — potwierdzenie subskrypcji`,
 					html: `<p>Dziękujemy za dołączenie do newslettera <strong>${APP_NAME}</strong>. Będziemy informować Cię o nowych funkcjach analitycznych i integracjach portfelowych.</p>`,

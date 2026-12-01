@@ -1,13 +1,19 @@
 "use server";
 
-import { Resend } from "resend";
+import { RESEND_FROM_EMAIL, resend } from "@/lib/resend";
+
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 
-const resend = new Resend(process.env.RESEND_API_KEY);
-
 export async function runSmartAlerts(forceTest: boolean = false) {
 	try {
+		if (!resend) {
+			return {
+				success: false,
+				error: "Brak skonfigurowanego klucza RESEND_API_KEY.",
+			};
+		}
+
 		const session = await auth();
 		if (!session?.user?.id) {
 			return { success: false, error: "Brak autoryzacji." };
@@ -15,7 +21,7 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 
 		const userId = session.user.id;
 
-		// Pobieramy użytkownika wraz z jego ustawieniami alertów
+		// Fetch user profile along with alert preferences
 		const dbUser = await db.user.findUnique({
 			where: { id: userId },
 			select: {
@@ -30,7 +36,7 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 		if (!dbUser || !dbUser.email) {
 			return {
 				success: false,
-				error: "Nie znaleziono użytkownika lub adresu e-mail.",
+				error: "Nie  znaleziono użytkownika lub adresu e-mail.",
 			};
 		}
 
@@ -39,11 +45,9 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 		const today = new Date();
 
 		// ==========================================
-		// 1. STRAŻNIK OBLIGACJI (Tylko 30 dni i 7 dni)
+		// 1. BONDS MATURITY WATCHDOG (30 days & 7 days)
 		// ==========================================
 		if (dbUser.alertBonds) {
-			const today = new Date();
-
 			// Definiujemy dokładnie 30 dzień od dzisiaj
 			const target30Start = new Date(
 				today.getFullYear(),
@@ -94,7 +98,7 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 					.join("");
 
 				await resend.emails.send({
-					from: "InvestGuard <onboarding@resend.dev>",
+					from: RESEND_FROM_EMAIL,
 					to: [dbUser.email],
 					subject: "⚠️ InvestGuard: Zbliża się termin wykupu obligacji!",
 					html: `
@@ -113,7 +117,7 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 		}
 
 		// ==========================================
-		// 2. STRAŻNIK ALOKACJI (Uniwersalny Rebalancing)
+		// 2. ALLOCATION & REBALANCING WATCHDOG
 		// ==========================================
 		if (dbUser.alertRebalancing) {
 			const portfolios = await db.portfolio.findMany({
@@ -195,7 +199,7 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 					// if (today.getDay() === 5) { ... wysyłka ... }
 
 					await resend.emails.send({
-						from: "InvestGuard <onboarding@resend.dev>",
+						from: RESEND_FROM_EMAIL,
 						to: [dbUser.email],
 						subject: `⚖️ InvestGuard: Wymagany Rebalancing (${portfolio.name})`,
 						html: `
@@ -216,10 +220,12 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 				}
 			}
 		}
+
 		// ==========================================
-		// 3. STRAŻNIK DYSCYPLINY (Plany Inwestycyjne)
+		// 3. INVESTMENT PLAN DISCIPLINE WATCHDOG
 		// ==========================================
 		// Uruchamia się tylko, jeśli mamy końcówkę miesiąca (np. po 20. dniu)
+		// Tworzymy string w formacie "YYYY-MM", np. "2026-09", żeby pasował do Twojej bazy
 		if ((dbUser.alertPlans && today.getDate() === 25) || forceTest) {
 			// Tworzymy string w formacie "YYYY-MM", np. "2026-09", żeby pasował do Twojej bazy
 			const currentYearMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
@@ -228,7 +234,7 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 				where: {
 					portfolio: { userId },
 					isExecuted: false,
-					plannedDate: currentYearMonth, // Używamy Twojego pola typu String
+					plannedDate: currentYearMonth,
 				},
 			});
 
@@ -237,11 +243,11 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 					.map(
 						(plan) =>
 							`<li style="margin-bottom: 8px;"><strong>${plan.name}</strong> - szacowana kwota: <strong style="color: #10b981;">${plan.value} PLN</strong></li>`,
-					) // Używamy pola plan.value
+					)
 					.join("");
 
 				await resend.emails.send({
-					from: "InvestGuard <onboarding@resend.dev>",
+					from: RESEND_FROM_EMAIL,
 					to: [dbUser.email],
 					subject: "🎯 InvestGuard: Przypomnienie o Planie Inwestycyjnym",
 					html: `

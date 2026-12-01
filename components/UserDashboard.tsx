@@ -411,7 +411,7 @@ export function UserDashboard(props: UserDashboardProps) {
 											<div className="flex items-center gap-2 pt-3 border-t border-t-border-subtle">
 												<Link
 													href={`/dashboard/${portfolio.id}?from=overview`}
-													className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl  hover:bg-theme-primary  hover:text-white border border-theme-border hover:border-transparent text-[10px] font-bold uppercase tracking-widest bg-t-bg-base transition-all"
+													className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl  hover:bg-theme-primary  hover:text-white border-t-border border hover:border-transparent text-[10px] font-bold uppercase tracking-widest  transition-all"
 												>
 													<span>Otwórz portfel</span>
 												</Link>

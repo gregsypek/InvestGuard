@@ -194,14 +194,15 @@ model User {
   deviceSessions  DeviceSession[]
 
   // 🚀 DODANE: Preferencje systemów powiadomień
-  alertBonds         Boolean @default(true)
-  alertRebalancing   Boolean @default(true)
-  alertPlans         Boolean @default(true)
+  alertBonds         Boolean        @default(true)
+  alertRebalancing   Boolean        @default(true)
+  alertPlans         Boolean        @default(true)
   // 🚀 DODANE: ID domyślnego portfela, by pomijać ekran "Wybierz portfel"
   defaultPortfolioId String?
   // 🚀 DODANE: Preferencje regionalne i walutowe (Premium UX)
-  mainCurrency       String  @default("PLN") // Obsługiwane: "PLN", "USD", "EUR"
-  appLanguage        String  @default("PL") // Obsługiwane: "PL", "EN"
+  mainCurrency       String         @default("PLN") // Obsługiwane: "PLN", "USD", "EUR"
+  appLanguage        String         @default("PL") // Obsługiwane: "PL", "EN"
+  notifications      Notification[]
 }
 
 model Account {
@@ -312,4 +313,29 @@ model NewsletterSubscriber {
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+model Notification {
+  id          String        @id @default(cuid())
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  portfolioId String?
+  severity    AlertSeverity @default(INFO)
+  category    String // "BONDS" | "REBALANCING" | "PLANS" | "DRAWDOWN" | "BOND_RATES"
+  title       String
+  message     String
+  actionUrl   String?
+  dedupeKey   String // Prevents duplicate alerts within the same period
+  isRead      Boolean       @default(false)
+  emailedAt   DateTime? // Tracks whether an email alert was already dispatched
+  createdAt   DateTime      @default(now())
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, isRead])
 }

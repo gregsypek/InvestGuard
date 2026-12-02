@@ -49,3 +49,10 @@ next-env.d.ts
 modul2.md
 modul3.md
 modul4.md
+
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/

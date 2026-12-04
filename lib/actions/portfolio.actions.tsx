@@ -9,6 +9,7 @@ import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { syncUserAlerts } from "../notifications/alert-engine";
 
 export async function createPortfolio(values: PortfolioFormValues) {
 	// Pamiętaj o użyciu właściwego typu PortfolioFormValues
@@ -87,6 +88,13 @@ export async function updatePortfolio(id: string, values: PortfolioFormValues) {
 		}
 
 		revalidatePath("/portfolios");
+		if (session?.user?.id) {
+			try {
+				await syncUserAlerts(session.user.id);
+			} catch (alertError) {
+				console.error("Alert sync failed:", alertError);
+			}
+		}
 		revalidatePath("/dashboard");
 		revalidatePath("/", "layout");
 
@@ -333,7 +341,7 @@ export async function updatePortfolioTargets(
 	weights: Record<string, number>,
 ) {
 	try {
-		await db.portfolio.update({
+		const updatedPortfolio = await db.portfolio.update({
 			where: { id },
 			data: {
 				targetBonds: weights["BONDS"] || 0,
@@ -347,10 +355,19 @@ export async function updatePortfolioTargets(
 				targetRealEstate: weights["REAL_ESTATE"] || 0,
 				targetCustom: weights["CUSTOM"] || 0,
 			},
+			select: { userId: true },
 		});
+
+		// Trigger in-app alert evaluation after target allocation changes
+		try {
+			await syncUserAlerts(updatedPortfolio.userId);
+		} catch (alertError) {
+			console.error("Alert sync failed:", alertError);
+		}
 
 		revalidatePath("/dashboard");
 		revalidatePath(`/dashboard/${id}`);
+		revalidatePath("/", "layout");
 		return { success: true };
 	} catch (error) {
 		console.error("Target update error:", error);

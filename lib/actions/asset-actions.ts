@@ -5,8 +5,9 @@ import type { Category } from "@prisma/client";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { syncUserAlerts } from "@/lib/notifications/alert-engine";
 
-// Typy pomocnicze dla mapy aktywów wewnątrz funkcji syncPortfolioAssets
+// Helper types for the asset map inside syncPortfolioAssets
 type SyncAssetMapItem = {
 	ticker: string;
 	name: string;
@@ -15,24 +16,33 @@ type SyncAssetMapItem = {
 	firstPurchase: Date;
 	category: Category;
 };
+
 export async function updateAssetValues(
 	assetId: string,
 	newCurrentValue: number,
-	newInvestedCapital?: number, // Opcjonalnie, jeśli chcesz zmienić też bazę
+	newInvestedCapital?: number, // Optional, if you also want to update the invested capital base
 ): Promise<ActionResponse> {
 	try {
-		await db.asset.update({
+		const updatedAsset = await db.asset.update({
 			where: { id: assetId },
 			data: {
 				currentValue: newCurrentValue,
-				// Jeśli nie podamy investedCapital, zostanie stare (lub 0)
+				// If investedCapital is omitted, keep the previous value (or 0)
 				...(newInvestedCapital !== undefined && {
 					investedCapital: newInvestedCapital,
 				}),
 			},
+			select: { portfolio: { select: { userId: true } } },
 		});
 
+		try {
+			await syncUserAlerts(updatedAsset.portfolio.userId);
+		} catch (alertError) {
+			console.error("Alert sync failed:", alertError);
+		}
+
 		revalidatePath("/dashboard");
+		revalidatePath("/", "layout");
 		return { success: true };
 	} catch (error) {
 		console.error("Błąd aktualizacji aktywa:", error);
@@ -66,8 +76,9 @@ export async function addAssetAction(formData: FormData) {
 	const purchaseDateRaw = formData.get("purchaseDate") as string;
 	const purchaseDate = purchaseDateRaw ? new Date(purchaseDateRaw) : executedAt;
 	const isNewAsset = !existingAssetId || existingAssetId === "new";
+
 	try {
-		// 1. Logika limitów dla użytkownika REGULAR
+		// 1. Asset count limit logic for REGULAR users
 		if (session.user.role === "REGULAR" && isNewAsset && !isBond) {
 			const assetCount = await db.asset.count({
 				where: {
@@ -87,7 +98,7 @@ export async function addAssetAction(formData: FormData) {
 
 		let targetAssetId = existingAssetId;
 
-		// 1. INTELIGENTNE SZUKANIE (Unikanie P2002)
+		// 1. Smart lookup (avoiding P2002 unique constraint conflicts)
 		if (!isBond && (!targetAssetId || targetAssetId === "new")) {
 			const existing = await db.asset.findFirst({
 				where: { ticker, portfolioId },
@@ -100,7 +111,7 @@ export async function addAssetAction(formData: FormData) {
 			}
 		}
 
-		// 2. GENEROWANIE TICKERA DLA BAZY (Ujednolicone z importem i planami)
+		// 2. Generate database ticker (unified with imports and investment plans)
 		let dbTicker = ticker;
 
 		if (isBond && name) {
@@ -109,7 +120,7 @@ export async function addAssetAction(formData: FormData) {
 
 			dbTicker = `${cleanName}_${purchaseDateStr}`;
 
-			// 🚀 Blokada duplikatu z formularza ręcznego
+			// Block duplicate bond entry from manual form
 			const conflict = await db.asset.findFirst({
 				where: { ticker: dbTicker, portfolioId },
 			});
@@ -128,7 +139,7 @@ export async function addAssetAction(formData: FormData) {
 			}
 		}
 
-		// 3. AKTUALIZACJA LUB TWORZENIE
+		// 3. Update existing or create new asset
 		if (!isBond && targetAssetId && targetAssetId !== "new") {
 			const existingAssetForDate = await db.asset.findUnique({
 				where: { id: targetAssetId },
@@ -168,7 +179,7 @@ export async function addAssetAction(formData: FormData) {
 			targetAssetId = newAsset.id;
 		}
 
-		// 4. ZAPIS DO HISTORII (Używamy dbTicker)
+		// 4. Record transaction history (using dbTicker)
 		await db.transactionHistory.create({
 			data: {
 				portfolioId,
@@ -185,8 +196,15 @@ export async function addAssetAction(formData: FormData) {
 		});
 		await syncPortfolioAssets(portfolioId);
 
+		try {
+			await syncUserAlerts(session.user.id);
+		} catch (alertError) {
+			console.error("Alert sync failed:", alertError);
+		}
+
 		revalidatePath("/dashboard");
 		revalidatePath("/alpha");
+		revalidatePath("/", "layout");
 
 		return {
 			success: true,
@@ -197,24 +215,26 @@ export async function addAssetAction(formData: FormData) {
 		return { success: false, message: "Błąd bazy danych" };
 	}
 }
+
 export async function sellAssetAction(formData: FormData) {
 	// Extracting data from the modal form
 	const assetId = formData.get("assetId") as string;
 	const quantityToSell = Number(formData.get("quantity"));
-	// const sellPricePerUnit = Number(formData.get("sellPrice"));
 	const targetCashPortfolioId = formData.get("targetPortfolioId") as string; // Selected from dropdown
 	const executedAt = new Date(formData.get("executedAt") as string);
 
-	// EN: 1. Fetch the note from the form (can be null if not provided)
+	// 1. Fetch the note from the form (can be null if not provided)
 	const note = formData.get("note") as string | null;
 
-	// const totalSellValue = quantityToSell * sellPricePerUnit;
-	// ZMIANA: To co przychodzi z formularza to już CAŁKOWITA kwota (Total Value)
+	// Total sell value passed from the form
 	const totalSellValue = Number(formData.get("sellPrice"));
 
-	return await db.$transaction(async (tx) => {
+	const result = await db.$transaction(async (tx) => {
 		// 1. Fetch the current state of the asset
-		const asset = await tx.asset.findUnique({ where: { id: assetId } });
+		const asset = await tx.asset.findUnique({
+			where: { id: assetId },
+			include: { portfolio: { select: { userId: true } } },
+		});
 		if (!asset) throw new Error("Asset not found");
 
 		const ratio = quantityToSell / asset.quantity;
@@ -234,7 +254,7 @@ export async function sellAssetAction(formData: FormData) {
 			});
 		}
 
-		// 3. Create the SELL transaction history record (The orange minus)
+		// 3. Create the SELL transaction history record (The orange/red minus)
 		const isCash = asset.category === "CASH";
 		let finalRationale = note;
 		if (isCash && !note) {
@@ -244,7 +264,6 @@ export async function sellAssetAction(formData: FormData) {
 					: "Transfer środków";
 		}
 
-		// 3. Create the SELL transaction history record (The orange/red minus)
 		await tx.transactionHistory.create({
 			data: {
 				type: "SELL",
@@ -255,13 +274,13 @@ export async function sellAssetAction(formData: FormData) {
 				executedValue: totalSellValue,
 				category: asset.category,
 				executedAt,
-				rationale: finalRationale, // 👈 Używamy nowej zmiennej zamiast 'note'
+				rationale: finalRationale,
 			},
 		});
 
 		// 4. Handle Cash Flow if a target portfolio was selected AND it is not "none"
 		if (targetCashPortfolioId && targetCashPortfolioId !== "none") {
-			// EN: 2. Replaced broken upsert with findFirst + update/create logic
+			// 2. Replaced broken upsert with findFirst + update/create logic
 			const existingCashAsset = await tx.asset.findFirst({
 				where: {
 					portfolioId: targetCashPortfolioId,
@@ -290,9 +309,8 @@ export async function sellAssetAction(formData: FormData) {
 						quantity: totalSellValue,
 						currentValue: totalSellValue,
 						investedCapital: totalSellValue,
-						// 🚀 NAPRAWA: To pole jest wymagane w Twoim modelu Asset
+						// Required field in the Asset model
 						purchaseDate: new Date(),
-						// Opcjonalnie możesz ustawić maturityDate na null, jeśli model na to pozwala
 						maturityDate: null,
 					},
 				});
@@ -314,8 +332,19 @@ export async function sellAssetAction(formData: FormData) {
 			});
 		}
 
-		return { success: true };
+		return { success: true, userId: asset.portfolio.userId };
 	});
+
+	try {
+		await syncUserAlerts(result.userId);
+	} catch (alertError) {
+		console.error("Alert sync failed:", alertError);
+	}
+
+	revalidatePath("/dashboard");
+	revalidatePath("/", "layout");
+
+	return { success: true };
 }
 
 export async function adjustAssetAction(formData: FormData) {
@@ -325,24 +354,31 @@ export async function adjustAssetAction(formData: FormData) {
 	const newCurrentValue = Number(formData.get("newCurrentValue"));
 	const note = formData.get("note") as string | null;
 
-	return await db.$transaction(async (tx) => {
-		// 1. Pobieramy obecny stan
-		const asset = await tx.asset.findUnique({ where: { id: assetId } });
+	const result = await db.$transaction(async (tx) => {
+		// 1. Fetch current asset state
+		const asset = await tx.asset.findUnique({
+			where: { id: assetId },
+			include: { portfolio: { select: { userId: true } } },
+		});
 		if (!asset) throw new Error("Nie znaleziono aktywa");
 
-		// 2. Wyliczamy różnicę (ile sztuk przybyło/ubyło i jaka jest różnica w wartości)
+		// 2. Calculate difference (units gained/lost and value delta)
 		const quantityDiff = newQuantity - asset.quantity;
 
-		// Zabezpieczenie przed tworzeniem pustych logów
+		// Safeguard against creating empty audit logs
 		if (
 			quantityDiff === 0 &&
 			newInvestedCapital === asset.investedCapital &&
 			newCurrentValue === asset.currentValue
 		) {
-			return { success: true, message: "Brak zmian do zapisania." };
+			return {
+				success: true as const,
+				message: "Brak zmian do zapisania.",
+				userId: null,
+			};
 		}
 
-		// 3. Nadpisujemy aktywo "na twardo" nowymi wartościami
+		// 3. Hard-overwrite asset with new values
 		await tx.asset.update({
 			where: { id: assetId },
 			data: {
@@ -352,7 +388,7 @@ export async function adjustAssetAction(formData: FormData) {
 			},
 		});
 
-		// 4. Zapisujemy w historii korektę TYLKO wtedy, gdy zmieniła się fizyczna ilość sztuk
+		// 4. Record adjustment in history ONLY when physical quantity changed
 		if (quantityDiff !== 0) {
 			await tx.transactionHistory.create({
 				data: {
@@ -369,15 +405,45 @@ export async function adjustAssetAction(formData: FormData) {
 			});
 		}
 
-		return { success: true };
+		return {
+			success: true as const,
+			message: undefined,
+			userId: asset.portfolio.userId,
+		};
 	});
+
+	if (result.userId) {
+		try {
+			await syncUserAlerts(result.userId);
+		} catch (alertError) {
+			console.error("Alert sync failed:", alertError);
+		}
+
+		revalidatePath("/dashboard");
+		revalidatePath("/", "layout");
+	}
+
+	return result.message
+		? { success: true, message: result.message }
+		: { success: true };
 }
 
 export async function deleteAssetAction(id: string) {
 	try {
-		await db.asset.delete({ where: { id } });
+		const deletedAsset = await db.asset.delete({
+			where: { id },
+			select: { portfolio: { select: { userId: true } } },
+		});
+
+		try {
+			await syncUserAlerts(deletedAsset.portfolio.userId);
+		} catch (alertError) {
+			console.error("Alert sync failed:", alertError);
+		}
+
 		revalidatePath("/alpha");
 		revalidatePath("/dashboard");
+		revalidatePath("/", "layout");
 		return { success: true };
 	} catch {
 		return { success: false, error: "Błąd podczas usuwania" };
@@ -401,12 +467,6 @@ export async function updateAlphaDetails(
 	}
 }
 
-// lib/actions/asset-actions.ts
-
-// Zmień import na samej górze pliku, jeśli to konieczne
-// import { db } from "@/lib/db";
-// import { Category } from "@prisma/client";
-
 export async function syncPortfolioAssets(
 	portfolioId: string,
 ): Promise<ActionResponse> {
@@ -414,7 +474,7 @@ export async function syncPortfolioAssets(
 		return { success: false, error: "Missing portfolio ID" };
 	}
 
-	// Pobieramy absolutnie wszystkie transakcje dla portfela, chronologicznie
+	// Fetch all transactions for the portfolio chronologically
 	const transactions = await db.transactionHistory.findMany({
 		where: { portfolioId },
 		orderBy: { executedAt: "asc" },
@@ -422,7 +482,7 @@ export async function syncPortfolioAssets(
 
 	const assetMap = new Map<string, SyncAssetMapItem>();
 
-	// Twarda inicjalizacja bazowej pozycji Gotówki (CASH)
+	// Hard-initialize base cash position (CASH)
 	assetMap.set("CASH", {
 		ticker: "CASH",
 		name: "Wolna Gotówka PLN",
@@ -435,31 +495,31 @@ export async function syncPortfolioAssets(
 	for (const tx of transactions) {
 		const cashAsset = assetMap.get("CASH")!;
 
-		// Sprawdzamy czy to operacja na gotówce
+		// Check whether this is a cash operation
 		const isCashTx = tx.ticker === "CASH" || tx.category === "CASH";
 
 		if (isCashTx) {
-			// Jeśli to wpłata
+			// Deposit
 			if (tx.type === "DEPOSIT") {
 				cashAsset.totalQuantity += tx.executedValue;
 				cashAsset.totalInvested += tx.executedValue;
 			}
-			// Wypłata z konta
+			// Account withdrawal
 			else if (tx.type === "SELL") {
 				cashAsset.totalQuantity -= tx.executedValue;
 				cashAsset.totalInvested -= tx.executedValue;
 			}
-			// Dywidenda / Odsetki (Gotówka wpływa)
+			// Dividend / Interest (Cash inflow)
 			else if (tx.type === "INTEREST" && tx.executedValue > 0) {
 				cashAsset.totalQuantity += tx.executedValue;
 				cashAsset.totalInvested += tx.executedValue;
 			}
-			// Podatek (Gotówka wypływa)
+			// Tax withholding (Cash outflow; negative sign already included in amount)
 			else if (tx.type === "INTEREST" && tx.executedValue < 0) {
-				cashAsset.totalQuantity += tx.executedValue; // Znak minus jest już w kwocie
+				cashAsset.totalQuantity += tx.executedValue;
 				cashAsset.totalInvested += tx.executedValue;
 			}
-			// Zabezpieczenie na ręczne operacje (np. BUY / SELL ukryte jako CASH)
+			// Safeguard for manual operations (e.g. BUY / SELL recorded as CASH)
 			else if (tx.type === "BUY" && tx.category === "CASH") {
 				cashAsset.totalQuantity += tx.executedValue;
 				cashAsset.totalInvested += tx.executedValue;
@@ -467,7 +527,7 @@ export async function syncPortfolioAssets(
 			continue;
 		}
 
-		// LOGIKA DLA ZWYKŁYCH AKTYWÓW (Akcje, ETF, Obligacje)
+		// Standard assets logic (Stocks, ETFs, Bonds)
 		if (tx.ticker && !assetMap.has(tx.ticker)) {
 			assetMap.set(tx.ticker, {
 				ticker: tx.ticker,
@@ -483,15 +543,15 @@ export async function syncPortfolioAssets(
 
 		if (asset) {
 			if (tx.type === "BUY") {
-				// Rośnie wkład aktywa i jego ilość
+				// Increase asset invested capital and unit quantity
 				asset.totalQuantity += tx.quantity;
 				asset.totalInvested += tx.executedValue;
 
-				// Pieniądze ZNIKAJĄ z konta gotówkowego (zabezpieczenie by nie kupować w nieskończoność bez pokrycia)
+				// Deduct spent cash from the cash account
 				cashAsset.totalQuantity -= tx.executedValue;
 				cashAsset.totalInvested -= tx.executedValue;
 			} else if (tx.type === "SELL") {
-				// Obliczanie proporcji (aby sprawiedliwie ująć wkład własny)
+				// Calculate proportional cost basis reduction
 				const ratio =
 					asset.totalQuantity > 0 ? tx.quantity / asset.totalQuantity : 1;
 
@@ -503,14 +563,14 @@ export async function syncPortfolioAssets(
 					asset.totalInvested = 0;
 				}
 
-				// Pieniądze ze sprzedaży WRACAJĄ na konto gotówkowe
+				// Return sale proceeds to the cash account
 				cashAsset.totalQuantity += tx.executedValue;
 				cashAsset.totalInvested += tx.executedValue;
 			}
 		}
 	}
 
-	// Po przejściu przez całą pętlę, zapisujemy wyniki (UPSERT) do bazy
+	// Persist aggregated asset positions (UPSERT) into the database
 	const existingAssets = await db.asset.findMany({ where: { portfolioId } });
 	const existingMap = new Map(existingAssets.map((a) => [a.ticker, a]));
 
@@ -521,7 +581,7 @@ export async function syncPortfolioAssets(
 		}
 
 		if (ticker === "CASH") {
-			// Zabezpieczenie ujemnej gotówki w wizualizacji
+			// Prevent negative cash balance in UI visualization
 			if (data.totalQuantity < 0) data.totalQuantity = 0;
 			data.totalInvested = data.totalQuantity;
 		}
@@ -532,10 +592,9 @@ export async function syncPortfolioAssets(
 			? Number(existingAsset.currentValue)
 			: data.totalInvested;
 
-		// 🚀 NOWOŚĆ: Wartość rynkowa gotówki to ZAWSZE jej fizyczna ilość
+		// Cash market value always equals its physical quantity
 		if (ticker === "CASH") {
 			nextCurrentValue = data.totalQuantity;
-			// Ponieważ wyżej zabezpieczyliśmy totalQuantity przed <0, nextCurrentValue też nie będzie ujemne.
 		} else if (existingAsset) {
 			if (existingAsset.quantity === 0 && data.totalQuantity > 0) {
 				nextCurrentValue = data.totalInvested;

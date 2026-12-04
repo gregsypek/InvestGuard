@@ -14,6 +14,10 @@ import {
 	Wrench,
 } from "lucide-react";
 import {
+	NotificationBell,
+	NotificationItem,
+} from "./shared/header/NotificationBell";
+import {
 	Select,
 	SelectContent,
 	SelectItem,
@@ -47,6 +51,7 @@ interface HeaderProps {
 	userRole: string;
 	lastUpdated?: string | null;
 	colorTheme?: string;
+	notifications?: NotificationItem[];
 }
 
 export default function Header({
@@ -55,6 +60,7 @@ export default function Header({
 	selectedPortfolioId,
 	userRole,
 	lastUpdated,
+	notifications,
 }: HeaderProps) {
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
@@ -445,6 +451,8 @@ export default function Header({
 
 			{/* PRAWA STRONA (DESKTOP) - ukryte na najmniejszych telefonach (hidden sm:flex) */}
 			<div className="flex items-center gap-1.5 sm:gap-2 md:gap-3">
+				<NotificationBell initialNotifications={notifications ?? []} />
+
 				<Select value={currency} onValueChange={(val) => setCurrency(val)}>
 					<SelectTrigger className="hidden sm:flex w-16 sm:w-20 md:w-26 h-8 md:h-11 px-3 py-0 rounded-xl font-bold text-xs bg-black/5 dark:bg-white/5 border-t-border-subtle focus:ring-0 shrink-0 self-center">
 						<div className="flex items-center gap-1">
@@ -509,7 +517,6 @@ export default function Header({
 						lastUpdated={lastUpdated ? new Date(lastUpdated) : null}
 					/>
 				)}
-
 				<Menu userButton={userButton} />
 			</div>
 		</header>

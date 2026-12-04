@@ -52,34 +52,54 @@ export default async function RootLayout({
 		selectedPortfolioId !== "ALL" &&
 		!selectedPortfolioId.startsWith("demo-");
 
-	// Fetch user settings, portfolios, FX rates (always needed for ChartProvider), and conditional ticker data
-	const [dbUser, portfolios, fxRates, tickerIndices, marketAssets] =
-		await Promise.all([
-			getCachedUser(userId),
-			getCachedUserPortfolios(userId),
-			db.exchangeRate.findMany(),
-			hideMarketTicker
-				? Promise.resolve([])
-				: db.marketIndex.findMany({
-						select: { symbol: true, price: true, dailyChange: true },
-					}),
-			shouldFetchTickerAssets
-				? db.asset.findMany({
-						where: {
-							portfolioId: selectedPortfolioId,
-							category: { notIn: ["BONDS", "CASH"] },
-						},
-						select: {
-							name: true,
-							ticker: true,
-							quantity: true,
-							currentValue: true,
-							dailyChange: true,
-						},
-					})
-				: Promise.resolve([]),
-		]);
-
+	// Fetch user settings, portfolios, FX rates, conditional ticker data, and unread in-app notifications
+	const [
+		dbUser,
+		portfolios,
+		fxRates,
+		tickerIndices,
+		marketAssets,
+		unreadNotifications,
+	] = await Promise.all([
+		getCachedUser(userId),
+		getCachedUserPortfolios(userId),
+		db.exchangeRate.findMany(),
+		hideMarketTicker
+			? Promise.resolve([])
+			: db.marketIndex.findMany({
+					select: { symbol: true, price: true, dailyChange: true },
+				}),
+		shouldFetchTickerAssets
+			? db.asset.findMany({
+					where: {
+						portfolioId: selectedPortfolioId,
+						category: { notIn: ["BONDS", "CASH"] },
+					},
+					select: {
+						name: true,
+						ticker: true,
+						quantity: true,
+						currentValue: true,
+						dailyChange: true,
+					},
+				})
+			: Promise.resolve([]),
+		db.notification.findMany({
+			where: { userId },
+			orderBy: { createdAt: "desc" },
+			take: 15,
+			select: {
+				id: true,
+				severity: true,
+				category: true,
+				title: true,
+				message: true,
+				actionUrl: true,
+				isRead: true,
+				createdAt: true,
+			},
+		}),
+	]);
 	// Global currency and FX map for ChartProvider
 	const initialCurrency = dbUser?.mainCurrency || "PLN";
 	const ratesMap: Record<string, number> = { PLN: 1.0 };
@@ -160,6 +180,7 @@ export default async function RootLayout({
 						userButton={userControl}
 						userRole={userRole}
 						lastUpdated={lastUpdated}
+						notifications={unreadNotifications}
 					/>
 					<main className="flex-1 overflow-y-auto overflow-x-hidden flex flex-col">
 						{!hideMarketTicker && tickerData.length > 0 && (

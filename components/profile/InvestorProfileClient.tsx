@@ -99,6 +99,7 @@ export interface SummaryData {
 }
 
 interface InvestorProfileClientProps {
+	initialTab?: string;
 	user: UserProfileData;
 	initialPortfolios: PortfolioData[];
 	allocations: AllocationData[];
@@ -109,6 +110,7 @@ const inputStyles =
 	"h-12 w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-theme-primary rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors outline-none focus:ring-0";
 
 export default function InvestorProfileClient({
+	initialTab,
 	user,
 	initialPortfolios,
 	allocations,
@@ -117,7 +119,15 @@ export default function InvestorProfileClient({
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	const [activeTab, setActiveTab] = useState<string>("overview");
+	// Initialize active tab from URL query parameter (?tab=alerts) without useEffect
+	const [activeTab, setActiveTab] = useState<string>(
+		initialTab && TABS.some((t) => t.id === initialTab)
+			? initialTab
+			: "overview",
+	);
+
+	// Sync active tab with ?tab= query parameter (e.g. /profile?tab=alerts)
+
 	const [isAnimated, setIsAnimated] = useState(false);
 	const [portfolios, setPortfolios] =
 		useState<PortfolioData[]>(initialPortfolios);

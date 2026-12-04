@@ -7,13 +7,22 @@ import {
 	Bell,
 	CheckCheck,
 	Info,
+	Settings,
 } from "lucide-react";
+import React, {
+	createContext,
+	useContext,
+	useEffect,
+	useRef,
+	useState,
+	useTransition,
+} from "react";
 import {
 	markAllNotificationsAsRead,
 	markNotificationAsRead,
 } from "@/lib/actions/alerts.actions";
-import { useEffect, useRef, useState, useTransition } from "react";
 
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 
@@ -28,8 +37,63 @@ export interface NotificationItem {
 	createdAt: Date | string;
 }
 
-interface NotificationBellProps {
+interface NotificationContextValue {
+	notifications: NotificationItem[];
+	isPending: boolean;
+	markAsRead: (id: string) => void;
+	markAllAsRead: () => void;
+}
+
+const NotificationContext = createContext<NotificationContextValue | null>(
+	null,
+);
+
+export function NotificationProvider({
+	initialNotifications,
+	children,
+}: {
 	initialNotifications: NotificationItem[];
+	children: React.ReactNode;
+}) {
+	const [notifications, setNotifications] =
+		useState<NotificationItem[]>(initialNotifications);
+	const [isPending, startTransition] = useTransition();
+
+	// Sync local state when server layout revalidates
+	useEffect(() => {
+		setNotifications(initialNotifications);
+	}, [initialNotifications]);
+
+	const markAsRead = (id: string) => {
+		setNotifications((prev) =>
+			prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
+		);
+
+		startTransition(async () => {
+			await markNotificationAsRead(id);
+		});
+	};
+
+	const markAllAsRead = () => {
+		setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+
+		startTransition(async () => {
+			await markAllNotificationsAsRead();
+		});
+	};
+
+	return (
+		<NotificationContext.Provider
+			value={{ notifications, isPending, markAsRead, markAllAsRead }}
+		>
+			{children}
+		</NotificationContext.Provider>
+	);
+}
+
+interface NotificationBellProps {
+	initialNotifications?: NotificationItem[];
+	variant?: "default" | "dashboard";
 }
 
 function formatRelativeDate(dateInput: Date | string): string {
@@ -54,20 +118,23 @@ function formatRelativeDate(dateInput: Date | string): string {
 }
 
 export function NotificationBell({
-	initialNotifications,
+	initialNotifications = [],
+	variant = "default",
 }: NotificationBellProps) {
 	const router = useRouter();
+	const sharedContext = useContext(NotificationContext);
 	const [isOpen, setIsOpen] = useState(false);
 	const [filter, setFilter] = useState<"all" | "unread">("all");
-	const [notifications, setNotifications] =
+	const [localNotifications, setLocalNotifications] =
 		useState<NotificationItem[]>(initialNotifications);
-	const [isPending, startTransition] = useTransition();
+	const [localPending, startLocalTransition] = useTransition();
 	const containerRef = useRef<HTMLDivElement>(null);
 
-	// Sync local state when server revalidates layout props
 	useEffect(() => {
-		setNotifications(initialNotifications);
-	}, [initialNotifications]);
+		if (!sharedContext) {
+			setLocalNotifications(initialNotifications);
+		}
+	}, [initialNotifications, sharedContext]);
 
 	// Close popover on outside click or Escape key
 	useEffect(() => {
@@ -94,6 +161,11 @@ export function NotificationBell({
 		};
 	}, [isOpen]);
 
+	const notifications = sharedContext
+		? sharedContext.notifications
+		: localNotifications;
+	const isPending = sharedContext ? sharedContext.isPending : localPending;
+
 	const unreadNotifications = notifications.filter((n) => !n.isRead);
 	const unreadCount = unreadNotifications.length;
 	const hasCritical = unreadNotifications.some(
@@ -106,14 +178,16 @@ export function NotificationBell({
 
 	const handleNotificationClick = (item: NotificationItem) => {
 		if (!item.isRead) {
-			// Mark as read optimistically while keeping the item visible in history
-			setNotifications((prev) =>
-				prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n)),
-			);
-
-			startTransition(async () => {
-				await markNotificationAsRead(item.id);
-			});
+			if (sharedContext) {
+				sharedContext.markAsRead(item.id);
+			} else {
+				setLocalNotifications((prev) =>
+					prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n)),
+				);
+				startLocalTransition(async () => {
+					await markNotificationAsRead(item.id);
+				});
+			}
 		}
 
 		setIsOpen(false);
@@ -126,11 +200,16 @@ export function NotificationBell({
 	const handleMarkAllRead = () => {
 		if (unreadCount === 0) return;
 
-		setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-
-		startTransition(async () => {
-			await markAllNotificationsAsRead();
-		});
+		if (sharedContext) {
+			sharedContext.markAllAsRead();
+		} else {
+			setLocalNotifications((prev) =>
+				prev.map((n) => ({ ...n, isRead: true })),
+			);
+			startLocalTransition(async () => {
+				await markAllNotificationsAsRead();
+			});
+		}
 	};
 
 	return (
@@ -141,8 +220,14 @@ export function NotificationBell({
 				aria-label="Powiadomienia portfelowe"
 				aria-expanded={isOpen}
 				className={cn(
-					"relative flex items-center justify-center w-9 h-9 rounded-xl border border-t-border-subtle bg-t-bg-base/60 hover:bg-t-hover text-t-text-secondary hover:text-t-text-primary transition-colors cursor-pointer",
-					isOpen && "border-theme-border bg-t-hover text-t-text-primary",
+					"relative flex items-center justify-center transition-all duration-300 cursor-pointer border",
+					variant === "dashboard"
+						? "p-2 sm:p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border-white/15 text-slate-300 hover:text-white shadow-sm"
+						: "w-9 h-9 rounded-xl border-t-border-subtle bg-t-bg-base/60 hover:bg-t-hover text-t-text-secondary hover:text-t-text-primary",
+					isOpen &&
+						(variant === "dashboard"
+							? "bg-white/15 border-white/30 text-white"
+							: "border-theme-border bg-t-hover text-t-text-primary"),
 				)}
 			>
 				<Bell className="w-4 h-4" />
@@ -167,7 +252,7 @@ export function NotificationBell({
 				<div
 					role="dialog"
 					aria-label="Lista powiadomień"
-					className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-t-bg-panel border border-t-border shadow-2xl z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150"
+					className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-t-bg-panel border border-t-border shadow-2xl z-50 overflow-hidden text-left animate-in fade-in slide-in-from-top-2 duration-150"
 				>
 					{/* Popover Header */}
 					<div className="flex items-center justify-between px-4 py-3 border-b border-t-border-subtle bg-t-bg-base/40">
@@ -198,17 +283,29 @@ export function NotificationBell({
 							</button>
 						</div>
 
-						{unreadCount > 0 && (
-							<button
-								type="button"
-								disabled={isPending}
-								onClick={handleMarkAllRead}
-								className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-t-text-tertiary hover:text-theme-primary transition-colors cursor-pointer disabled:opacity-50"
+						<div className="flex items-center gap-2">
+							{unreadCount > 0 && (
+								<button
+									type="button"
+									disabled={isPending}
+									onClick={handleMarkAllRead}
+									className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-t-text-tertiary hover:text-theme-primary transition-colors cursor-pointer disabled:opacity-50"
+								>
+									<CheckCheck className="w-3.5 h-3.5" />
+									<span>Oznacz</span>
+								</button>
+							)}
+
+							<Link
+								href="/profile?tab=alerts"
+								onClick={() => setIsOpen(false)}
+								title="Ustawienia powiadomień"
+								aria-label="Ustawienia powiadomień"
+								className="p-1 rounded-lg text-t-text-tertiary hover:text-theme-primary hover:bg-t-hover transition-colors"
 							>
-								<CheckCheck className="w-3.5 h-3.5" />
-								<span>Oznacz</span>
-							</button>
-						)}
+								<Settings className="w-3.5 h-3.5" />
+							</Link>
+						</div>
 					</div>
 
 					{/* Notifications List */}

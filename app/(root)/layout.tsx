@@ -9,6 +9,7 @@ import { ChartProvider } from "@/components/providers/ChartProvider";
 import Footer from "@/components/shared/Footer";
 import Header from "@/components/Header";
 import { MarketTicker } from "@/components/MarketTicker";
+import { NotificationProvider } from "@/components/shared/header/NotificationBell";
 import UserButton from "@/components/shared/header/UserButton";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
@@ -172,26 +173,30 @@ export default async function RootLayout({
 			data-theme={effectiveTheme}
 		>
 			<ChartProvider initialCurrency={initialCurrency} exchangeRates={ratesMap}>
-				<Aside />
-				<div className="flex flex-col flex-1 min-w-0">
-					<Header
-						selectedPortfolioId={selectedPortfolioId}
-						portfolios={portfolios}
-						userButton={userControl}
-						userRole={userRole}
-						lastUpdated={lastUpdated}
-						notifications={unreadNotifications}
-					/>
-					<main className="flex-1 overflow-y-auto overflow-x-hidden flex flex-col">
-						{!hideMarketTicker && tickerData.length > 0 && (
-							<MarketTicker data={tickerData} />
-						)}
-						<div className="w-full flex-1 flex flex-col justify-between bg-t-bg-base transition-colors duration-300">
-							<div className="page-container section-gap pb-12">{children}</div>
-							<Footer />
-						</div>
-					</main>
-				</div>
+				<NotificationProvider initialNotifications={unreadNotifications}>
+					<Aside />
+					<div className="flex flex-col flex-1 min-w-0">
+						<Header
+							selectedPortfolioId={selectedPortfolioId}
+							portfolios={portfolios}
+							userButton={userControl}
+							userRole={userRole}
+							lastUpdated={lastUpdated}
+							notifications={unreadNotifications}
+						/>
+						<main className="flex-1 overflow-y-auto overflow-x-hidden flex flex-col">
+							{!hideMarketTicker && tickerData.length > 0 && (
+								<MarketTicker data={tickerData} />
+							)}
+							<div className="w-full flex-1 flex flex-col justify-between bg-t-bg-base transition-colors duration-300">
+								<div className="page-container section-gap pb-12">
+									{children}
+								</div>
+								<Footer />
+							</div>
+						</main>
+					</div>
+				</NotificationProvider>
 			</ChartProvider>
 		</div>
 	);

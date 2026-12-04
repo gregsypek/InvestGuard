@@ -2,7 +2,6 @@
 
 import {
 	ArrowLeft,
-	Bell,
 	ChevronLeft,
 	Container,
 	Filter,
@@ -18,6 +17,7 @@ import { AppHeaderLayout } from "./shared/AppHeaderLayout";
 import { CATEGORY_LABELS } from "@/lib/constants";
 import { FilterBadge } from "./shared/FilterBadge";
 import Link from "next/link";
+import { NotificationBell } from "./shared/header/NotificationBell";
 import { PortfolioWithAssets } from "@/lib/types";
 import { ValueCard } from "./shared/ValueCard";
 import { calculateAssetPL } from "@/lib/calculations";
@@ -150,16 +150,7 @@ export const DashboardHeader = ({
 				!isAddAssetPage &&
 				portfolio.id && (
 					<div className="flex items-center gap-2">
-						{!isSettingsPage && (
-							<Link
-								href="/settings"
-								title="Konfiguracja i historia alertów"
-								aria-label="Konfiguracja i historia alertów"
-								className="group flex items-center justify-center p-2 sm:p-2.5 rounded-xl transition-all duration-300 shadow-sm border bg-white/5 hover:bg-white/10 border-white/15 text-slate-300 hover:text-white"
-							>
-								<Bell className="w-4 h-4 text-slate-400 group-hover:text-theme-primary transition-colors" />
-							</Link>
-						)}
+						{!isSettingsPage && <NotificationBell variant="dashboard" />}
 
 						<Link
 							href={

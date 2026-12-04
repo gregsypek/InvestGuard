@@ -7,8 +7,12 @@ import { db } from "@/lib/db";
 import { format } from "date-fns";
 import { pl } from "date-fns/locale";
 
-export default async function InvestorProfilePage() {
-	const session = await auth();
+export default async function InvestorProfilePage({
+	searchParams,
+}: {
+	searchParams: Promise<{ tab?: string }>;
+}) {
+	const [{ tab }, session] = await Promise.all([searchParams, auth()]);
 
 	// 1. Zaktualizowane zapytanie - dodano pobieranie transactionHistories
 	const userDb = await db.user.findFirst({
@@ -172,6 +176,8 @@ export default async function InvestorProfilePage() {
 
 	return (
 		<InvestorProfileClient
+			key={tab || "overview"}
+			initialTab={tab}
 			user={userProfileData}
 			initialPortfolios={mappedPortfolios}
 			allocations={allocationsData}

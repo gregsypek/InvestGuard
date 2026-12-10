@@ -1,12 +1,11 @@
 // lib/history-engine.ts
 
-import { PortfolioWithAssets } from "@/lib/types";
 import { SimulatedSnapshot } from "@/components/ui/useDashboardData";
 import { db } from "@/lib/db";
 import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 
 export async function getPortfolioSnapshotsHistory(
-	portfolios: PortfolioWithAssets[],
+	portfolios: Array<{ id: string }>,
 	_searchParams?: { range?: string; from?: string; to?: string },
 	_userId?: string,
 ): Promise<{

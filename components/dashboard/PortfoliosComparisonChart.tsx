@@ -487,6 +487,7 @@ export function PortfoliosComparisonChart({
 							return (
 								<Line
 									key={`line-${p.id}`}
+									connectNulls={true}
 									type="monotone"
 									dataKey={p.id}
 									name={p.name}

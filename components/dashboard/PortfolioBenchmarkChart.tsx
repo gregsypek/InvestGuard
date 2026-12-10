@@ -609,6 +609,7 @@ export function PortfolioBenchmarkChart({
 						{!hiddenLines[TOTAL_KEY] && (
 							<Line
 								key={`port-${TOTAL_KEY}`}
+								connectNulls={true}
 								type="monotone"
 								dataKey={TOTAL_KEY}
 								name="Suma Portfeli"
@@ -639,6 +640,7 @@ export function PortfolioBenchmarkChart({
 							return (
 								<Line
 									key={`port-${p.id}`}
+									connectNulls={true}
 									type="monotone"
 									dataKey={p.id}
 									name={p.name}

@@ -7,31 +7,31 @@ export interface BondConfigDict {
 }
 
 export interface InflationDict {
-	[yearMonth: string]: number; // np. "2026-06": 2.5
+	[yearMonth: string]: number; // e.g. "2026-06": 2.5
 }
 
 export function calculateLiveBondValue(
 	investedCapital: number,
 	fallbackInterestRate: number,
 	purchaseDate: string | Date,
-	// 🚀 ZABEZPIECZENIE: Domyślne puste wartości.
 	seriesCode: string = "UNKNOWN",
 	inflationRates: InflationDict = {},
 	bondConfigs: BondConfigDict = {},
+	asOfDate: Date = new Date(),
 ): { value: number; currentRate: number } {
 	const purchase = new Date(purchaseDate);
-	const now = new Date();
+	const now = new Date(asOfDate);
 
-	// Pobranie konfiguracji (przesunięte wyżej, żeby zabezpieczenia mogły z tego skorzystać)
+	// EN: Load series config before validation guards
 	const config = bondConfigs[seriesCode];
 	const firstYearRate = config ? config.firstYearRate : fallbackInterestRate;
 
-	// 🚀 ZABEZPIECZENIE DATY: Jeśli w bazie zapisano uszkodzoną datę, zwróć obiekt bazowy
+	// EN: Guard against invalid purchase date in DB
 	if (isNaN(purchase.getTime())) {
 		return { value: investedCapital, currentRate: firstYearRate };
 	}
 
-	// Jeśli obligacja jest kupiona w przyszłości
+	// EN: If bond purchase date is after the evaluated date
 	if (now.getTime() < purchase.getTime()) {
 		return { value: investedCapital, currentRate: firstYearRate };
 	}
@@ -45,7 +45,7 @@ export function calculateLiveBondValue(
 	let yearCounter = 1;
 	let currentRate = firstYearRate / 100;
 
-	// 1. Kapitalizacja poprzednich lat
+	// EN: 1. Compound interest for completed annual periods
 	while (now.getTime() > currentPeriodEnd.getTime()) {
 		currentCapital += currentCapital * currentRate;
 
@@ -62,7 +62,7 @@ export function calculateLiveBondValue(
 		);
 	}
 
-	// 2. Oprocentowanie na BIEŻĄCY rok
+	// EN: 2. Determine interest rate for the active annual period
 	currentRate = determineRateForYear(
 		yearCounter,
 		currentPeriodStart,
@@ -71,14 +71,13 @@ export function calculateLiveBondValue(
 		firstYearRate,
 	);
 
-	// 3. Obliczanie odsetek dziennych w aktualnym roku
+	// EN: 3. Accrue daily interest within the active period
 	const daysInCurrentYear = getDaysBetween(
 		currentPeriodStart,
 		currentPeriodEnd,
 	);
 	const elapsedDays = getDaysBetween(currentPeriodStart, now);
 
-	// 🚀 ZABEZPIECZENIE: Unikamy dzielenia przez 0
 	if (daysInCurrentYear === 0) {
 		return {
 			value: Number(currentCapital.toFixed(2)),
@@ -89,14 +88,12 @@ export function calculateLiveBondValue(
 	const currentInterest =
 		currentCapital * currentRate * (elapsedDays / daysInCurrentYear);
 
-	// 🚀 ZWRACAMY OBIEKT: Z wyceną kapitału oraz bieżącym, rzeczywistym oprocentowaniem
 	return {
 		value: Number((currentCapital + currentInterest).toFixed(2)),
 		currentRate: Number((currentRate * 100).toFixed(2)),
 	};
 }
 
-// Funkcja pomocnicza z zabezpieczeniem danych
 function determineRateForYear(
 	yearIndex: number,
 	anniversaryDate: Date,
@@ -104,16 +101,12 @@ function determineRateForYear(
 	inflationRates: InflationDict,
 	fallbackRate: number,
 ): number {
-	// Jeśli to pierwszy rok, brak konfiguracji lub obligacja stałoprocentowa
 	if (yearIndex === 1 || !config || config.margin === null) {
 		return fallbackRate / 100;
 	}
 
 	const lookupMonth = getGusInflationMonth(anniversaryDate);
 
-	// 🚀 OCHRONA PRZED BRAKIEM DANYCH:
-	// Jeśli Admin  nie wpisał jeszcze wskaźnika inflacji za ten konkretny stary miesiąc,
-	// użyjemy domyślnego procentowania z pierwszego roku, żeby nie wygenerować 0% strat!
 	if (inflationRates[lookupMonth] === undefined) {
 		return fallbackRate / 100;
 	}

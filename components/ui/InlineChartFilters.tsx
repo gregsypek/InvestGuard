@@ -8,7 +8,6 @@ import { FilterBadge } from "../shared/FilterBadge";
 import { Info } from "lucide-react";
 import { PortfolioWithAssets } from "@/lib/types";
 import { useChartContext } from "../providers/ChartProvider";
-import { useEffect } from "react";
 
 export function InlineChartFilters({
 	portfolios,
@@ -24,7 +23,7 @@ export function InlineChartFilters({
 	const router = useRouter();
 	const pathname = usePathname();
 	const searchParamsRaw = useSearchParams();
-	// Zaciągamy stany z kontekstu (w tym selectedIds i togglePortfolio do pigułek)
+
 	const {
 		chartMode,
 		setChartMode,
@@ -35,9 +34,23 @@ export function InlineChartFilters({
 		fromDate,
 		toDate,
 		handleDateRangeSelect,
-		selectedIds,
-		togglePortfolio,
 	} = useChartContext();
+
+	const currentRange = searchParamsRaw.get("range") || activeRange || "1M";
+
+	const onSelectRange = (nextRange: string) => {
+		// Update ChartContext state immediately for instant client-side filtering
+		handleRangeChange(nextRange);
+
+		// Keep URL query params in sync without full page reload
+		const params = new URLSearchParams(searchParamsRaw.toString());
+		params.set("range", nextRange);
+		if (nextRange !== "CUSTOM") {
+			params.delete("from");
+			params.delete("to");
+		}
+		router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+	};
 
 	const isRangeDisabledForReal = (range: string) => {
 		if (dataMode === "SIMULATED" || !oldestRealSnapshotDate) return false;
@@ -52,91 +65,28 @@ export function InlineChartFilters({
 				return daysAvailable < 7;
 			case "3M":
 				return daysAvailable < 30;
-			case "YTD":
+			case "YTD": {
 				const daysSinceYearStart = differenceInDays(
 					new Date(),
 					startOfYear(new Date()),
 				);
 				return daysAvailable < daysSinceYearStart;
+			}
 			case "1Y":
-				return daysAvailable < 90; // Wymaga min. 3 miesięcy (90 dni)
+				return daysAvailable < 90;
 			case "3Y":
-				return daysAvailable < 365; // Wymaga min. 1 roku
+				return daysAvailable < 365;
 			case "5Y":
-				return daysAvailable < 1095; // Wymaga min. 3 lat
+				return daysAvailable < 1095;
 			default:
-				return false; // 1W, MAX, CUSTOM są zawsze aktywne
+				return false;
 		}
 	};
 
-	useEffect(() => {
-		if (!oldestRealSnapshotDate) return;
-
-		const daysAvailable = differenceInDays(
-			new Date(),
-			new Date(oldestRealSnapshotDate),
-		);
-
-		if (daysAvailable > 2) {
-			setDataMode("REAL");
-		} else {
-			setDataMode("SIMULATED");
-		}
-	}, [oldestRealSnapshotDate, setDataMode]);
-
 	return (
 		<div className="flex flex-col gap-4 mb-4">
-			{/* ROW 1: Pigułki Portfeli (jeśli włączone) + Tryb PLN/% oraz Źródło Danych */}
+			{/* ROW 1: Value mode (PLN/%) and Data source (Real/Simulated) */}
 			<div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-				{/* LEWA STRONA: Pigułki wyboru portfeli */}
-				{/* {showPortfolioSelector && portfolios.length > 0 && (
-					<div className="flex flex-wrap items-center gap-2">
-						<FilterBadge
-							id="ALL"
-							label="Wszystkie"
-							isSelected={selectedIds.includes("ALL")}
-							onToggle={() => togglePortfolio("ALL")}
-						/>
-						{portfolios.map((p) => (
-							<FilterBadge
-								key={p.id}
-								id={p.id}
-								label={p.name}
-								isSelected={selectedIds.includes(p.id)}
-								onToggle={() => togglePortfolio(p.id)}
-							/>
-						))}
-					</div>
-				)} */}
-				{/* {showPortfolioSelector && portfolios.length > 0 && (
-					<div className="flex flex-1 xl:flex-none xl:w-56 items-center gap-2 bg-black/5 dark:bg-white/5 border border-t-border-subtle rounded-lg px-2 py-1.5 focus-within:border-t-border transition-colors overflow-hidden">
-						<span className="hidden sm:block text-[10px] font-bold text-slate-500 uppercase tracking-widest shrink-0">
-							Portfel:
-						</span>
-						<select
-							value={selectedIds[0] || "ALL"}
-							onChange={(e) => {
-								const newId = e.target.value;
-								const params = new URLSearchParams(searchParamsRaw.toString());
-								if (newId === "ALL") params.delete("portfolio");
-								else params.set("portfolio", newId);
-								router.push(`${pathname}?${params.toString()}`);
-							}}
-							className="w-full bg-transparent text-t-text-secondary text-[10px] font-bold uppercase tracking-widest outline-none cursor-pointer truncate"
-						>
-							<option value="ALL" className="bg-t-bg-panel">
-								Wszystkie
-							</option>
-							{portfolios.map((p) => (
-								<option key={p.id} value={p.id} className="bg-t-bg-panel">
-									{p.name}
-								</option>
-							))}
-						</select>
-					</div>
-				)} */}
-
-				{/* PRAWA STRONA: PLN/% oraz Realne/Symulacja */}
 				<div className="flex flex-wrap items-center gap-4 w-full xl:w-auto justify-end ml-auto">
 					{showModeToggle && (
 						<div className="flex items-center gap-2">
@@ -168,11 +118,8 @@ export function InlineChartFilters({
 							<div className="absolute bottom-full right-0 mb-2 w-64 p-2.5 bg-slate-800 border border-slate-700/60 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-50">
 								<p className="text-[10px] text-slate-300 leading-relaxed">
 									<strong className="text-white block mb-0.5">Realne:</strong>
-									Wykres bazuje na zrzutach wycen zapisanych w bazie danych.
-									Zrzuty są zapisywane od momentu utworzenia portfela kadego
-									dnia po godzinie 23:59. Jeśli portfel został utworzony w ciągu
-									dnia, pierwszy zrzut zostanie zapisany dopiero następnego
-									dnia.{" "}
+									Wykres bazuje na zrekonstruowanej historii wycen oraz
+									dziennych zrzutach portfela zapisanych w bazie danych.
 								</p>
 								<div className="h-px w-full bg-slate-700/50 my-1.5" />
 								<p className="text-[10px] text-slate-300 leading-relaxed">
@@ -199,15 +146,15 @@ export function InlineChartFilters({
 				</div>
 			</div>
 
-			{/* ROW 2: Zakres Dat + Kalendarz */}
+			{/* ROW 2: Time range selector + Custom date range picker */}
 			<div className="flex flex-row items-center justify-end gap-2 sm:gap-3">
-				<div className="flex  sm:flex-none sm:w-56 items-center gap-2 bg-black/5 dark:bg-white/5 border border-t-border-subtle rounded-lg px-2 py-1.5 focus-within:border-t-border transition-colors overflow-hidden">
+				<div className="flex sm:flex-none sm:w-56 items-center gap-2 bg-black/5 dark:bg-white/5 border border-t-border-subtle rounded-lg px-2 py-1.5 focus-within:border-t-border transition-colors overflow-hidden">
 					<span className="hidden sm:block text-[10px] font-bold text-slate-500 uppercase tracking-widest shrink-0">
 						Zakres:
 					</span>
 					<select
-						value={activeRange}
-						onChange={(e) => handleRangeChange(e.target.value)}
+						value={currentRange}
+						onChange={(e) => onSelectRange(e.target.value)}
 						className="w-full bg-transparent text-t-text-secondary text-[10px] font-bold uppercase tracking-widest outline-none cursor-pointer truncate"
 					>
 						{["1W", "1M", "3M", "YTD", "1Y", "3Y", "5Y", "MAX", "CUSTOM"].map(

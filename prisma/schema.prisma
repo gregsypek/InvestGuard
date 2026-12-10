@@ -245,12 +245,28 @@ model PortfolioSnapshot {
   portfolioId String
   portfolio   Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
 
-  totalValue    Float // Total value on a given day
-  investedValue Float // Capital invested on a given day (for profit calculation)
-  date          DateTime @default(now())
+  totalValue       Float // Market value of assets + cash in PLN
+  investedValue    Float // Net external deposits minus withdrawals in PLN
+  externalCashFlow Float    @default(0) // Net external deposit/withdrawal on this specific day (PLN)
+  dailyTwrReturn   Float    @default(0) // r_t = (V_t - (V_{t-1} + CF_t)) / (V_{t-1} + CF_t)
+  twrIndex         Float    @default(1.0) // Cumulative product of (1 + r_t), starts at 1.0
+  dailyProfit      Float    @default(0) // V_t - V_{t-1} - CF_t
+  date             DateTime @db.Date
 
+  @@unique([portfolioId, date])
   @@index([portfolioId])
   @@index([date])
+}
+
+model AssetPriceHistory {
+  id         String   @id @default(cuid())
+  symbol     String // Normalized Yahoo symbol (e.g., "EIMI.L", "USDPLN=X")
+  date       DateTime @db.Date
+  closePrice Float
+  currency   String   @default("PLN") // Native quote currency from Yahoo (e.g., "USD", "EUR", "GBp", "PLN")
+
+  @@unique([symbol, date])
+  @@index([symbol, date])
 }
 
 model MarketIndex {

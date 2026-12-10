@@ -11,6 +11,17 @@ const TICKER_MAP: Record<string, string> = {
 	BTC: "BTC-USD",
 };
 
+interface YahooChartResult {
+	meta?: {
+		currency?: string;
+	};
+	quotes?: Array<{
+		date?: Date | string | null;
+		close?: number | null;
+		adjclose?: number | null;
+	}>;
+}
+
 const FX_PAIRS = ["USDPLN=X", "EURPLN=X", "GBPPLN=X"];
 
 // Map: normalizedYahooSymbol -> "YYYY-MM-DD" -> priceInNativeCurrency (with GBp normalized to GBP)
@@ -146,10 +157,12 @@ async function syncSymbolHistoryFromYahoo(
 			{ validateResult: false },
 		);
 
-		const quotes = chartResult?.quotes ?? [];
-		const quoteCurrency = chartResult?.meta?.currency || "PLN";
-
+		// Cast Yahoo Finance chart response to explicit shape for strict TypeScript builds
+		const typedResult = chartResult as YahooChartResult | null | undefined;
+		const quotes = typedResult?.quotes ?? [];
+		const quoteCurrency = typedResult?.meta?.currency || "PLN";
 		const records = quotes
+
 			.filter((q) => q.date && typeof q.close === "number" && q.close > 0)
 			.map((q) => {
 				const isoDay = new Date(q.date!).toISOString().slice(0, 10);

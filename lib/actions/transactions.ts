@@ -5,6 +5,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { ParsedXtbTransaction } from "../utils/xtb-parser";
 import { Prisma } from "@prisma/client";
 import { db } from "../db";
+import { rebuildPortfolioHistory } from "../portfolio-replay";
 import { syncPortfolioAssets } from "./asset-actions";
 
 export async function saveXtbTransaction(
@@ -12,10 +13,9 @@ export async function saveXtbTransaction(
 	portfolioId: string,
 ) {
 	try {
-		// Create deterministic unique key (Order ID + Type)
+		// EN: Create deterministic unique key (Order ID + Type)
 		const finalExternalId = `${data.uniqueKey}_${data.type}`;
 
-		// Enforce underlying unique constraint check in database
 		const created = await db.transactionHistory.create({
 			data: {
 				externalId: finalExternalId,
@@ -39,7 +39,6 @@ export async function saveXtbTransaction(
 		revalidateTag("snapshots", "max");
 		return created;
 	} catch (error) {
-		// Check if the thrown exception matches Prisma's unique constraint violation code (P2002)
 		if (
 			error instanceof Prisma.PrismaClientKnownRequestError &&
 			error.code === "P2002"
@@ -47,6 +46,21 @@ export async function saveXtbTransaction(
 			throw new Error("Ta dokładna transakcja została już zaimportowana.");
 		}
 		throw error;
+	}
+}
+
+export async function rebuildPortfolioHistoryAction(portfolioId: string) {
+	try {
+		const result = await rebuildPortfolioHistory(portfolioId);
+		revalidateTag("snapshots", "max");
+		revalidatePath(`/dashboard/${portfolioId}`);
+		return { success: true, count: result.count };
+	} catch (error) {
+		console.error("Error rebuilding portfolio history:", error);
+		return {
+			success: false,
+			error: "Nie udało się przeliczyć historii portfela",
+		};
 	}
 }
 
@@ -59,7 +73,7 @@ export async function addManualDeposit(formData: {
 	try {
 		const { portfolioId, amount, date, description } = formData;
 
-		// 1. Create DEPOSIT transaction record
+		// EN: 1. Create DEPOSIT transaction record
 		await db.transactionHistory.create({
 			data: {
 				portfolioId,
@@ -75,16 +89,11 @@ export async function addManualDeposit(formData: {
 			},
 		});
 
-		// 2. Recalculate portfolio assets to update CASH balance
+		// EN: 2. Recalculate portfolio assets to update CASH balance
 		await syncPortfolioAssets(portfolioId);
 
-		// 3. Adjust historical snapshots so charts reflect the retroactive cash flow
-		await backfillSnapshotsForRetroactiveTransaction(
-			portfolioId,
-			date,
-			Math.abs(amount),
-			"DEPOSIT",
-		);
+		// EN: 3. Rebuild full historical snapshots & TWR index from earliest transaction
+		await rebuildPortfolioHistory(portfolioId);
 
 		revalidateTag("snapshots", "max");
 		revalidatePath(`/dashboard/${portfolioId}`);
@@ -97,88 +106,29 @@ export async function addManualDeposit(formData: {
 }
 
 /**
- * Backfills historical PortfolioSnapshots when a transaction is imported retroactively.
- * Uses atomic updateMany with increment to update all affected rows in a single DB query (0 egress).
+ * EN: Triggers full historical rebuild after a retroactive transaction change.
  */
 export async function backfillSnapshotsForRetroactiveTransaction(
 	portfolioId: string,
-	transactionDate: Date,
-	transactionValuePLN: number,
-	transactionType: "BUY" | "SELL" | "DEPOSIT" | "INTEREST" | "UPDATE",
+	_transactionDate?: Date,
+	_transactionValuePLN?: number,
+	_transactionType?: "BUY" | "SELL" | "DEPOSIT" | "INTEREST" | "UPDATE",
 ) {
-	let cashFlowDelta = 0;
-	if (transactionType === "DEPOSIT")
-		cashFlowDelta = Math.abs(transactionValuePLN);
-	if (transactionType === "SELL")
-		cashFlowDelta = -Math.abs(transactionValuePLN);
-
-	// Internal BUY operations shift CASH to Asset without altering total invested capital
-	if (cashFlowDelta === 0) return { success: true, skipped: true };
-
-	const startOfTransactionDay = new Date(
-		new Date(transactionDate).setUTCHours(0, 0, 0, 0),
-	);
-
-	// Single atomic SQL UPDATE across all subsequent snapshots instead of N+1 fetch-and-update loop
-	const result = await db.portfolioSnapshot.updateMany({
-		where: {
-			portfolioId,
-			date: {
-				gte: startOfTransactionDay,
-			},
-		},
-		data: {
-			investedValue: { increment: cashFlowDelta },
-			totalValue: { increment: cashFlowDelta },
-		},
-	});
-
-	if (result.count > 0) {
-		revalidateTag("snapshots", "max");
-	}
-
+	const result = await rebuildPortfolioHistory(portfolioId);
+	revalidateTag("snapshots", "max");
 	return { success: true, fixedCount: result.count };
 }
 
 /**
- * Rolls back historical PortfolioSnapshots when a transaction is deleted retroactively.
- * Uses atomic updateMany with increment/decrement in a single DB query.
+ * EN: Triggers full historical rebuild after a retroactive transaction deletion.
  */
 export async function rollbackSnapshotsForDeletedTransaction(
 	portfolioId: string,
-	transactionDate: Date,
-	transactionValuePLN: number,
-	transactionType: "BUY" | "SELL" | "DEPOSIT" | "INTEREST" | "UPDATE",
+	_transactionDate?: Date,
+	_transactionValuePLN?: number,
+	_transactionType?: "BUY" | "SELL" | "DEPOSIT" | "INTEREST" | "UPDATE",
 ) {
-	let cashFlowDelta = 0;
-
-	// Reverse delta direction compared to backfill
-	if (transactionType === "DEPOSIT")
-		cashFlowDelta = -Math.abs(transactionValuePLN);
-	if (transactionType === "SELL") cashFlowDelta = Math.abs(transactionValuePLN);
-
-	if (cashFlowDelta === 0) return { success: true, skipped: true };
-
-	const startOfTransactionDay = new Date(
-		new Date(transactionDate).setUTCHours(0, 0, 0, 0),
-	);
-
-	const result = await db.portfolioSnapshot.updateMany({
-		where: {
-			portfolioId,
-			date: {
-				gte: startOfTransactionDay,
-			},
-		},
-		data: {
-			investedValue: { increment: cashFlowDelta },
-			totalValue: { increment: cashFlowDelta },
-		},
-	});
-
-	if (result.count > 0) {
-		revalidateTag("snapshots", "max");
-	}
-
+	const result = await rebuildPortfolioHistory(portfolioId);
+	revalidateTag("snapshots", "max");
 	return { success: true, fixedCount: result.count };
 }

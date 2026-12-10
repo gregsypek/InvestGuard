@@ -793,7 +793,10 @@ export function useDashboardData({
 				};
 			});
 
-			const row: Record<string, any> = { date: dateStr };
+			// Explicitly include required `date` property to satisfy PortfolioDataPoint[]
+			const row: { date: string; [portfolioId: string]: string | number } = {
+				date: dateStr,
+			};
 			portfolios.forEach((p) => {
 				const state = latestPortfolioPoint[p.id];
 				if (!state) return;

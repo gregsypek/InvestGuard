@@ -7,13 +7,12 @@ import React, {
 	useTransition,
 } from "react";
 import { format, isValid } from "date-fns";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 import Cookies from "js-cookie";
 import { DateRange } from "react-day-picker";
 import { convertFromPLN } from "@/lib/utils/convert-currency";
 
-// Define the shape of our global chart context
 interface ChartContextType {
 	chartMode: "VALUE" | "PERCENTAGE";
 	setChartMode: (mode: "VALUE" | "PERCENTAGE") => void;
@@ -46,18 +45,16 @@ export function ChartProvider({
 	exchangeRates?: Record<string, number>;
 }) {
 	const searchParams = useSearchParams();
-	const [isPending, startTransition] = useTransition();
-	const router = useRouter();
+	const [isPending] = useTransition();
 	const pathname = usePathname();
 
 	const [chartMode, setChartMode] = useState<"VALUE" | "PERCENTAGE">("VALUE");
-	const [dataMode, setDataMode] = useState<"REAL" | "SIMULATED">("SIMULATED");
+	const [dataMode, setDataMode] = useState<"REAL" | "SIMULATED">("REAL");
 	const [currency, setCurrency] = useState(initialCurrency);
 
 	const localPortfolioParam = searchParams.get("portfolio");
 	const globalPortfolioParam = searchParams.get("portfolioId");
 
-	// 1. Initialize selected portfolios with priority hierarchy
 	const [selectedIds, setSelectedIds] = useState<string[]>(() => {
 		if (localPortfolioParam) return [localPortfolioParam];
 		if (globalPortfolioParam) return [globalPortfolioParam];
@@ -65,7 +62,6 @@ export function ChartProvider({
 		return cookiePortfolioId ? [cookiePortfolioId] : ["ALL"];
 	});
 
-	// Derived state reacting immediately to changes in URL portfolio params
 	const [prevLocalParam, setPrevLocalParam] = useState<string | null>(
 		localPortfolioParam,
 	);
@@ -90,7 +86,6 @@ export function ChartProvider({
 		}
 	}
 
-	// 2. Multi-select toggle for chart portfolio pills
 	const togglePortfolio = (id: string) => {
 		setSelectedIds((prev) => {
 			if (id === "ALL") return ["ALL"];
@@ -101,53 +96,75 @@ export function ChartProvider({
 		});
 	};
 
-	// Safely parse date range query params while ignoring navigation source flags like "overview"
-	const activeRange = searchParams.get("range") || "1M";
-	const currentFrom = searchParams.get("from") || "";
-	const currentTo = searchParams.get("to") || "";
+	// Keep date range in instant React state (initialized from URL params)
+	const [activeRange, setActiveRange] = useState<string>(
+		() => searchParams.get("range") || "1M",
+	);
+	const [fromDate, setFromDate] = useState<Date | undefined>(() => {
+		const rawFrom = searchParams.get("from") || "";
+		if (!rawFrom || rawFrom === "overview") return undefined;
+		const parsed = new Date(rawFrom);
+		return isValid(parsed) ? parsed : undefined;
+	});
+	const [toDate, setToDate] = useState<Date | undefined>(() => {
+		const rawTo = searchParams.get("to") || "";
+		if (!rawTo) return undefined;
+		const parsed = new Date(rawTo);
+		return isValid(parsed) ? parsed : undefined;
+	});
 
-	const parsedFrom =
-		currentFrom && currentFrom !== "overview"
-			? new Date(currentFrom)
-			: undefined;
-	const parsedTo = currentTo ? new Date(currentTo) : undefined;
-
-	const fromDate = parsedFrom && isValid(parsedFrom) ? parsedFrom : undefined;
-	const toDate = parsedTo && isValid(parsedTo) ? parsedTo : undefined;
+	const syncUrlParams = (updater: (params: URLSearchParams) => void) => {
+		if (typeof window === "undefined") return;
+		const params = new URLSearchParams(window.location.search);
+		updater(params);
+		const query = params.toString();
+		window.history.replaceState(
+			null,
+			"",
+			query ? `${pathname}?${query}` : pathname,
+		);
+	};
 
 	const convertPLN = (amount: number) => {
 		return convertFromPLN(amount, currency, exchangeRates);
 	};
 
 	const handleRangeChange = (range: string) => {
-		startTransition(() => {
-			const params = new URLSearchParams(searchParams.toString());
+		setActiveRange(range);
+		if (range !== "CUSTOM") {
+			setFromDate(undefined);
+			setToDate(undefined);
+		}
+		syncUrlParams((params) => {
 			params.set("range", range);
 			if (range !== "CUSTOM") {
-				// Preserve navigation origin parameter when resetting chart date bounds
 				if (params.get("from") !== "overview") {
 					params.delete("from");
 				}
 				params.delete("to");
 			}
-			router.push(`${pathname}?${params.toString()}`, { scroll: false });
 		});
 	};
 
 	const handleDateRangeSelect = (range: DateRange | undefined) => {
-		const params = new URLSearchParams(searchParams.toString());
-		if (range?.from) {
-			params.set("range", "CUSTOM");
-			params.set("from", format(range.from, "yyyy-MM-dd"));
-		} else if (params.get("from") !== "overview") {
-			params.delete("from");
+		setFromDate(range?.from);
+		setToDate(range?.to);
+		if (range?.from || range?.to) {
+			setActiveRange("CUSTOM");
 		}
-		if (range?.to) {
-			params.set("to", format(range.to, "yyyy-MM-dd"));
-		} else {
-			params.delete("to");
-		}
-		router.push(`${pathname}?${params.toString()}`, { scroll: false });
+		syncUrlParams((params) => {
+			if (range?.from) {
+				params.set("range", "CUSTOM");
+				params.set("from", format(range.from, "yyyy-MM-dd"));
+			} else if (params.get("from") !== "overview") {
+				params.delete("from");
+			}
+			if (range?.to) {
+				params.set("to", format(range.to, "yyyy-MM-dd"));
+			} else {
+				params.delete("to");
+			}
+		});
 	};
 
 	return (

@@ -1,3 +1,5 @@
+"use client";
+
 import {
 	differenceInDays,
 	endOfMonth,
@@ -21,6 +23,9 @@ export interface SimulatedSnapshot {
 	dailyChange: number;
 	isPositive: boolean;
 	isLive?: boolean;
+	externalCashFlow?: number;
+	dailyTwrReturn?: number;
+	twrIndex?: number;
 }
 
 interface UseDashboardDataProps {
@@ -32,155 +37,11 @@ interface UseDashboardDataProps {
 	indexQuotesHistory?: Record<string, Record<string, number>>;
 }
 
-// EN: Deterministic Seed Data for testing edge cases (losses, same-day deposits + market gains)
-// export const SEED_PORTFOLIOS: PortfolioWithAssets[] = [
-// 	{
-// 		id: "port-seed-1",
-// 		name: "Portfel Testowy",
-// 		userId: "user-1",
-// 		createdAt: new Date("2026-11-01T10:00:00Z"),
-// 		updatedAt: new Date("2026-11-05T10:00:00Z"),
-// 		description: "Seed Data Portfolio for Edge Case Testing",
-// 		isPublic: false,
-// 		color: "#3b82f6",
-// 		targetAllocation: null,
-// 		lastRefreshedAt: new Date("2026-11-05T10:00:00Z"),
-// 		assets: [
-// 			{
-// 				id: "asset-1",
-// 				portfolioId: "port-seed-1",
-// 				name: "Apple Inc.",
-// 				ticker: "AAPL.US",
-// 				category: "BOOSTER",
-// 				quantity: 10,
-// 				investedCapital: 200,
-// 				currentPrice: 202,
-// 				currentValue: 2020, // EN: 10 shares * 202 USD (Market gain on Nov 05)
-// 				investedCapital: 2000,
-// 				dailyChange: 5.21,
-// 				isObserved: true,
-// 				createdAt: new Date("2026-11-02T12:00:00Z"),
-// 				updatedAt: new Date("2026-11-05T10:00:00Z"),
-// 				currency: "USD",
-// 				notes: null,
-// 			},
-// 			{
-// 				id: "asset-2",
-// 				portfolioId: "port-seed-1",
-// 				name: "Microsoft Corp.",
-// 				ticker: "MSFT.US",
-// 				category: "BOOSTER",
-// 				quantity: 5,
-// 				investedCapital: 200,
-// 				nominalValue: 200,
-// 				currentValue: 1000, // EN: Added Nov 05 (Same-day deposit)
-// 				investedCapital: 1000,
-// 				dailyChange: 0.0,
-// 				isObserved: true,
-// 				createdAt: new Date("2026-11-05T08:00:00Z"),
-// 				updatedAt: new Date("2026-11-05T10:00:00Z"),
-// 				// currency: "USD",
-// 				notes: null,
-// 			},
-// 		],
-// 		transactionHistories: [
-// 			{
-// 				id: "tx-1",
-// 				portfolioId: "port-seed-1",
-// 				assetId: null,
-// 				type: "DEPOSIT",
-// 				quantity: null,
-// 				unitPrice: null,
-// 				executedValue: 2000,
-// 				executedAt: new Date("2026-11-01T10:00:00Z"),
-// 				createdAt: new Date("2026-11-01T10:00:00Z"),
-// 				notes: "Initial Deposit",
-// 			},
-// 			{
-// 				id: "tx-2",
-// 				portfolioId: "port-seed-1",
-// 				assetId: "asset-1",
-// 				type: "BUY",
-// 				quantity: 10,
-// 				unitPrice: 200,
-// 				executedValue: 2000,
-// 				executedAt: new Date("2026-11-02T14:30:00Z"),
-// 				createdAt: new Date("2026-11-02T14:30:00Z"),
-// 				notes: "Buy AAPL",
-// 			},
-// 			{
-// 				id: "tx-3",
-// 				portfolioId: "port-seed-1",
-// 				assetId: null,
-// 				type: "DEPOSIT",
-// 				quantity: null,
-// 				unitPrice: null,
-// 				executedValue: 1000,
-// 				executedAt: new Date("2026-11-05T08:00:00Z"),
-// 				createdAt: new Date("2026-11-05T08:00:00Z"),
-// 				notes: "Second Deposit",
-// 			},
-// 			{
-// 				id: "tx-4",
-// 				portfolioId: "port-seed-1",
-// 				assetId: "asset-2",
-// 				type: "BUY",
-// 				quantity: 5,
-// 				unitPrice: 200,
-// 				executedValue: 1000,
-// 				executedAt: new Date("2026-11-05T08:30:00Z"),
-// 				createdAt: new Date("2026-11-05T08:30:00Z"),
-// 				notes: "Buy MSFT",
-// 			},
-// 		],
-// 	},
-// ];
-
-export const SEED_REAL_SNAPSHOTS: SimulatedSnapshot[] = [
-	{
-		id: "snap-1",
-		portfolioId: "port-seed-1",
-		date: "2026-11-01T23:59:59.000Z",
-		totalValue: 2000,
-		investedValue: 2000,
-		dailyChange: 0,
-		isPositive: true,
-	},
-	{
-		id: "snap-2",
-		portfolioId: "port-seed-1",
-		date: "2026-11-02T23:59:59.000Z",
-		totalValue: 2000,
-		investedValue: 2000,
-		dailyChange: 0,
-		isPositive: true,
-	},
-	{
-		id: "snap-3",
-		portfolioId: "port-seed-1",
-		date: "2026-11-03T23:59:59.000Z",
-		totalValue: 2050,
-		investedValue: 2000,
-		dailyChange: 50,
-		isPositive: true,
-	},
-	{
-		id: "snap-4",
-		portfolioId: "port-seed-1",
-		date: "2026-11-04T23:59:59.000Z",
-		totalValue: 1920,
-		investedValue: 2000,
-		dailyChange: -130,
-		isPositive: false,
-	},
-];
-
 export function useDashboardData({
 	portfolios,
 	snapshots,
 	realSnapshots = [],
 	userIndices = [],
-	indexQuotes = {},
 	indexQuotesHistory = {},
 }: UseDashboardDataProps) {
 	const router = useRouter();
@@ -296,14 +157,20 @@ export function useDashboardData({
 		return uniqueAssets;
 	}, [portfolios]);
 
+	const activeSourceSnapshots = useMemo(
+		() => (dataMode === "SIMULATED" ? snapshots : realSnapshots),
+		[dataMode, snapshots, realSnapshots],
+	);
+
 	const oldestRealSnapshotDate = useMemo(() => {
-		if (!realSnapshots || realSnapshots.length === 0) return new Date();
-		const oldestTime = realSnapshots.reduce((min, s) => {
+		if (!activeSourceSnapshots || activeSourceSnapshots.length === 0)
+			return new Date();
+		const oldestTime = activeSourceSnapshots.reduce((min, s) => {
 			const sDate = new Date(s.date).getTime();
 			return sDate < min ? sDate : min;
 		}, new Date().getTime());
 		return new Date(oldestTime);
-	}, [realSnapshots]);
+	}, [activeSourceSnapshots]);
 
 	const isRangeDisabled = (range: string) => {
 		if (dataMode === "SIMULATED") return false;
@@ -327,57 +194,57 @@ export function useDashboardData({
 		}
 	};
 
-	// STEP 1: Time Filtering (Dotyczy tylko snapshotów Portfela)
-	const timeFilteredSnapshots = useMemo(() => {
-		const activeSnaps = dataMode === "SIMULATED" ? snapshots : realSnapshots;
-		if (activeSnaps.length === 0) return [];
+	const getDateStr = (d: string | Date) => {
+		const dateObj = typeof d === "string" ? new Date(d) : d;
+		return `${dateObj.getUTCFullYear()}-${String(dateObj.getUTCMonth() + 1).padStart(2, "0")}-${String(dateObj.getUTCDate()).padStart(2, "0")}`;
+	};
 
+	// Compute cutoff date for the selected range
+	const rangeCutoffDate = useMemo(() => {
 		const now = new Date();
 		now.setUTCHours(0, 0, 0, 0);
-		let cutoff = new Date(0);
 
 		switch (activeRange) {
 			case "1W":
-				cutoff = new Date(now.setDate(now.getDate() - 7));
-				break;
+				return new Date(now.setDate(now.getDate() - 7));
 			case "1M":
-				cutoff = new Date(now.setMonth(now.getMonth() - 1));
-				break;
+				return new Date(now.setMonth(now.getMonth() - 1));
 			case "3M":
-				cutoff = new Date(now.setMonth(now.getMonth() - 3));
-				break;
+				return new Date(now.setMonth(now.getMonth() - 3));
 			case "6M":
-				cutoff = new Date(now.setMonth(now.getMonth() - 6));
-				break;
+				return new Date(now.setMonth(now.getMonth() - 6));
 			case "YTD":
-				cutoff = startOfYear(new Date());
-				break;
+				return startOfYear(new Date());
 			case "1Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 1));
-				break;
+				return new Date(now.setFullYear(now.getFullYear() - 1));
 			case "3Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 3));
-				break;
+				return new Date(now.setFullYear(now.getFullYear() - 3));
 			case "5Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 5));
-				break;
+				return new Date(now.setFullYear(now.getFullYear() - 5));
 			case "CUSTOM":
-				cutoff = fromDate ? new Date(fromDate) : new Date(0);
-				break;
+				return fromDate ? new Date(fromDate) : new Date(0);
+			case "MAX":
+			default:
+				return new Date(0);
 		}
+	}, [activeRange, fromDate]);
 
-		let filtered = activeSnaps.filter(
-			(s) => new Date(s.date).getTime() >= cutoff.getTime(),
+	// STEP 1: Filter snapshots by active time window
+	const timeFilteredSnapshots = useMemo(() => {
+		if (activeSourceSnapshots.length === 0) return [];
+		const cutoffTime = rangeCutoffDate.getTime();
+
+		let filtered = activeSourceSnapshots.filter(
+			(s) => new Date(s.date).getTime() >= cutoffTime,
 		);
 		if (activeRange === "CUSTOM" && toDate) {
-			filtered = filtered.filter(
-				(s) => new Date(s.date).getTime() <= new Date(toDate).getTime(),
-			);
+			const toTime = new Date(toDate).getTime();
+			filtered = filtered.filter((s) => new Date(s.date).getTime() <= toTime);
 		}
 		return filtered;
-	}, [snapshots, realSnapshots, dataMode, activeRange, fromDate, toDate]);
+	}, [activeSourceSnapshots, rangeCutoffDate, activeRange, toDate]);
 
-	// STEP 2: Downsampling Compressor (Dla Portfeli)
+	// STEP 2: Downsampling Compressor (preserves end-of-period twrIndex & sums externalCashFlow)
 	const compressedSnapshots = useMemo(() => {
 		if (timeFilteredSnapshots.length === 0) return [];
 
@@ -391,16 +258,10 @@ export function useDashboardData({
 		const groupedByPeriod: Record<string, SimulatedSnapshot[]> = {};
 		timeFilteredSnapshots.forEach((snap) => {
 			const dateObj = new Date(snap.date);
-			let periodKey = "";
-
-			if (daysDiff >= 90 && daysDiff <= 730) {
-				periodKey = format(
-					endOfWeek(dateObj, { weekStartsOn: 1 }),
-					"yyyy-MM-dd",
-				);
-			} else {
-				periodKey = format(endOfMonth(dateObj), "yyyy-MM-dd");
-			}
+			const periodKey =
+				daysDiff <= 730
+					? format(endOfWeek(dateObj, { weekStartsOn: 1 }), "yyyy-MM-dd")
+					: format(endOfMonth(dateObj), "yyyy-MM-dd");
 
 			if (!groupedByPeriod[periodKey]) groupedByPeriod[periodKey] = [];
 			groupedByPeriod[periodKey].push(snap);
@@ -420,6 +281,8 @@ export function useDashboardData({
 
 				if (prevSnap) {
 					portfolioSnaps[snap.portfolioId].dailyChange += prevSnap.dailyChange;
+					portfolioSnaps[snap.portfolioId].externalCashFlow =
+						(prevSnap.externalCashFlow ?? 0) + (snap.externalCashFlow ?? 0);
 				}
 			});
 			downsampledSnapshots.push(...Object.values(portfolioSnaps));
@@ -428,7 +291,7 @@ export function useDashboardData({
 		return downsampledSnapshots;
 	}, [timeFilteredSnapshots]);
 
-	// EN: Calculate daily absolute PnL and match Net Cash Flow to transaction execution dates
+	// STEP 3: Build series for Daily PnL, Capital Value (PLN & TWR %), and Market Benchmark
 	const { portfolioChartData, absoluteChartData, benchmarkChartData } =
 		useMemo(() => {
 			if (
@@ -442,34 +305,64 @@ export function useDashboardData({
 				};
 			}
 
-			const getDateStr = (d: string | Date) => {
-				const dateObj = typeof d === "string" ? new Date(d) : d;
-				return `${dateObj.getUTCFullYear()}-${String(dateObj.getUTCMonth() + 1).padStart(2, "0")}-${String(dateObj.getUTCDate()).padStart(2, "0")}`;
-			};
+			const activePortfolioIds = selectedIds.includes("ALL")
+				? Array.from(new Set(activeSourceSnapshots.map((s) => s.portfolioId)))
+				: selectedIds;
 
 			const sortedSnapshots = [...compressedSnapshots].sort(
 				(a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
 			);
-			// ============================================================================
-			// CZĘŚĆ 1: ZABEZPIECZENIE STARYCH WYKRESÓW (AbsoluteDailyPnLChart i PortfolioChart)
-			// (Ta logika jest Nienaruszona - opiera się WYŁĄCZNIE na istnieniu portfela)
-			// ============================================================================
+
+			// Find baseline state immediately before rangeCutoffDate so first day in window doesn't fake a deposit
+			const cutoffStr = getDateStr(rangeCutoffDate);
+			const preWindowState: Record<
+				string,
+				{ value: number; invested: number; twrIndex: number }
+			> = {};
+
+			activePortfolioIds.forEach((pId) => {
+				const priorSnaps = activeSourceSnapshots
+					.filter(
+						(s) => s.portfolioId === pId && getDateStr(s.date) < cutoffStr,
+					)
+					.sort(
+						(a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+					);
+
+				if (priorSnaps.length > 0) {
+					preWindowState[pId] = {
+						value: priorSnaps[0].totalValue,
+						invested: priorSnaps[0].investedValue,
+						twrIndex: priorSnaps[0].twrIndex ?? 1.0,
+					};
+				}
+			});
 
 			const portfolioDates = Array.from(
 				new Set(sortedSnapshots.map((s) => getDateStr(s.date))),
 			).sort();
 
-			const activePortfolioIds = selectedIds.includes("ALL")
-				? Array.from(new Set(compressedSnapshots.map((s) => s.portfolioId)))
-				: selectedIds;
-
 			const lastKnownState: Record<
 				string,
-				{ value: number; invested: number }
-			> = {};
-			const seenPortfolios = new Set();
-			const baseData: any[] = [];
+				{ value: number; invested: number; twrIndex: number }
+			> = { ...preWindowState };
+
+			const baseData: Array<{
+				date: string;
+				value: number;
+				invested: number;
+				change: number;
+				isPositive: boolean;
+				twrIndex: number;
+			}> = [];
 			const finalAbsoluteData: any[] = [];
+
+			// Track aggregated TWR index across selected portfolios
+			let prevAggVal = Object.values(preWindowState).reduce(
+				(s, x) => s + x.value,
+				0,
+			);
+			let aggTwrIndex = 1.0;
 
 			portfolioDates.forEach((dateStr) => {
 				const snapsToday = sortedSnapshots.filter(
@@ -478,34 +371,34 @@ export function useDashboardData({
 						activePortfolioIds.includes(s.portfolioId),
 				);
 
-				let dayTotalValue = 0,
-					dayInvestedValue = 0,
-					dayDailyChangeFromDB = 0;
-				let dayNetCashFlow = 0,
-					dayExactChangePLN = 0;
-				let isLiveSnapshot = false; // 🚀 1. Flaga dla dzisiejszego dnia
+				let dayTotalValue = 0;
+				let dayInvestedValue = 0;
+				let dayNetCashFlow = 0;
+				let dayExactChangePLN = 0;
+				let isLiveSnapshot = false;
 
 				snapsToday.forEach((snap) => {
-					if (snap.isLive) isLiveSnapshot = true; // 🚀 2. Przechwytujemy zrzut z dzisiaj
-					dayDailyChangeFromDB += snap.dailyChange;
+					if (snap.isLive) isLiveSnapshot = true;
 
-					if (!seenPortfolios.has(snap.portfolioId)) {
-						seenPortfolios.add(snap.portfolioId);
-						dayExactChangePLN += snap.dailyChange || 0;
-						// 🚀 POPRAWKA: Wliczamy pierwszy kapitał początkowy do Cash Flow!
-						dayNetCashFlow += snap.investedValue || 0;
-					} else {
-						const prevState = lastKnownState[snap.portfolioId];
-						const portfolioCashFlow = snap.investedValue - prevState.invested;
-						const portfolioExactChange =
-							snap.totalValue - prevState.value - portfolioCashFlow;
-						dayNetCashFlow += portfolioCashFlow;
-						dayExactChangePLN += portfolioExactChange;
-					}
+					const prevState = lastKnownState[snap.portfolioId];
+					const cashFlow =
+						snap.externalCashFlow !== undefined
+							? snap.externalCashFlow
+							: prevState
+								? snap.investedValue - prevState.invested
+								: snap.investedValue;
+
+					const exactChange = prevState
+						? snap.totalValue - prevState.value - cashFlow
+						: snap.dailyChange || 0;
+
+					dayNetCashFlow += cashFlow;
+					dayExactChangePLN += exactChange;
 
 					lastKnownState[snap.portfolioId] = {
 						value: snap.totalValue,
 						invested: snap.investedValue,
+						twrIndex: snap.twrIndex ?? 1.0,
 					};
 				});
 
@@ -516,12 +409,21 @@ export function useDashboardData({
 					}
 				});
 
+				const capitalAtRisk = prevAggVal + dayNetCashFlow;
+				const dailyR =
+					capitalAtRisk > 0.01
+						? (dayTotalValue - capitalAtRisk) / capitalAtRisk
+						: 0;
+				aggTwrIndex = aggTwrIndex * (1 + dailyR);
+				prevAggVal = dayTotalValue;
+
 				baseData.push({
 					date: dateStr,
 					value: Number(dayTotalValue.toFixed(2)),
 					invested: Number(dayInvestedValue.toFixed(2)),
-					change: Number(dayDailyChangeFromDB.toFixed(2)),
-					isPositive: dayDailyChangeFromDB >= 0,
+					change: Number(dayExactChangePLN.toFixed(2)),
+					isPositive: dayExactChangePLN >= 0,
+					twrIndex: aggTwrIndex,
 				});
 
 				finalAbsoluteData.push({
@@ -529,29 +431,25 @@ export function useDashboardData({
 					exactChangePLN: Number(dayExactChangePLN.toFixed(2)),
 					totalPortfolioValue: Number(dayTotalValue.toFixed(2)),
 					netCashFlow: Number(dayNetCashFlow.toFixed(2)),
-					// 🚀 3. Wrzucamy flagę do wykresu! Jeśli to dzisiejsza data, to ZAWSZE jest "live".
-
 					isLive: isLiveSnapshot || dateStr === getDateStr(new Date()),
 				});
 			});
 
-			// 🚀 KALKULACJA "NA ŻYWO" (Zabezpieczona przed wstecznymi importami)
+			// Live today bar/point if today's snapshot isn't stored yet
 			const todayStr = getDateStr(new Date());
 			const hasToday = finalAbsoluteData.some((d: any) => d.date === todayStr);
 
-			if (!hasToday && dataMode === "REAL" && portfolios.length > 0) {
+			if (!hasToday && portfolios.length > 0) {
 				let liveTotalVal = 0;
 				let liveInvestedVal = 0;
 				let livePrevDayVal = 0;
-				let livePrevInvestedVal = 0; // 🚀 Zliczamy również wczorajszy wkład
+				let livePrevInvestedVal = 0;
 
 				activePortfolioIds.forEach((pId) => {
 					const p = portfolios.find((port) => port.id === pId);
 					if (p) {
 						let pVal = 0;
 						let pInv = 0;
-
-						// 1. Zbieramy aktualną, pełną wycenę z obecnego stanu portfela
 						p.assets.forEach((a) => {
 							pVal += a.currentValue || 0;
 							pInv += a.investedCapital || 0;
@@ -560,8 +458,7 @@ export function useDashboardData({
 						liveTotalVal += pVal;
 						liveInvestedVal += pInv;
 
-						// 2. Porównujemy to z najświeższym historycznym zrzutem
-						const portSnaps = realSnapshots.filter(
+						const portSnaps = activeSourceSnapshots.filter(
 							(s) => s.portfolioId === pId && getDateStr(s.date) < todayStr,
 						);
 
@@ -570,9 +467,8 @@ export function useDashboardData({
 								(a, b) =>
 									new Date(b.date).getTime() - new Date(a.date).getTime(),
 							);
-							const lastSnap = portSnaps[0];
-							livePrevDayVal += lastSnap.totalValue;
-							livePrevInvestedVal += lastSnap.investedValue;
+							livePrevDayVal += portSnaps[0].totalValue;
+							livePrevInvestedVal += portSnaps[0].investedValue;
 						} else {
 							livePrevDayVal += pInv;
 							livePrevInvestedVal += pInv;
@@ -580,16 +476,9 @@ export function useDashboardData({
 					}
 				});
 
-				// 🚀 REWOLUCJA MATEMATYCZNA:
-				// Całkowicie omijamy problem niedopasowanych dat transakcji!
-				// Jeśli wczoraj kupiłeś aktywo, ale zrzut zrobił się przed importem,
-				// dzisiejszy 'liveInvestedVal' będzie wyższy. Różnica staje się naszym Cash Flow.
 				const todayNetCashFlow = liveInvestedVal - livePrevInvestedVal;
-
-				// Odcinamy Cash Flow, zostawiając idealnie czysty zysk/stratę!
 				let liveDailyChange = liveTotalVal - livePrevDayVal - todayNetCashFlow;
 
-				// 🛡️ BEZPIECZNIK DLA OBLIGACJI I GOTÓWKI
 				const isOnlySafeAssets = portfolios
 					.filter((p) => activePortfolioIds.includes(p.id))
 					.every((p) =>
@@ -599,9 +488,14 @@ export function useDashboardData({
 					);
 
 				if (isOnlySafeAssets && liveDailyChange < 0 && todayNetCashFlow === 0) {
-					liveDailyChange = 0; // Obligacje nie tracą z dnia na dzień bez powodu!
-					liveTotalVal = livePrevDayVal; // Wyrównujemy do wczorajszego stanu, by uniknąć skoków
+					liveDailyChange = 0;
+					liveTotalVal = livePrevDayVal;
 				}
+
+				const capitalAtRisk = livePrevDayVal + todayNetCashFlow;
+				const liveDailyR =
+					capitalAtRisk > 0.01 ? liveDailyChange / capitalAtRisk : 0;
+				aggTwrIndex = aggTwrIndex * (1 + liveDailyR);
 
 				baseData.push({
 					date: todayStr,
@@ -609,6 +503,7 @@ export function useDashboardData({
 					invested: Number(liveInvestedVal.toFixed(2)),
 					change: Number(liveDailyChange.toFixed(2)),
 					isPositive: liveDailyChange >= 0,
+					twrIndex: aggTwrIndex,
 				});
 
 				finalAbsoluteData.push({
@@ -620,67 +515,24 @@ export function useDashboardData({
 				});
 			}
 
-			let finalChartData: ChartDataPoint[] = [];
-			if (chartMode === "PERCENTAGE") {
-				finalChartData = baseData.map((point) => {
-					const pct =
-						point.invested > 0
-							? ((point.value - point.invested) / point.invested) * 100
-							: 0;
-					return {
-						date: point.date,
-						value: Number(pct.toFixed(2)),
-						invested: 0,
-					};
-				});
-			} else {
-				finalChartData = baseData.map((point) => ({
-					date: point.date,
-					value: point.value,
-					invested: point.invested,
-				}));
-			}
+			// Capital Value chart: PLN (Value vs Net Invested) or % (Window TWR %)
+			const finalChartData: ChartDataPoint[] =
+				chartMode === "PERCENTAGE"
+					? baseData.map((point) => ({
+							date: point.date,
+							value: Number(((point.twrIndex - 1) * 100).toFixed(2)),
+							invested: 0,
+						}))
+					: baseData.map((point) => ({
+							date: point.date,
+							value: point.value,
+							invested: point.invested,
+						}));
 
 			// ============================================================================
-			// CZĘŚĆ 2: NOWY, NIEZALEŻNY BENCHMARK DLA INDEKSÓW (Rozciąga się na pełne 5 lat)
+			// BENCHMARK CHART (Full window TWR for portfolios vs Market Indices)
 			// ============================================================================
-
-			// A. Wyznaczamy najwcześniejszą datę dla wykresu z wbudowanych filtrów (np. YTD, 5Y)
-			const now = new Date();
-			now.setUTCHours(0, 0, 0, 0);
-			let cutoff = new Date(0);
-			switch (activeRange) {
-				case "1W":
-					cutoff = new Date(now.setDate(now.getDate() - 7));
-					break;
-				case "1M":
-					cutoff = new Date(now.setMonth(now.getMonth() - 1));
-					break;
-				case "3M":
-					cutoff = new Date(now.setMonth(now.getMonth() - 3));
-					break;
-				case "6M":
-					cutoff = new Date(now.setMonth(now.getMonth() - 6));
-					break;
-				case "YTD":
-					cutoff = startOfYear(new Date());
-					break;
-				case "1Y":
-					cutoff = new Date(now.setFullYear(now.getFullYear() - 1));
-					break;
-				case "3Y":
-					cutoff = new Date(now.setFullYear(now.getFullYear() - 3));
-					break;
-				case "5Y":
-					cutoff = new Date(now.setFullYear(now.getFullYear() - 5));
-					break;
-				case "CUSTOM":
-					cutoff = fromDate ? new Date(fromDate) : new Date(0);
-					break;
-			}
-
-			// B. Pobieramy daty giełdowe bezpośrednio z prawdzich odczytów Yahoo (indexQuotesHistory)
-			let benchmarkDatesSet = new Set<string>();
+			const benchmarkDatesSet = new Set<string>();
 			userIndices.forEach((idx) => {
 				if (indexQuotesHistory[idx]) {
 					Object.keys(indexQuotesHistory[idx]).forEach((d) => {
@@ -688,31 +540,19 @@ export function useDashboardData({
 						const toTime = toDate
 							? new Date(toDate).getTime()
 							: new Date().getTime();
-						if (dTime >= cutoff.getTime() && dTime <= toTime) {
+						if (dTime >= rangeCutoffDate.getTime() && dTime <= toTime) {
 							benchmarkDatesSet.add(d);
 						}
 					});
 				}
 			});
-			let benchmarkDates = Array.from(benchmarkDatesSet).sort();
-			if (benchmarkDates.length === 0) benchmarkDates = portfolioDates; // Jeśli brak API, fallback na daty portfela
 
-			// C. Przygotowanie Dziennika Wycen dla Portfela (żeby móc go rzucić na długą oś Yahoo)
-			const portfolioDailyMap: Record<
-				string,
-				{
-					value: number;
-					invested: number;
-					pIdStates: Record<string, { value: number; invested: number }>;
-				}
-			> = {};
-			let currentPortTotalValue = 0;
-			let currentPortInvested = 0;
-			let currentPIdStates: Record<
-				string,
-				{ value: number; invested: number }
-			> = {};
-			let portfolioStarted = false;
+			let benchmarkDates = Array.from(benchmarkDatesSet).sort();
+			if (benchmarkDates.length === 0) benchmarkDates = portfolioDates;
+
+			const allCombinedDates = Array.from(
+				new Set([...benchmarkDates, ...portfolioDates]),
+			).sort();
 
 			const snapsByDate: Record<string, SimulatedSnapshot[]> = {};
 			sortedSnapshots.forEach((s) => {
@@ -721,48 +561,101 @@ export function useDashboardData({
 				snapsByDate[d].push(s);
 			});
 
-			// Łączymy daty Yahoo z Datami Portfela, żeby przenieść saldo na weekendy
-			const allCombinedDates = Array.from(
-				new Set([...benchmarkDates, ...portfolioDates]),
-			).sort();
+			const runningPortState: Record<
+				string,
+				{ value: number; invested: number; twrIndex: number }
+			> = { ...preWindowState };
+
+			const portfolioDailyMap: Record<
+				string,
+				{
+					value: number;
+					invested: number;
+					aggTwrIndex: number;
+					pIdStates: Record<
+						string,
+						{ value: number; invested: number; twrIndex: number }
+					>;
+				}
+			> = {};
+
+			let runningAggPrevVal = Object.values(preWindowState).reduce(
+				(s, x) => s + x.value,
+				0,
+			);
+			let runningAggTwr = 1.0;
+			let portfolioStarted = Object.keys(preWindowState).length > 0;
 
 			allCombinedDates.forEach((dateStr) => {
 				const snapsToday = snapsByDate[dateStr] || [];
 				if (snapsToday.length > 0) {
 					portfolioStarted = true;
+					let dayCashFlow = 0;
+
 					snapsToday.forEach((snap) => {
 						if (activePortfolioIds.includes(snap.portfolioId)) {
-							currentPIdStates[snap.portfolioId] = {
+							const prev = runningPortState[snap.portfolioId];
+							const cf =
+								snap.externalCashFlow !== undefined
+									? snap.externalCashFlow
+									: prev
+										? snap.investedValue - prev.invested
+										: snap.investedValue;
+							dayCashFlow += cf;
+
+							runningPortState[snap.portfolioId] = {
 								value: snap.totalValue,
 								invested: snap.investedValue,
+								twrIndex: snap.twrIndex ?? 1.0,
 							};
 						}
 					});
-					currentPortTotalValue = 0;
-					currentPortInvested = 0;
+
+					let totalVal = 0;
+					let totalInv = 0;
 					activePortfolioIds.forEach((pId) => {
-						if (currentPIdStates[pId]) {
-							currentPortTotalValue += currentPIdStates[pId].value;
-							currentPortInvested += currentPIdStates[pId].invested;
+						if (runningPortState[pId]) {
+							totalVal += runningPortState[pId].value;
+							totalInv += runningPortState[pId].invested;
 						}
 					});
-				}
 
-				if (portfolioStarted) {
+					const capAtRisk = runningAggPrevVal + dayCashFlow;
+					const dailyR =
+						capAtRisk > 0.01 ? (totalVal - capAtRisk) / capAtRisk : 0;
+					runningAggTwr = runningAggTwr * (1 + dailyR);
+					runningAggPrevVal = totalVal;
+
 					portfolioDailyMap[dateStr] = {
-						value: currentPortTotalValue,
-						invested: currentPortInvested,
-						pIdStates: { ...currentPIdStates },
+						value: totalVal,
+						invested: totalInv,
+						aggTwrIndex: runningAggTwr,
+						pIdStates: { ...runningPortState },
+					};
+				} else if (portfolioStarted) {
+					let totalVal = 0;
+					let totalInv = 0;
+					activePortfolioIds.forEach((pId) => {
+						if (runningPortState[pId]) {
+							totalVal += runningPortState[pId].value;
+							totalInv += runningPortState[pId].invested;
+						}
+					});
+
+					portfolioDailyMap[dateStr] = {
+						value: totalVal,
+						invested: totalInv,
+						aggTwrIndex: runningAggTwr,
+						pIdStates: { ...runningPortState },
 					};
 				}
 			});
 
-			// D. Baza dla osi Y (Od którego punktu procentowego / pln startujemy)
 			const firstBenchmarkDate = benchmarkDates[0];
 			const baseIndexValues: Record<string, number> = {};
+			const lastKnownIndexValues: Record<string, number> = {};
 
 			userIndices.forEach((idx) => {
-				// Znajdź wartość otwarcia z pierwszego dnia giełdowego po wybranym filtrze
 				let firstVal = indexQuotesHistory[idx]?.[firstBenchmarkDate];
 				if (firstVal === undefined) {
 					const availableDates = Object.keys(
@@ -772,73 +665,39 @@ export function useDashboardData({
 					firstVal = nextDate ? indexQuotesHistory[idx][nextDate] : 0;
 				}
 				baseIndexValues[idx] = firstVal || 0;
+				lastKnownIndexValues[idx] = firstVal || 0;
 			});
 
-			// Dla trybu wycen (PLN) indeksy będą udawać kapitał, jaki zainwestowałeś na starcie.
 			const firstPortfolioDayWithData = baseData[0];
-			const initialPortfolioValue = firstPortfolioDayWithData
-				? firstPortfolioDayWithData.value
+			const anchorValueForIndices = firstPortfolioDayWithData
+				? firstPortfolioDayWithData.invested > 0
+					? firstPortfolioDayWithData.invested
+					: firstPortfolioDayWithData.value
 				: 0;
-			const initialPortfolioInvested = firstPortfolioDayWithData
-				? firstPortfolioDayWithData.invested
-				: 0;
-			const anchorValueForIndices =
-				initialPortfolioInvested > 0
-					? initialPortfolioInvested
-					: initialPortfolioValue;
 
-			const basePortMap = portfolioDailyMap[firstBenchmarkDate];
-			let baseTotalPct = 0;
-			const basePortfolioPcts: Record<string, number> = {};
+			// Baseline TWR index per individual portfolio prior to window start
+			const basePortfolioTwr: Record<string, number> = {};
+			activePortfolioIds.forEach((pId) => {
+				basePortfolioTwr[pId] = preWindowState[pId]?.twrIndex ?? 1.0;
+			});
 
-			if (basePortMap) {
-				if (basePortMap.invested > 0) {
-					baseTotalPct =
-						((basePortMap.value - basePortMap.invested) /
-							basePortMap.invested) *
-						100;
-				}
-				activePortfolioIds.forEach((pId) => {
-					const st = basePortMap.pIdStates[pId];
-					if (st && st.invested > 0) {
-						basePortfolioPcts[pId] =
-							((st.value - st.invested) / st.invested) * 100;
-					} else {
-						basePortfolioPcts[pId] = 0;
-					}
-				});
-			}
-
-			// E. GŁÓWNA PĘTLA WYKRESU BENCHMARK
 			const finalBenchmarkData: any[] = [];
 			benchmarkDates.forEach((dateStr) => {
 				const dataPoint: any = { date: dateStr };
-
-				// I. Portfele: Jeśli data jest sprzed momentu stworzenia Twojego portfela, zmienna 'portState' jest PUSTA.
-				// Recharts ominie ten dzień i nie narysuje tam żadnej linii portfela. Zrobi to dopiero od następnego miesiąca.
 				const portState = portfolioDailyMap[dateStr];
+
 				if (portState) {
 					if (chartMode === "PERCENTAGE") {
-						let currentTotalPct =
-							portState.invested > 0
-								? ((portState.value - portState.invested) /
-										portState.invested) *
-									100
-								: 0;
 						dataPoint["TOTAL_CAPITAL"] = Number(
-							(currentTotalPct - baseTotalPct).toFixed(2),
+							((portState.aggTwrIndex - 1) * 100).toFixed(2),
 						);
 
 						activePortfolioIds.forEach((pId) => {
 							const st = portState.pIdStates[pId];
 							if (st) {
-								let currentPct =
-									st.invested > 0
-										? ((st.value - st.invested) / st.invested) * 100
-										: 0;
-								dataPoint[pId] = Number(
-									(currentPct - (basePortfolioPcts[pId] || 0)).toFixed(2),
-								);
+								const baseIdx = basePortfolioTwr[pId] || 1.0;
+								const twrPct = (st.twrIndex / baseIdx - 1) * 100;
+								dataPoint[pId] = Number(twrPct.toFixed(2));
 							}
 						});
 					} else {
@@ -851,17 +710,22 @@ export function useDashboardData({
 				}
 
 				userIndices.forEach((idx) => {
-					const todayValue = indexQuotesHistory[idx]?.[dateStr];
+					const rawVal = indexQuotesHistory[idx]?.[dateStr];
+					if (rawVal !== undefined && rawVal > 0) {
+						lastKnownIndexValues[idx] = rawVal;
+					}
+					const todayValue = lastKnownIndexValues[idx];
 					const baseValue = baseIndexValues[idx];
 
-					if (todayValue !== undefined && baseValue > 0) {
+					if (todayValue > 0 && baseValue > 0) {
 						if (chartMode === "PERCENTAGE") {
 							const idxPct = ((todayValue - baseValue) / baseValue) * 100;
 							dataPoint[idx] = Number(idxPct.toFixed(2));
 						} else {
 							const multiplier = todayValue / baseValue;
-							const simulatedValue = anchorValueForIndices * multiplier;
-							dataPoint[idx] = Number(simulatedValue.toFixed(2));
+							dataPoint[idx] = Number(
+								(anchorValueForIndices * multiplier).toFixed(2),
+							);
 						}
 					}
 				});
@@ -876,44 +740,207 @@ export function useDashboardData({
 			};
 		}, [
 			compressedSnapshots,
+			activeSourceSnapshots,
 			selectedIds,
 			chartMode,
-			activeRange,
-			fromDate,
+			rangeCutoffDate,
 			toDate,
 			userIndices,
 			indexQuotesHistory,
-			dataMode,
 			portfolios,
-			// allTransactions,
-			realSnapshots,
 		]);
 
-	// STEP 4: Comparison Chart Data
+	// STEP 4: Strategies Comparison Chart (Window TWR % or Portfolio Value)
 	const portfoliosComparisonData = useMemo(() => {
 		if (compressedSnapshots.length === 0) return [];
-		const dataByDate: Record<string, any> = {};
 
-		compressedSnapshots.forEach((snapshot) => {
-			const dateStr = new Date(snapshot.date).toISOString().split("T")[0];
-			if (!dataByDate[dateStr]) dataByDate[dateStr] = { date: snapshot.date };
-
-			const pnlValue = snapshot.totalValue - snapshot.investedValue;
-			const pnlPercentage =
-				snapshot.investedValue > 0
-					? (pnlValue / snapshot.investedValue) * 100
-					: 0;
-
-			dataByDate[dateStr][snapshot.portfolioId] =
-				chartMode === "PERCENTAGE"
-					? Number(pnlPercentage.toFixed(2))
-					: Number(pnlValue.toFixed(2));
+		const cutoffStr = getDateStr(rangeCutoffDate);
+		const basePortfolioTwr: Record<string, number> = {};
+		portfolios.forEach((p) => {
+			const priorSnaps = activeSourceSnapshots
+				.filter((s) => s.portfolioId === p.id && getDateStr(s.date) < cutoffStr)
+				.sort(
+					(a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+				);
+			basePortfolioTwr[p.id] = priorSnaps[0]?.twrIndex ?? 1.0;
 		});
 
-		return (Object.values(dataByDate) as any[]).sort(
+		const sorted = [...compressedSnapshots].sort(
 			(a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
 		);
-	}, [compressedSnapshots, chartMode]);
+		const allDates = Array.from(
+			new Set(sorted.map((s) => getDateStr(s.date))),
+		).sort();
+
+		const snapsByDate: Record<string, SimulatedSnapshot[]> = {};
+		sorted.forEach((s) => {
+			const d = getDateStr(s.date);
+			if (!snapsByDate[d]) snapsByDate[d] = [];
+			snapsByDate[d].push(s);
+		});
+
+		const latestPortfolioPoint: Record<
+			string,
+			{ totalValue: number; twrIndex: number }
+		> = {};
+
+		return allDates.map((dateStr) => {
+			const daySnaps = snapsByDate[dateStr] || [];
+			daySnaps.forEach((snap) => {
+				latestPortfolioPoint[snap.portfolioId] = {
+					totalValue: snap.totalValue,
+					twrIndex: snap.twrIndex ?? 1.0,
+				};
+			});
+
+			const row: Record<string, any> = { date: dateStr };
+			portfolios.forEach((p) => {
+				const state = latestPortfolioPoint[p.id];
+				if (!state) return;
+
+				if (chartMode === "PERCENTAGE") {
+					const baseIdx = basePortfolioTwr[p.id] || 1.0;
+					const twrPct = (state.twrIndex / baseIdx - 1) * 100;
+					row[p.id] = Number(twrPct.toFixed(2));
+				} else {
+					row[p.id] = Number(state.totalValue.toFixed(2));
+				}
+			});
+
+			return row;
+		});
+	}, [
+		compressedSnapshots,
+		activeSourceSnapshots,
+		portfolios,
+		chartMode,
+		rangeCutoffDate,
+	]);
+
+	// STEP 5: Additional myfund-style metrics (TWR total, 30d, 12m, CAGR, MWR/XIRR)
+	const performanceMetrics = useMemo(() => {
+		const activePortfolioIds = selectedIds.includes("ALL")
+			? portfolios.map((p) => p.id)
+			: selectedIds;
+
+		const relevantSnaps = activeSourceSnapshots
+			.filter((s) => activePortfolioIds.includes(s.portfolioId))
+			.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+		if (relevantSnaps.length === 0) {
+			return {
+				twrTotal: 0,
+				return30d: null as number | null,
+				return12m: null as number | null,
+				cagr: null as number | null,
+				mwrXirr: null as number | null,
+			};
+		}
+
+		// Aggregate daily series across selected portfolios
+		const byDate = new Map<
+			string,
+			{ totalValue: number; externalCashFlow: number }
+		>();
+		relevantSnaps.forEach((s) => {
+			const d = getDateStr(s.date);
+			const curr = byDate.get(d) ?? { totalValue: 0, externalCashFlow: 0 };
+			curr.totalValue += s.totalValue;
+			curr.externalCashFlow += s.externalCashFlow ?? 0;
+			byDate.set(d, curr);
+		});
+
+		const dates = Array.from(byDate.keys()).sort();
+		let prevVal = 0;
+		let aggTwr = 1.0;
+		const dailySeries: Array<{
+			date: string;
+			totalValue: number;
+			externalCashFlow: number;
+			twrIndex: number;
+		}> = [];
+
+		dates.forEach((d) => {
+			const item = byDate.get(d)!;
+			const capAtRisk = prevVal + item.externalCashFlow;
+			const r =
+				capAtRisk > 0.01 ? (item.totalValue - capAtRisk) / capAtRisk : 0;
+			aggTwr *= 1 + r;
+			prevVal = item.totalValue;
+			dailySeries.push({
+				date: d,
+				totalValue: item.totalValue,
+				externalCashFlow: item.externalCashFlow,
+				twrIndex: aggTwr,
+			});
+		});
+
+		const last = dailySeries[dailySeries.length - 1];
+		const first = dailySeries[0];
+		const twrTotal = Number(((last.twrIndex - 1) * 100).toFixed(2));
+
+		const trailingTwr = (days: number): number | null => {
+			const target = new Date(`${last.date}T00:00:00Z`);
+			target.setUTCDate(target.getUTCDate() - days);
+			const targetStr = target.toISOString().slice(0, 10);
+			if (first.date > targetStr) return null;
+			const ref = [...dailySeries].reverse().find((p) => p.date <= targetStr);
+			if (!ref || ref.twrIndex <= 0) return null;
+			return Number(((last.twrIndex / ref.twrIndex - 1) * 100).toFixed(2));
+		};
+
+		let cagr: number | null = null;
+		const daysElapsed = differenceInDays(
+			new Date(last.date),
+			new Date(first.date),
+		);
+		if (daysElapsed >= 30 && last.twrIndex > 0) {
+			cagr = Number(
+				((Math.pow(last.twrIndex, 365 / daysElapsed) - 1) * 100).toFixed(2),
+			);
+		}
+
+		// MWR / XIRR via Newton-Raphson
+		const flows: Array<{ date: string; amount: number }> = [];
+		dailySeries.forEach((p) => {
+			if (Math.abs(p.externalCashFlow) > 0.01) {
+				flows.push({ date: p.date, amount: -p.externalCashFlow });
+			}
+		});
+		let mwrXirr: number | null = null;
+		if (flows.length > 0 && last.totalValue > 0.01) {
+			flows.push({ date: last.date, amount: last.totalValue });
+			const t0 = new Date(flows[0].date).getTime();
+			const msPerYear = 365 * 24 * 60 * 60 * 1000;
+			let rate = 0.1;
+
+			for (let i = 0; i < 100; i++) {
+				let npv = 0;
+				let dNpv = 0;
+				for (const cf of flows) {
+					const yrs = (new Date(cf.date).getTime() - t0) / msPerYear;
+					const factor = Math.pow(1 + rate, yrs);
+					npv += cf.amount / factor;
+					if (yrs !== 0) {
+						dNpv -= (yrs * cf.amount) / (factor * (1 + rate));
+					}
+				}
+				if (Math.abs(npv) < 1e-6) break;
+				if (Math.abs(dNpv) < 1e-10) break;
+				const next = rate - npv / dNpv;
+				rate = next <= -0.999 ? -0.5 : next;
+			}
+			mwrXirr = Number((rate * 100).toFixed(2));
+		}
+
+		return {
+			twrTotal,
+			return30d: trailingTwr(30),
+			return12m: trailingTwr(365),
+			cagr,
+			mwrXirr,
+		};
+	}, [activeSourceSnapshots, portfolios, selectedIds]);
 
 	return {
 		isPending,
@@ -940,6 +967,7 @@ export function useDashboardData({
 		absoluteChartData,
 		benchmarkChartData,
 		portfoliosComparisonData,
+		performanceMetrics,
 		portfolios,
 	};
 }

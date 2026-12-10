@@ -221,7 +221,9 @@ export function PortfolioChart({
 						isPositive ? "text-emerald-500" : "text-rose-500",
 					)}
 				>
-					<span className="text-t-text-tertiary mr-1 font-medium">ROI:</span>
+					<span className="text-t-text-tertiary mr-1 font-medium">
+						{mode === "PERCENTAGE" ? "TWR:" : "ROI:"}
+					</span>
 					{trendValue}
 				</span>
 			</div>

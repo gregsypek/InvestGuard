@@ -875,8 +875,9 @@ export default function InvestorProfileClient({
 													Zapadalność Obligacji
 												</p>
 												<p className="text-xs text-t-text-tertiary mt-0.5 max-w-md">
-													Otrzymaj powiadomienie e-mail, gdy do wykupu Twoich
-													obligacji pozostanie mniej niż 30 dni.
+													Otrzymaj alert w aplikacji i na e-mail, gdy do wykupu
+													Twoich obligacji pozostanie mniej niż 30 dni lub
+													zmieni się oprocentowanie emisji.
 												</p>
 											</div>
 										</div>

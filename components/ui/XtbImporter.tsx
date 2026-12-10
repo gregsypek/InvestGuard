@@ -73,7 +73,9 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 		setError(null);
 
 		try {
+			// EN: Robust read: direct -> JSZip repack -> text fallback
 			const workbook = await readWorkbookRobust(file);
+			// EN: Locate the specific sheet for cash operations
 			const sheetName = workbook.SheetNames.find((n) =>
 				n.toLowerCase().startsWith("cash operat"),
 			);
@@ -86,6 +88,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 			}
 
 			const worksheet = workbook.Sheets[sheetName];
+			// EN: Convert worksheet to raw rows typed safely as multidimensional unknown array
 			const rowsRaw = XLSX.utils.sheet_to_json(worksheet, {
 				header: 1,
 			}) as unknown[][];
@@ -99,6 +102,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				return;
 			}
 
+			// EN: Parse actual data rows typed as native object records
 			const rows = XLSX.utils.sheet_to_json(worksheet, {
 				range: headerIndex,
 			}) as Record<string, unknown>[];
@@ -126,6 +130,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 
 					if (existingIdx > -1) {
 						acc[existingIdx].amountPLN += current.amountPLN;
+						// EN: Ensure we don't lose the ticker during merge
 						if (!acc[existingIdx].ticker && current.ticker) {
 							acc[existingIdx].ticker = current.ticker;
 							acc[existingIdx].assetName = current.assetName;
@@ -153,6 +158,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				return tx;
 			});
 
+			// EN: Extract unique tickers and fetch learned categories from the database
 			const uniqueTickers = Array.from(
 				new Set(deduplicatedData.map((tx) => tx.ticker).filter(Boolean)),
 			) as string[];
@@ -162,6 +168,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				portfolioId,
 			);
 
+			// EN: Override parsed categories with learned ones
 			const formattedPreview = deduplicatedData.map((tx) => {
 				if (tx.ticker && learnedCategories[tx.ticker]) {
 					return { ...tx, category: learnedCategories[tx.ticker] };
@@ -199,6 +206,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 			selectedIndices.includes(i),
 		);
 
+		// EN: Initialize progress state
 		setImportState({
 			isActive: true,
 			current: 0,
@@ -241,6 +249,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				}
 			}
 
+			// EN: Update live progress UI
 			setImportState({
 				isActive: true,
 				current: i + 1,
@@ -285,6 +294,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 		} catch {
 			toast.error("Wystąpił błąd podczas finalnej synchronizacji portfela.");
 		} finally {
+			// EN: Hide progress bar
 			setImportState((prev) => ({ ...prev, isActive: false }));
 		}
 	};

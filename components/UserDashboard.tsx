@@ -96,6 +96,7 @@ export function UserDashboard(props: UserDashboardProps) {
 		absoluteChartData,
 		benchmarkChartData,
 		portfoliosComparisonData,
+		performanceMetrics,
 		// portfolios: activeTestPortfolios,
 		portfolios,
 	} = useDashboardData(props);
@@ -906,6 +907,92 @@ export function UserDashboard(props: UserDashboardProps) {
 
 						{activeChartTab === "DAILY_PNL" && (
 							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
+								<div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5">
+										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+											Stopa TWR (Całość)
+										</p>
+										<p
+											className={cn(
+												"text-base font-black tabular-nums mt-1",
+												performanceMetrics.twrTotal >= 0
+													? "text-emerald-500"
+													: "text-rose-500",
+											)}
+										>
+											{performanceMetrics.twrTotal >= 0 ? "+" : ""}
+											{performanceMetrics.twrTotal.toFixed(2)}%
+										</p>
+									</div>
+									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5">
+										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+											Stopa MWR (XIRR)
+										</p>
+										<p
+											className={cn(
+												"text-base font-black tabular-nums mt-1",
+												(performanceMetrics.mwrXirr ?? 0) >= 0
+													? "text-emerald-500"
+													: "text-rose-500",
+											)}
+										>
+											{performanceMetrics.mwrXirr !== null
+												? `${performanceMetrics.mwrXirr >= 0 ? "+" : ""}${performanceMetrics.mwrXirr.toFixed(2)}%`
+												: "—"}
+										</p>
+									</div>
+									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5">
+										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+											Ostatnie 30 dni
+										</p>
+										<p
+											className={cn(
+												"text-base font-black tabular-nums mt-1",
+												(performanceMetrics.return30d ?? 0) >= 0
+													? "text-emerald-500"
+													: "text-rose-500",
+											)}
+										>
+											{performanceMetrics.return30d !== null
+												? `${performanceMetrics.return30d >= 0 ? "+" : ""}${performanceMetrics.return30d.toFixed(2)}%`
+												: "—"}
+										</p>
+									</div>
+									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5">
+										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+											Ostatnie 12 miesięcy
+										</p>
+										<p
+											className={cn(
+												"text-base font-black tabular-nums mt-1",
+												(performanceMetrics.return12m ?? 0) >= 0
+													? "text-emerald-500"
+													: "text-rose-500",
+											)}
+										>
+											{performanceMetrics.return12m !== null
+												? `${performanceMetrics.return12m >= 0 ? "+" : ""}${performanceMetrics.return12m.toFixed(2)}%`
+												: "—"}
+										</p>
+									</div>
+									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5 col-span-2 sm:col-span-1">
+										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+											Śr. roczna (CAGR)
+										</p>
+										<p
+											className={cn(
+												"text-base font-black tabular-nums mt-1",
+												(performanceMetrics.cagr ?? 0) >= 0
+													? "text-emerald-500"
+													: "text-rose-500",
+											)}
+										>
+											{performanceMetrics.cagr !== null
+												? `${performanceMetrics.cagr >= 0 ? "+" : ""}${performanceMetrics.cagr.toFixed(2)}%`
+												: "—"}
+										</p>
+									</div>
+								</div>
 								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
 									<AbsoluteDailyPnLChart
 										key={chartMode}

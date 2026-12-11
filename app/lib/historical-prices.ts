@@ -70,8 +70,14 @@ export async function getForwardFilledHistoricalPrices(
 	});
 
 	const statsBySymbol = new Map(existingStats.map((s) => [s.symbol, s]));
-	const latestExpectedTradingDay = shiftDate(endDateStr, -3);
-
+	const endDayOfWeek = new Date(`${endDateStr}T00:00:00.000Z`).getUTCDay();
+	// Expect Friday's close on weekends (Sat=-1, Sun=-2) and today's close on weekdays (Mon-Fri)
+	const latestExpectedTradingDay =
+		endDayOfWeek === 0
+			? shiftDate(endDateStr, -2)
+			: endDayOfWeek === 6
+				? shiftDate(endDateStr, -1)
+				: endDateStr;
 	const symbolsToSync = symbolsArray.filter((symbol) => {
 		const stat = statsBySymbol.get(symbol);
 		const minStr = stat?._min.date?.toISOString().slice(0, 10);

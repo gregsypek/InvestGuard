@@ -386,9 +386,8 @@ export async function rebuildAllPortfoliosHistory(userId?: string) {
 		select: { id: true },
 	});
 
-	for (const p of portfolios) {
-		await rebuildPortfolioHistory(p.id);
-	}
+	await Promise.all(portfolios.map((p) => rebuildPortfolioHistory(p.id)));
+	return portfolios.length;
 }
 
 export async function getPortfolioAnalytics(

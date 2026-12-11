@@ -255,20 +255,24 @@ export function useDashboardData({
 
 		if (daysDiff < 90) return timeFilteredSnapshots;
 
+		// Clamp period end dates to today so the current week/month never gets a future Sunday/month-end date
+		const todayIso = new Date().toISOString().slice(0, 10);
 		const groupedByPeriod: Record<string, SimulatedSnapshot[]> = {};
+
 		timeFilteredSnapshots.forEach((snap) => {
 			const dateObj = new Date(snap.date);
-			const periodKey =
+			const rawKey =
 				daysDiff <= 730
 					? format(endOfWeek(dateObj, { weekStartsOn: 1 }), "yyyy-MM-dd")
 					: format(endOfMonth(dateObj), "yyyy-MM-dd");
+			const periodKey = rawKey > todayIso ? todayIso : rawKey;
 
 			if (!groupedByPeriod[periodKey]) groupedByPeriod[periodKey] = [];
 			groupedByPeriod[periodKey].push(snap);
 		});
 
 		const downsampledSnapshots: SimulatedSnapshot[] = [];
-		Object.values(groupedByPeriod).forEach((periodSnaps) => {
+		Object.entries(groupedByPeriod).forEach(([periodKey, periodSnaps]) => {
 			const portfolioSnaps: Record<string, SimulatedSnapshot> = {};
 
 			periodSnaps.sort(
@@ -277,7 +281,10 @@ export function useDashboardData({
 
 			periodSnaps.forEach((snap) => {
 				const prevSnap = portfolioSnaps[snap.portfolioId];
-				portfolioSnaps[snap.portfolioId] = { ...snap };
+				portfolioSnaps[snap.portfolioId] = {
+					...snap,
+					date: periodKey,
+				};
 
 				if (prevSnap) {
 					portfolioSnaps[snap.portfolioId].dailyChange += prevSnap.dailyChange;
@@ -290,7 +297,6 @@ export function useDashboardData({
 
 		return downsampledSnapshots;
 	}, [timeFilteredSnapshots]);
-
 	// STEP 3: Build series for Daily PnL, Capital Value (PLN & TWR %), and Market Benchmark
 	const { portfolioChartData, absoluteChartData, benchmarkChartData } =
 		useMemo(() => {
@@ -439,83 +445,47 @@ export function useDashboardData({
 			const todayStr = getDateStr(new Date());
 			const hasToday = finalAbsoluteData.some((d: any) => d.date === todayStr);
 
-			if (!hasToday && portfolios.length > 0) {
-				let liveTotalVal = 0;
-				let liveInvestedVal = 0;
-				let livePrevDayVal = 0;
-				let livePrevInvestedVal = 0;
+			// Capital Value chart: PLN (Value vs Net Invested) or % (Window TWR %)
 
+			// Sync today's bar with live intraday asset valuations while preserving true externalCashFlow
+
+			if (portfolios.length > 0 && finalAbsoluteData.length > 0) {
+				let liveTotalVal = 0;
 				activePortfolioIds.forEach((pId) => {
 					const p = portfolios.find((port) => port.id === pId);
 					if (p) {
-						let pVal = 0;
-						let pInv = 0;
 						p.assets.forEach((a) => {
-							pVal += a.currentValue || 0;
-							pInv += a.investedCapital || 0;
+							liveTotalVal += a.currentValue || 0;
 						});
-
-						liveTotalVal += pVal;
-						liveInvestedVal += pInv;
-
-						const portSnaps = activeSourceSnapshots.filter(
-							(s) => s.portfolioId === pId && getDateStr(s.date) < todayStr,
-						);
-
-						if (portSnaps.length > 0) {
-							portSnaps.sort(
-								(a, b) =>
-									new Date(b.date).getTime() - new Date(a.date).getTime(),
-							);
-							livePrevDayVal += portSnaps[0].totalValue;
-							livePrevInvestedVal += portSnaps[0].investedValue;
-						} else {
-							livePrevDayVal += pInv;
-							livePrevInvestedVal += pInv;
-						}
 					}
 				});
 
-				const todayNetCashFlow = liveInvestedVal - livePrevInvestedVal;
-				let liveDailyChange = liveTotalVal - livePrevDayVal - todayNetCashFlow;
+				const lastIdx = finalAbsoluteData.length - 1;
+				if (finalAbsoluteData[lastIdx].date === todayStr && liveTotalVal > 0) {
+					const prevVal =
+						lastIdx > 0
+							? finalAbsoluteData[lastIdx - 1].totalPortfolioValue
+							: 0;
+					const todayCashFlow = finalAbsoluteData[lastIdx].netCashFlow;
+					const liveChange =
+						lastIdx > 0
+							? liveTotalVal - prevVal - todayCashFlow
+							: liveTotalVal - todayCashFlow;
 
-				const isOnlySafeAssets = portfolios
-					.filter((p) => activePortfolioIds.includes(p.id))
-					.every((p) =>
-						p.assets.every(
-							(a) => a.category === "BONDS" || a.category === "CASH",
-						),
-					);
-
-				if (isOnlySafeAssets && liveDailyChange < 0 && todayNetCashFlow === 0) {
-					liveDailyChange = 0;
-					liveTotalVal = livePrevDayVal;
+					finalAbsoluteData[lastIdx] = {
+						...finalAbsoluteData[lastIdx],
+						totalPortfolioValue: Number(liveTotalVal.toFixed(2)),
+						exactChangePLN: Number(liveChange.toFixed(2)),
+						isLive: true,
+					};
+					baseData[lastIdx] = {
+						...baseData[lastIdx],
+						value: Number(liveTotalVal.toFixed(2)),
+						change: Number(liveChange.toFixed(2)),
+						isPositive: liveChange >= 0,
+					};
 				}
-
-				const capitalAtRisk = livePrevDayVal + todayNetCashFlow;
-				const liveDailyR =
-					capitalAtRisk > 0.01 ? liveDailyChange / capitalAtRisk : 0;
-				aggTwrIndex = aggTwrIndex * (1 + liveDailyR);
-
-				baseData.push({
-					date: todayStr,
-					value: Number(liveTotalVal.toFixed(2)),
-					invested: Number(liveInvestedVal.toFixed(2)),
-					change: Number(liveDailyChange.toFixed(2)),
-					isPositive: liveDailyChange >= 0,
-					twrIndex: aggTwrIndex,
-				});
-
-				finalAbsoluteData.push({
-					date: todayStr,
-					exactChangePLN: Number(liveDailyChange.toFixed(2)),
-					totalPortfolioValue: Number(liveTotalVal.toFixed(2)),
-					netCashFlow: Number(todayNetCashFlow.toFixed(2)),
-					isLive: true,
-				});
 			}
-
-			// Capital Value chart: PLN (Value vs Net Invested) or % (Window TWR %)
 			const finalChartData: ChartDataPoint[] =
 				chartMode === "PERCENTAGE"
 					? baseData.map((point) => ({
@@ -865,9 +835,11 @@ export function useDashboardData({
 
 		dates.forEach((d) => {
 			const item = byDate.get(d)!;
-			const capAtRisk = prevVal + item.externalCashFlow;
-			const r =
-				capAtRisk > 0.01 ? (item.totalValue - capAtRisk) / capAtRisk : 0;
+			// Use starting capital prior to end-of-day cash flow (matches AbsoluteDailyPnLChart TWR)
+			const dailyProfit = item.totalValue - prevVal - item.externalCashFlow;
+			const baseCapital = prevVal > 0.01 ? prevVal : item.externalCashFlow;
+			const r = baseCapital > 0.01 ? dailyProfit / baseCapital : 0;
+
 			aggTwr *= 1 + r;
 			prevVal = item.totalValue;
 			dailySeries.push({
@@ -897,13 +869,14 @@ export function useDashboardData({
 			new Date(last.date),
 			new Date(first.date),
 		);
-		if (daysElapsed >= 30 && last.twrIndex > 0) {
+		// Require at least 90 days of history before annualizing returns
+		if (daysElapsed >= 90 && last.twrIndex > 0) {
 			cagr = Number(
 				((Math.pow(last.twrIndex, 365 / daysElapsed) - 1) * 100).toFixed(2),
 			);
 		}
 
-		// MWR / XIRR via Newton-Raphson
+		// MWR / XIRR via Newton-Raphson (only annualized once history >= 90 days)
 		const flows: Array<{ date: string; amount: number }> = [];
 		dailySeries.forEach((p) => {
 			if (Math.abs(p.externalCashFlow) > 0.01) {
@@ -911,7 +884,7 @@ export function useDashboardData({
 			}
 		});
 		let mwrXirr: number | null = null;
-		if (flows.length > 0 && last.totalValue > 0.01) {
+		if (daysElapsed >= 90 && flows.length > 0 && last.totalValue > 0.01) {
 			flows.push({ date: last.date, amount: last.totalValue });
 			const t0 = new Date(flows[0].date).getTime();
 			const msPerYear = 365 * 24 * 60 * 60 * 1000;

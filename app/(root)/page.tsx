@@ -76,7 +76,7 @@ export default async function HomePage(props: { searchParams: SearchParams }) {
 				// Limit transaction history payload on dashboard to recent records
 				transactionHistories: {
 					orderBy: { executedAt: "desc" },
-					take: 150,
+					// take: 150,
 				},
 			},
 		}),

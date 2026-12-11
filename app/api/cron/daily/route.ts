@@ -63,16 +63,17 @@ export async function GET(req: Request) {
 			await Promise.all(bondUpdates);
 		}
 
-		// EN: 3. Rebuild daily TWR snapshots for all portfolios
-		await rebuildAllPortfoliosHistory();
+		// EN: 3. Rebuild daily TWR snapshots (with twrIndex & externalCashFlow) for all portfolios
+		const rebuiltCount = await rebuildAllPortfoliosHistory();
 		revalidateTag("snapshots", "max");
+		revalidateTag("market-history", "max");
 
 		// EN: 4. Run automated smart alerts
 		const alertsResult = await runSmartAlerts(false);
 
 		return NextResponse.json({
 			success: true,
-			message: `Zaktualizowano snapshoty TWR portfeli. Alerty: ${alertsResult.success ? "OK" : "Błąd"}`,
+			message: `Zaktualizowano snapshoty TWR dla ${rebuiltCount} portfeli. Alerty: ${alertsResult.success ? "OK" : "Błąd"}`,
 		});
 	} catch (error) {
 		console.error("[CRON DAILY] Błąd:", error);

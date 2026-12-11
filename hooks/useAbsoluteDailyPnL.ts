@@ -18,46 +18,56 @@ export function useAbsoluteDailyPnL(
 
 		if (!activeData || activeData.length === 0) return [];
 
-		// 1. Sort chronologically and deduplicate same-day LIVE vs DB snapshot
-		const sortedSnapshots = [...activeData].sort(
-			(a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-		);
+		const toDayStr = (d: string | Date): string => {
+			if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+			return new Date(d).toISOString().slice(0, 10);
+		};
 
-		const normalizedByDate = new Map<
+		// Group by exact calendar day (YYYY-MM-DD) without shifting UTC midnight backward
+		const byDay = new Map<
 			string,
-			SimulatedSnapshot & { isLivePoint: boolean }
+			{
+				date: string;
+				totalValue: number;
+				investedValue: number;
+				externalCashFlow: number;
+				dailyChange: number;
+				hasLive: boolean;
+			}
 		>();
 
-		sortedSnapshots.forEach((snap) => {
-			const adjustedDate = new Date(snap.date);
-			if (snap.id !== "LIVE" && adjustedDate.getUTCHours() < 5) {
-				adjustedDate.setUTCDate(adjustedDate.getUTCDate() - 1);
-			}
-			const dateStr = adjustedDate.toISOString().slice(0, 10);
-			const existing = normalizedByDate.get(dateStr);
-
-			if (!existing) {
-				normalizedByDate.set(dateStr, {
-					...snap,
-					date: dateStr,
-					isLivePoint: snap.id === "LIVE" || Boolean(snap.isLive),
-				});
-			} else if (snap.id === "LIVE") {
-				// Merge live intraday valuation into today's entry without duplicating the date bar
-				normalizedByDate.set(dateStr, {
-					...existing,
-					totalValue: snap.totalValue,
-					investedValue: snap.investedValue,
-					isLivePoint: true,
-				});
-			}
-		});
-
-		const dailyEntries = Array.from(normalizedByDate.values()).sort((a, b) =>
-			String(a.date).localeCompare(String(b.date)),
+		const sorted = [...activeData].sort((a, b) =>
+			toDayStr(a.date).localeCompare(toDayStr(b.date)),
 		);
 
-		// 2. Compute exact daily market PnL & cash flows across full history before slicing
+		for (const snap of sorted) {
+			const dayStr = toDayStr(snap.date);
+			const isLiveSnap = snap.id === "LIVE" || Boolean(snap.isLive);
+			const existing = byDay.get(dayStr);
+
+			if (!existing) {
+				byDay.set(dayStr, {
+					date: dayStr,
+					totalValue: snap.totalValue,
+					investedValue: snap.investedValue,
+					externalCashFlow: snap.externalCashFlow ?? 0,
+					dailyChange: snap.dailyChange ?? 0,
+					hasLive: isLiveSnap,
+				});
+			} else if (isLiveSnap) {
+				// Update today's bar with intraday totalValue while keeping today's true externalCashFlow
+				byDay.set(dayStr, {
+					...existing,
+					totalValue: snap.totalValue,
+					hasLive: true,
+				});
+			}
+		}
+
+		const orderedDays = Array.from(byDay.values()).sort((a, b) =>
+			a.date.localeCompare(b.date),
+		);
+
 		const fullSeries: Array<{
 			date: string;
 			exactChangePLN: number;
@@ -66,41 +76,27 @@ export function useAbsoluteDailyPnL(
 			isLive: boolean;
 		}> = [];
 
-		let lastInvested = 0;
-		let lastValue = 0;
+		let prevTotalValue = 0;
 
-		dailyEntries.forEach((snap, index) => {
-			const dateStr = String(snap.date);
-			let dayNetCashFlow = 0;
-			let dayExactChangePLN = 0;
+		orderedDays.forEach((entry, idx) => {
+			const netCashFlow = entry.externalCashFlow;
+			const exactChangePLN =
+				idx === 0
+					? entry.totalValue - netCashFlow
+					: entry.totalValue - prevTotalValue - netCashFlow;
 
-			if (index === 0) {
-				dayNetCashFlow =
-					snap.externalCashFlow !== undefined
-						? snap.externalCashFlow
-						: snap.investedValue || 0;
-				dayExactChangePLN = snap.dailyChange || 0;
-			} else {
-				dayNetCashFlow =
-					snap.externalCashFlow !== undefined
-						? snap.externalCashFlow
-						: snap.investedValue - lastInvested;
-				dayExactChangePLN = snap.totalValue - lastValue - dayNetCashFlow;
-			}
-
-			lastInvested = snap.investedValue;
-			lastValue = snap.totalValue;
+			prevTotalValue = entry.totalValue;
 
 			fullSeries.push({
-				date: dateStr,
-				exactChangePLN: Number(convertPLN(dayExactChangePLN).toFixed(2)),
-				totalPortfolioValue: Number(convertPLN(snap.totalValue).toFixed(2)),
-				netCashFlow: Number(convertPLN(dayNetCashFlow).toFixed(2)),
-				isLive: snap.isLivePoint,
+				date: entry.date,
+				exactChangePLN: Number(convertPLN(exactChangePLN).toFixed(2)),
+				totalPortfolioValue: Number(convertPLN(entry.totalValue).toFixed(2)),
+				netCashFlow: Number(convertPLN(netCashFlow).toFixed(2)),
+				isLive: entry.hasLive,
 			});
 		});
 
-		// 3. Apply activeRange / custom date filter client-side
+		// Apply activeRange / custom date filter
 		const now = new Date();
 		now.setUTCHours(0, 0, 0, 0);
 		let cutoff = new Date(0);

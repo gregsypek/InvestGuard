@@ -1,14 +1,12 @@
 import {
-	BondConfigDict,
-	InflationDict,
-	calculateLiveBondValue,
-	getBondDictionaries,
-} from "@/lib/bond-calculations";
-import {
 	ForwardFilledPriceMap,
 	getForwardFilledHistoricalPrices,
 	resolveYahooSymbol,
 } from "@/app/lib/historical-prices";
+import {
+	calculateLiveBondValue,
+	getBondDictionaries,
+} from "@/lib/bond-calculations";
 
 import { db } from "@/lib/db";
 
@@ -70,13 +68,12 @@ export interface PortfolioAnalyticsResult {
 	};
 }
 
+const activeRebuilds = new Map<string, Promise<{ count: number }>>();
+
 /**
  * Reconstructs the entire daily valuation & TWR history for a portfolio
  * from its earliest TransactionHistory record up to today.
  */
-// Dodaj tuż nad export async function rebuildPortfolioHistory:
-const activeRebuilds = new Map<string, Promise<{ count: number }>>();
-
 export async function rebuildPortfolioHistory(
 	portfolioId: string,
 ): Promise<{ count: number }> {
@@ -114,6 +111,11 @@ async function runRebuildPortfolioHistory(
 		await db.portfolioSnapshot.deleteMany({ where: { portfolioId } });
 		return { count: 0 };
 	}
+
+	// Determine whether this portfolio explicitly tracks a cash balance
+	const tracksCash =
+		assets.some((a) => a.category === "CASH") ||
+		transactions.some((tx) => tx.type === "DEPOSIT");
 
 	// Map bond series interest rates from Asset table as fallback/reference
 	const bondRateBySeries = new Map<string, number>();
@@ -192,7 +194,7 @@ async function runRebuildPortfolioHistory(
 	}
 
 	const calendarDays = generateCalendarDates(startDateStr, todayStr);
-	const holdings = new Map<string, number>(); // yahooSymbol -> quantity
+	const holdings = new Map<string, { qty: number; costPln: number }>();
 	const bondLots: BondLot[] = [];
 
 	let cashPln = 0;
@@ -220,10 +222,18 @@ async function runRebuildPortfolioHistory(
 				externalCashFlowPln += absVal;
 			} else if (isWithdrawal) {
 				cashPln -= absVal;
-				netInvestedPln -= absVal;
+				netInvestedPln = Math.max(0, netInvestedPln - absVal);
 				externalCashFlowPln -= absVal;
 			} else if (tx.type === "BUY") {
-				cashPln -= absVal;
+				// If cash buffer doesn't cover the purchase (e.g. direct asset entry without DEPOSIT),
+				// treat the uncovered portion as direct external capital contribution
+				const availableCash = Math.max(0, cashPln);
+				const usedCash = Math.min(availableCash, absVal);
+				const directContribution = absVal - usedCash;
+
+				cashPln = availableCash - usedCash;
+				netInvestedPln += directContribution;
+				externalCashFlowPln += directContribution;
 
 				if (tx.category === "BONDS") {
 					const seriesCode = (tx.ticker || "UNKNOWN").split("_")[0];
@@ -240,17 +250,22 @@ async function runRebuildPortfolioHistory(
 				} else if (tx.ticker && tx.ticker !== "CASH") {
 					const yahooSym = resolveYahooSymbol(tx.ticker);
 					if (yahooSym) {
-						holdings.set(
-							yahooSym,
-							(holdings.get(yahooSym) ?? 0) + Math.abs(tx.quantity),
-						);
+						const prev = holdings.get(yahooSym) ?? { qty: 0, costPln: 0 };
+						holdings.set(yahooSym, {
+							qty: prev.qty + Math.abs(tx.quantity),
+							costPln: prev.costPln + absVal,
+						});
 					}
 				}
 			} else if (tx.type === "SELL") {
-				cashPln += absVal;
+				if (tracksCash) {
+					cashPln += absVal;
+				} else {
+					// Portfolio does not hold cash; treat sale proceeds as capital withdrawal
+					externalCashFlowPln -= absVal;
+				}
 
 				if (tx.category === "BONDS") {
-					// FIFO redemption of bond capital
 					let remainingToRedeem = absVal;
 					for (const lot of bondLots) {
 						if (remainingToRedeem <= 0) break;
@@ -258,30 +273,43 @@ async function runRebuildPortfolioHistory(
 						lot.investedCapital -= deducted;
 						remainingToRedeem -= deducted;
 					}
+					if (!tracksCash) {
+						netInvestedPln = Math.max(0, netInvestedPln - absVal);
+					}
 				} else if (tx.ticker && tx.ticker !== "CASH") {
 					const yahooSym = resolveYahooSymbol(tx.ticker);
 					if (yahooSym) {
-						const nextQty = Math.max(
-							0,
-							(holdings.get(yahooSym) ?? 0) - Math.abs(tx.quantity),
-						);
-						holdings.set(yahooSym, nextQty);
+						const prev = holdings.get(yahooSym) ?? { qty: 0, costPln: 0 };
+						const soldQty = Math.abs(tx.quantity);
+						const soldRatio =
+							prev.qty > 0 ? Math.min(1, soldQty / prev.qty) : 1;
+						const releasedCost = prev.costPln * soldRatio;
+
+						holdings.set(yahooSym, {
+							qty: Math.max(0, prev.qty - soldQty),
+							costPln: Math.max(0, prev.costPln - releasedCost),
+						});
+
+						if (!tracksCash) {
+							netInvestedPln = Math.max(0, netInvestedPln - releasedCost);
+						}
 					}
 				}
 			} else if (tx.type === "INTEREST") {
-				// Dividends (+), bond coupons (+), and withholding taxes (-) affect cash balance only
-				cashPln += tx.executedValue;
+				if (tracksCash) {
+					cashPln += tx.executedValue;
+				}
 			}
 		}
 
 		// End-of-day valuation in PLN
 		let marketAssetsPln = 0;
-		for (const [yahooSym, qty] of holdings.entries()) {
-			if (qty <= 1e-8) continue;
+		for (const [yahooSym, pos] of holdings.entries()) {
+			if (pos.qty <= 1e-8) continue;
 			const closePrice = prices[yahooSym]?.[dayStr] ?? 0;
 			const rawCurrency = symbolCurrencyMap.get(yahooSym) || "PLN";
 			const fxToPln = getFxRateToPln(rawCurrency, dayStr, prices);
-			marketAssetsPln += qty * closePrice * fxToPln;
+			marketAssetsPln += pos.qty * closePrice * fxToPln;
 		}
 
 		let bondsValuePln = 0;
@@ -300,8 +328,7 @@ async function runRebuildPortfolioHistory(
 			bondsValuePln += val;
 		}
 
-		// Clamp negligible FX rounding dust (< 1 PLN) on cash balance
-		const effectiveCashPln = Math.abs(cashPln) < 1.0 ? 0 : cashPln;
+		const effectiveCashPln = Math.abs(cashPln) < 1.0 ? 0 : Math.max(0, cashPln);
 		const totalValuePln = Math.max(
 			0,
 			marketAssetsPln + bondsValuePln + effectiveCashPln,
@@ -353,9 +380,6 @@ async function runRebuildPortfolioHistory(
 	return { count: snapshots.length };
 }
 
-/**
- * Rebuilds historical snapshots for all portfolios of a user (or entire database).
- */
 export async function rebuildAllPortfoliosHistory(userId?: string) {
 	const portfolios = await db.portfolio.findMany({
 		where: userId ? { userId } : undefined,
@@ -367,10 +391,6 @@ export async function rebuildAllPortfoliosHistory(userId?: string) {
 	}
 }
 
-/**
- * Computes full analytics, TWR series, MWR (XIRR), CAGR, 30d/12m returns,
- * and daily winners/losers across one or multiple portfolios.
- */
 export async function getPortfolioAnalytics(
 	portfolioIds: string[],
 	windowStartStr: string,
@@ -401,7 +421,6 @@ export async function getPortfolioAnalytics(
 		}),
 	]);
 
-	// Aggregate daily snapshots across selected portfolios (supports single portfolio or "ALL")
 	const byDate = new Map<
 		string,
 		{ totalValue: number; investedValue: number; externalCashFlow: number }
@@ -422,7 +441,6 @@ export async function getPortfolioAnalytics(
 
 	const sortedDates = Array.from(byDate.keys()).sort();
 
-	// Recompute combined TWR index across the aggregated portfolio set
 	interface CombinedPoint {
 		date: string;
 		totalValue: number;
@@ -460,7 +478,6 @@ export async function getPortfolioAnalytics(
 		prevVal = row.totalValue;
 	}
 
-	// Build chart window with 0% baseline at windowStartStr (padded with 0% prior to first tx)
 	let baseTwrIndex = 1.0;
 	for (let i = combinedSeries.length - 1; i >= 0; i--) {
 		if (combinedSeries[i].date < windowStartStr) {
@@ -527,7 +544,6 @@ export async function getPortfolioAnalytics(
 			? round2(((totalValuePln - netInvestedPln) / netInvestedPln) * 100)
 			: 0;
 
-	// Trailing 30d & 12m TWR returns
 	const getTrailingTwr = (daysBack: number): number | null => {
 		if (!lastPoint || combinedSeries.length < 2) return null;
 		const targetDate = shiftDateStr(lastPoint.date, -daysBack);
@@ -537,7 +553,6 @@ export async function getPortfolioAnalytics(
 		return round2((lastPoint.twrIndex / ref.twrIndex - 1) * 100);
 	};
 
-	// Annualized CAGR based on TWR
 	let cagrPercent: number | null = null;
 	if (firstPoint && lastPoint && firstPoint.date < lastPoint.date) {
 		const daysElapsed = Math.max(
@@ -553,13 +568,11 @@ export async function getPortfolioAnalytics(
 		}
 	}
 
-	// MWR (XIRR)
 	const mwrXirrPercent = calculateMwrXirrFromSeries(
 		combinedSeries,
 		windowEndStr,
 	);
 
-	// Dividends & bond interest sums
 	let totalDividendsPln = 0;
 	let totalBondInterestPln = 0;
 	for (const tx of transactions) {
@@ -567,7 +580,6 @@ export async function getPortfolioAnalytics(
 		else totalDividendsPln += tx.executedValue;
 	}
 
-	// Open positions win/loss summary (overall & last session)
 	let totalProfitable = 0;
 	let totalNeutral = 0;
 	let totalLosing = 0;

@@ -1,5 +1,3 @@
-// lib/history-engine.ts
-
 import { SimulatedSnapshot } from "@/components/ui/useDashboardData";
 import { db } from "@/lib/db";
 import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
@@ -22,9 +20,10 @@ export async function getPortfolioSnapshotsHistory(
 	}
 
 	const portfolioIds = portfolios.map((p) => p.id);
+	const todayStr = new Date().toISOString().slice(0, 10);
 
-	// 1. Check earliest transaction date vs earliest snapshot date per portfolio
-	const [txBounds, snapBounds] = await Promise.all([
+	// Check transaction bounds, existing snapshot bounds, and whether any snapshot still has unmigrated legacy defaults
+	const [txBounds, snapBounds, legacyCountByPortfolio] = await Promise.all([
 		db.transactionHistory.groupBy({
 			by: ["portfolioId"],
 			where: { portfolioId: { in: portfolioIds } },
@@ -35,25 +34,43 @@ export async function getPortfolioSnapshotsHistory(
 			by: ["portfolioId"],
 			where: { portfolioId: { in: portfolioIds } },
 			_min: { date: true },
+			_max: { date: true },
+			_count: { id: true },
+		}),
+		db.portfolioSnapshot.groupBy({
+			by: ["portfolioId"],
+			where: {
+				portfolioId: { in: portfolioIds },
+				investedValue: 0,
+				totalValue: { gt: 0 },
+			},
 			_count: { id: true },
 		}),
 	]);
 
 	const snapByPortfolio = new Map(snapBounds.map((s) => [s.portfolioId, s]));
+	const legacyMap = new Map(
+		legacyCountByPortfolio.map((l) => [l.portfolioId, l._count.id]),
+	);
 
-	// 2. Auto-rebuild historical snapshots concurrently for portfolios missing retroactive TWR data
 	const portfoliosToRebuild = txBounds
 		.filter((txStat) => {
 			if (txStat._count.id === 0 || !txStat._min.executedAt) return false;
 			const snapStat = snapByPortfolio.get(txStat.portfolioId);
 			const earliestTxDay = txStat._min.executedAt.toISOString().slice(0, 10);
 			const earliestSnapDay = snapStat?._min.date?.toISOString().slice(0, 10);
+			const latestSnapDay = snapStat?._max.date?.toISOString().slice(0, 10);
+			const hasLegacyZeroInvested =
+				(legacyMap.get(txStat.portfolioId) ?? 0) > 0;
 
 			return (
 				!snapStat ||
 				snapStat._count.id === 0 ||
 				!earliestSnapDay ||
-				earliestSnapDay > earliestTxDay
+				earliestSnapDay > earliestTxDay ||
+				!latestSnapDay ||
+				latestSnapDay < todayStr ||
+				hasLegacyZeroInvested
 			);
 		})
 		.map((txStat) => txStat.portfolioId);
@@ -66,7 +83,6 @@ export async function getPortfolioSnapshotsHistory(
 		);
 	}
 
-	// 3. Fetch complete reconstructed daily snapshots from earliest operation to today
 	const rawSnapshots = await db.portfolioSnapshot.findMany({
 		where: { portfolioId: { in: portfolioIds } },
 		orderBy: { date: "asc" },
@@ -89,7 +105,6 @@ export async function getPortfolioSnapshotsHistory(
 		rawSnapshots.length > 0 ? rawSnapshots[0].date : new Date();
 
 	return {
-		// Both REAL and SIMULATED use exact historical market prices & TWR series
 		simulatedSnapshots: realSnapshots,
 		realSnapshots,
 		oldestRealSnapshotDate,

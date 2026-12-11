@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { formatYahooTicker } from "@/lib/market-api";
 import { getLiveExchangeRate } from "@/lib/exchange-rates";
+import { resolveYahooSymbol } from "@/app/lib/historical-prices";
 import { revalidateTag } from "next/cache";
 import yahooFinance from "yahoo-finance2";
 
@@ -22,13 +22,6 @@ const FX_SYMBOLS: Record<string, string> = {
 	USD: "USDPLN=X",
 	EUR: "EURPLN=X",
 	GBP: "GBPPLN=X",
-};
-
-const TICKER_MAP: Record<string, string> = {
-	"SP20.NL": "IS20.DE",
-	"EIMI.UK": "EIMI.L",
-	"ALAG.UK": "ALAG.L",
-	BTC: "BTC-USD",
 };
 
 export async function GET(req: Request) {
@@ -67,10 +60,8 @@ export async function GET(req: Request) {
 
 		premiumPortfolios.forEach((p) =>
 			p.assets.forEach((a) => {
-				const baseTicker = a.ticker!.split("_")[0];
-				symbolsToFetch.add(
-					formatYahooTicker(TICKER_MAP[baseTicker] || baseTicker),
-				);
+				const resolved = resolveYahooSymbol(a.ticker!);
+				if (resolved) symbolsToFetch.add(resolved);
 			}),
 		);
 
@@ -87,6 +78,10 @@ export async function GET(req: Request) {
 		today.setUTCHours(0, 0, 0, 0);
 
 		const dbOperations: Promise<unknown>[] = [];
+		const assetHistoryBatch = new Map<
+			string,
+			{ symbol: string; date: Date; closePrice: number; currency: string }
+		>();
 
 		// A. Update Yahoo Market Indices
 		for (const [appSymbol, yahooSymbol] of Object.entries(YAHOO_SYMBOLS)) {
@@ -120,7 +115,7 @@ export async function GET(req: Request) {
 			);
 		}
 
-		// B. Extract real-time Forex rates
+		// B. Extract real-time Forex rates and stage them for AssetPriceHistory
 		const getFxRate = (symbol: string, fallback: number) => {
 			const q = quotesArray.find((item) => item && item.symbol === symbol);
 			return q?.regularMarketPrice || fallback;
@@ -140,9 +135,9 @@ export async function GET(req: Request) {
 		);
 
 		const ratesToUpdate = [
-			{ code: "USDPLN", value: usdRate },
-			{ code: "EURPLN", value: eurRate },
-			{ code: "GBPPLN", value: gbpRate },
+			{ code: "USDPLN", yahooSymbol: FX_SYMBOLS.USD, value: usdRate },
+			{ code: "EURPLN", yahooSymbol: FX_SYMBOLS.EUR, value: eurRate },
+			{ code: "GBPPLN", yahooSymbol: FX_SYMBOLS.GBP, value: gbpRate },
 		];
 
 		for (const rate of ratesToUpdate) {
@@ -153,15 +148,19 @@ export async function GET(req: Request) {
 					create: { code: rate.code, value: rate.value, change: 0 },
 				}),
 			);
+
+			assetHistoryBatch.set(rate.yahooSymbol, {
+				symbol: rate.yahooSymbol,
+				date: today,
+				closePrice: rate.value,
+				currency: "PLN",
+			});
 		}
 
-		// C. Update Premium Portfolios
+		// C. Update Premium Portfolios and stage daily prices for TWR replay
 		for (const portfolio of premiumPortfolios) {
 			for (const asset of portfolio.assets) {
-				const baseTicker = asset.ticker!.split("_")[0];
-				const searchSymbol = formatYahooTicker(
-					TICKER_MAP[baseTicker] || baseTicker,
-				);
+				const searchSymbol = resolveYahooSymbol(asset.ticker!);
 				const quote = quotesArray.find((q) => q && q.symbol === searchSymbol);
 
 				if (!quote || quote.regularMarketPrice == null) continue;
@@ -175,6 +174,15 @@ export async function GET(req: Request) {
 						priceInPLN = rawPrice * (currency === "GBp" ? 0.01 : 1) * gbpRate;
 					else if (currency === "USD") priceInPLN = rawPrice * usdRate;
 					else if (currency === "EUR") priceInPLN = rawPrice * eurRate;
+				}
+
+				if (rawPrice > 0) {
+					assetHistoryBatch.set(searchSymbol, {
+						symbol: searchSymbol,
+						date: today,
+						closePrice: rawPrice,
+						currency,
+					});
 				}
 
 				dbOperations.push(
@@ -233,9 +241,25 @@ export async function GET(req: Request) {
 			);
 		}
 
-		// Execute all DB writes in parallel
 		await Promise.all(dbOperations);
+
+		// Persist today's native quotes in AssetPriceHistory so 23:59 TWR replay uses exact EOD closes
+		const historyRecords = Array.from(assetHistoryBatch.values());
+		if (historyRecords.length > 0) {
+			await db.assetPriceHistory.deleteMany({
+				where: {
+					date: today,
+					symbol: { in: historyRecords.map((r) => r.symbol) },
+				},
+			});
+			await db.assetPriceHistory.createMany({
+				data: historyRecords,
+				skipDuplicates: true,
+			});
+		}
+
 		revalidateTag("indices", "max");
+		revalidateTag("market-history", "max");
 
 		return NextResponse.json({
 			success: true,

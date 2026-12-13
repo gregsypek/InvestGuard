@@ -9,11 +9,31 @@ export interface ParsedBond {
 	expiryDate: Date;
 }
 
+function parsePolishBondDate(raw: unknown): Date {
+	if (raw instanceof Date && !isNaN(raw.getTime())) return raw;
+
+	// Excel serial date number
+	if (typeof raw === "number" && raw > 20000) {
+		const utcDays = Math.floor(raw - 25569);
+		return new Date(utcDays * 86400 * 1000);
+	}
+
+	const str = String(raw ?? "").trim();
+	// DD.MM.YYYY or DD-MM-YYYY or DD/MM/YYYY
+	const plMatch = str.match(/^(\d{2})[.\-/](\d{2})[.\-/](\d{4})/);
+	if (plMatch) {
+		const [, dd, mm, yyyy] = plMatch;
+		return new Date(Date.UTC(Number(yyyy), Number(mm) - 1, Number(dd)));
+	}
+
+	const parsed = new Date(str);
+	return isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
 export function parseBondRow(row: any): ParsedBond | null {
-	const ticker = row["EMISJA"];
+	const ticker = row["EMISJA"]?.toString().trim().toUpperCase();
 	if (!ticker) return null;
 
-	// Helper to clean PKO BP strings like "1 035,00" to "1035.00"
 	const cleanNum = (val: any) =>
 		parseFloat(val?.toString().replace(/\s/g, "").replace(",", ".")) || 0;
 
@@ -21,11 +41,11 @@ export function parseBondRow(row: any): ParsedBond | null {
 	const qtyBlocked = parseFloat(row["ZABLOKOWANA LICZBA OBLIGACJI"]) || 0;
 
 	return {
-		ticker: ticker.toString(),
+		ticker,
 		assetName: `Obligacje ${ticker}`,
 		quantity: qtyAvailable + qtyBlocked,
-		investedValue: cleanNum(row["WARTOŚĆ NOMINALNA"]), // 🚀 Wartość Nominalna
-		currentValue: cleanNum(row["WARTOŚĆ AKTUALNA"]), // 🚀 Wartość Aktualna
-		expiryDate: new Date(row["DATA WYKUPU"]),
+		investedValue: cleanNum(row["WARTOŚĆ NOMINALNA"]),
+		currentValue: cleanNum(row["WARTOŚĆ AKTUALNA"]),
+		expiryDate: parsePolishBondDate(row["DATA WYKUPU"]),
 	};
 }

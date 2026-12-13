@@ -441,27 +441,34 @@ export function useDashboardData({
 				});
 			});
 
-			// Live today bar/point if today's snapshot isn't stored yet
+			// Sync today's bar with live intraday valuations only when market assets are present
 			const todayStr = getDateStr(new Date());
-			const hasToday = finalAbsoluteData.some((d: any) => d.date === todayStr);
-
-			// Capital Value chart: PLN (Value vs Net Invested) or % (Window TWR %)
-
-			// Sync today's bar with live intraday asset valuations while preserving true externalCashFlow
-
 			if (portfolios.length > 0 && finalAbsoluteData.length > 0) {
 				let liveTotalVal = 0;
+				let hasMarketAssets = false;
+
 				activePortfolioIds.forEach((pId) => {
 					const p = portfolios.find((port) => port.id === pId);
 					if (p) {
 						p.assets.forEach((a) => {
 							liveTotalVal += a.currentValue || 0;
+							if (
+								a.category !== "BONDS" &&
+								a.category !== "CASH" &&
+								(a.quantity || 0) > 0
+							) {
+								hasMarketAssets = true;
+							}
 						});
 					}
 				});
 
 				const lastIdx = finalAbsoluteData.length - 1;
-				if (finalAbsoluteData[lastIdx].date === todayStr && liveTotalVal > 0) {
+				if (
+					hasMarketAssets &&
+					finalAbsoluteData[lastIdx].date === todayStr &&
+					liveTotalVal > 0
+				) {
 					const prevVal =
 						lastIdx > 0
 							? finalAbsoluteData[lastIdx - 1].totalPortfolioValue
@@ -486,6 +493,8 @@ export function useDashboardData({
 					};
 				}
 			}
+
+			// Capital Value chart: PLN (Value vs Net Invested) or % (Window TWR %)
 			const finalChartData: ChartDataPoint[] =
 				chartMode === "PERCENTAGE"
 					? baseData.map((point) => ({

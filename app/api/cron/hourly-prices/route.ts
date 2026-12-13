@@ -24,6 +24,51 @@ const FX_SYMBOLS: Record<string, string> = {
 	GBP: "GBPPLN=X",
 };
 
+async function fetchQuotesResilient(symbols: string[]) {
+	const cleanSymbols = Array.from(
+		new Set(symbols.map((s) => s.trim()).filter(Boolean)),
+	);
+	if (cleanSymbols.length === 0) {
+		return { quotes: [] as any[], failedSymbols: [] as string[] };
+	}
+
+	try {
+		const res = await yf.quote(cleanSymbols, {}, { validateResult: false });
+		const arr = Array.isArray(res) ? res : [res];
+		return { quotes: arr.filter(Boolean), failedSymbols: [] as string[] };
+	} catch {
+		// Batch failed (e.g. one delisted/invalid symbol) — retry individually so valid tickers succeed
+		const quotes: any[] = [];
+		const failedSymbols: string[] = [];
+
+		const settled = await Promise.allSettled(
+			cleanSymbols.map((sym) => yf.quote(sym, {}, { validateResult: false })),
+		);
+
+		settled.forEach((item, idx) => {
+			if (item.status === "fulfilled" && item.value) {
+				quotes.push(item.value);
+			} else {
+				failedSymbols.push(cleanSymbols[idx]);
+			}
+		});
+
+		return { quotes, failedSymbols };
+	}
+}
+
+async function runInChunks<T>(
+	tasks: Array<() => Promise<T>>,
+	chunkSize = 10,
+): Promise<T[]> {
+	const results: T[] = [];
+	for (let i = 0; i < tasks.length; i += chunkSize) {
+		const batch = tasks.slice(i, i + chunkSize).map((fn) => fn());
+		results.push(...(await Promise.all(batch)));
+	}
+	return results;
+}
+
 export async function GET(req: Request) {
 	try {
 		if (
@@ -32,15 +77,21 @@ export async function GET(req: Request) {
 			return new Response("Unauthorized", { status: 401 });
 		}
 
-		// Fetch only minimal asset fields required for price updates
+		// Fetch only real Premium/Admin portfolios (exclude synthetic seed user)
 		const premiumPortfolios = await db.portfolio.findMany({
-			where: { user: { role: { in: ["ADMIN", "SUBSCRIBER"] } } },
+			where: {
+				user: {
+					role: { in: ["ADMIN", "SUBSCRIBER"] },
+					email: { not: "demo@example.com" },
+				},
+			},
 			select: {
 				id: true,
 				assets: {
 					where: {
 						ticker: { not: null },
 						category: { notIn: ["BONDS", "CASH"] },
+						quantity: { gt: 0 },
 					},
 					select: {
 						id: true,
@@ -60,24 +111,28 @@ export async function GET(req: Request) {
 
 		premiumPortfolios.forEach((p) =>
 			p.assets.forEach((a) => {
-				const resolved = resolveYahooSymbol(a.ticker!);
+				const raw = a.ticker?.trim();
+				if (!raw || raw === "CASH" || raw === "UNKNOWN" || raw === "TEST_ETF") {
+					return;
+				}
+				const resolved = resolveYahooSymbol(raw);
 				if (resolved) symbolsToFetch.add(resolved);
 			}),
 		);
 
-		const results = await yf.quote(
+		const { quotes: quotesArray, failedSymbols } = await fetchQuotesResilient(
 			Array.from(symbolsToFetch),
-			{},
-			{ validateResult: false },
 		);
 
-		const quotesArray = Array.isArray(results) ? results : [results];
-		let updatedCount = 0;
+		if (failedSymbols.length > 0) {
+			console.warn("[CRON HOURLY] Pominięto błędne tickery:", failedSymbols);
+		}
 
+		let updatedCount = 0;
 		const today = new Date();
 		today.setUTCHours(0, 0, 0, 0);
 
-		const dbOperations: Promise<unknown>[] = [];
+		const dbTasks: Array<() => Promise<unknown>> = [];
 		const assetHistoryBatch = new Map<
 			string,
 			{ symbol: string; date: Date; closePrice: number; currency: string }
@@ -88,7 +143,7 @@ export async function GET(req: Request) {
 			const quote = quotesArray.find((q) => q && q.symbol === yahooSymbol);
 			if (!quote || !quote.regularMarketPrice) continue;
 
-			dbOperations.push(
+			dbTasks.push(() =>
 				db.marketIndex.upsert({
 					where: { symbol: appSymbol },
 					update: {
@@ -103,6 +158,8 @@ export async function GET(req: Request) {
 						dailyChange: quote.regularMarketChangePercent || 0,
 					},
 				}),
+			);
+			dbTasks.push(() =>
 				db.indexHistory.upsert({
 					where: { symbol_date: { symbol: appSymbol, date: today } },
 					update: { closePrice: quote.regularMarketPrice },
@@ -141,7 +198,7 @@ export async function GET(req: Request) {
 		];
 
 		for (const rate of ratesToUpdate) {
-			dbOperations.push(
+			dbTasks.push(() =>
 				db.exchangeRate.upsert({
 					where: { code: rate.code },
 					update: { value: rate.value, updatedAt: new Date() },
@@ -160,12 +217,17 @@ export async function GET(req: Request) {
 		// C. Update Premium Portfolios and stage daily prices for TWR replay
 		for (const portfolio of premiumPortfolios) {
 			for (const asset of portfolio.assets) {
-				const searchSymbol = resolveYahooSymbol(asset.ticker!);
+				const rawTicker = asset.ticker?.trim();
+				if (!rawTicker) continue;
+
+				const searchSymbol = resolveYahooSymbol(rawTicker);
 				const quote = quotesArray.find((q) => q && q.symbol === searchSymbol);
 
 				if (!quote || quote.regularMarketPrice == null) continue;
 
-				const rawPrice = quote.regularMarketPrice as number;
+				const rawPrice = Number(quote.regularMarketPrice);
+				if (!Number.isFinite(rawPrice) || rawPrice <= 0) continue;
+
 				const currency = quote.currency || "PLN";
 				let priceInPLN = rawPrice;
 
@@ -176,53 +238,52 @@ export async function GET(req: Request) {
 					else if (currency === "EUR") priceInPLN = rawPrice * eurRate;
 				}
 
-				if (rawPrice > 0) {
-					assetHistoryBatch.set(searchSymbol, {
-						symbol: searchSymbol,
-						date: today,
-						closePrice: rawPrice,
-						currency,
-					});
-				}
+				assetHistoryBatch.set(searchSymbol, {
+					symbol: searchSymbol,
+					date: today,
+					closePrice: rawPrice,
+					currency,
+				});
 
-				dbOperations.push(
+				dbTasks.push(() =>
 					db.asset.update({
 						where: { id: asset.id },
 						data: {
-							currentValue: priceInPLN * asset.quantity,
+							currentValue: Number((priceInPLN * asset.quantity).toFixed(2)),
 							dailyChange: quote.regularMarketChangePercent || 0,
 							updatedAt: new Date(),
 						},
 					}),
 				);
 
-				// Guard against portfolio assets (e.g., ticker="GOLD") overwriting macro indices
 				const isMacroSymbol = Object.prototype.hasOwnProperty.call(
 					YAHOO_SYMBOLS,
-					asset.ticker!,
+					rawTicker,
 				);
 
-				if (asset.isObserved && asset.ticker && !isMacroSymbol) {
-					dbOperations.push(
+				if (asset.isObserved && !isMacroSymbol) {
+					dbTasks.push(() =>
 						db.marketIndex.upsert({
-							where: { symbol: asset.ticker },
+							where: { symbol: rawTicker },
 							update: {
 								price: rawPrice,
 								dailyChange: quote.regularMarketChangePercent || 0,
 								updatedAt: new Date(),
 							},
 							create: {
-								symbol: asset.ticker,
+								symbol: rawTicker,
 								name: asset.name,
 								price: rawPrice,
 								dailyChange: quote.regularMarketChangePercent || 0,
 							},
 						}),
+					);
+					dbTasks.push(() =>
 						db.indexHistory.upsert({
-							where: { symbol_date: { symbol: asset.ticker, date: today } },
+							where: { symbol_date: { symbol: rawTicker, date: today } },
 							update: { closePrice: rawPrice },
 							create: {
-								symbol: asset.ticker,
+								symbol: rawTicker,
 								closePrice: rawPrice,
 								date: today,
 							},
@@ -233,7 +294,7 @@ export async function GET(req: Request) {
 				updatedCount++;
 			}
 
-			dbOperations.push(
+			dbTasks.push(() =>
 				db.portfolio.update({
 					where: { id: portfolio.id },
 					data: { lastRefreshedAt: new Date() },
@@ -241,9 +302,8 @@ export async function GET(req: Request) {
 			);
 		}
 
-		await Promise.all(dbOperations);
+		await runInChunks(dbTasks, 10);
 
-		// Persist today's native quotes in AssetPriceHistory so 23:59 TWR replay uses exact EOD closes
 		const historyRecords = Array.from(assetHistoryBatch.values());
 		if (historyRecords.length > 0) {
 			await db.assetPriceHistory.deleteMany({
@@ -263,12 +323,15 @@ export async function GET(req: Request) {
 
 		return NextResponse.json({
 			success: true,
+			updatedCount,
+			failedSymbols,
 			message: `Pobrano dane dla indeksów i ${updatedCount} aktywów Premium (Kurs USD: ${usdRate.toFixed(4)} PLN).`,
 		});
 	} catch (error) {
+		const errMsg = error instanceof Error ? error.message : "Błąd serwera";
 		console.error("[CRON HOURLY] Błąd:", error);
 		return NextResponse.json(
-			{ success: false, error: "Błąd serwera" },
+			{ success: false, error: errMsg },
 			{ status: 500 },
 		);
 	}

@@ -22,8 +22,10 @@ export function calculateLiveBondValue(
 	const purchase = new Date(purchaseDate);
 	const now = new Date(asOfDate);
 
-	// EN: Load series config before validation guards
-	const config = bondConfigs[seriesCode];
+	// EN: Load series config (match exact emission code like EDO1236 first, then base prefix EDO)
+	const normalizedSeries = seriesCode.trim().toUpperCase();
+	const baseSeries = normalizedSeries.replace(/\d+$/, "");
+	const config = bondConfigs[normalizedSeries] ?? bondConfigs[baseSeries];
 	const firstYearRate = config ? config.firstYearRate : fallbackInterestRate;
 
 	// EN: Guard against invalid purchase date in DB
@@ -146,7 +148,7 @@ export async function getBondDictionaries() {
 
 	const configMap = rawConfigs.reduce(
 		(acc, item) => {
-			acc[item.seriesCode] = {
+			acc[item.seriesCode.trim().toUpperCase()] = {
 				firstYearRate: item.firstYearRate,
 				margin: item.margin,
 			};

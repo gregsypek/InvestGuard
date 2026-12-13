@@ -132,18 +132,22 @@ export async function GET(req: Request) {
 		const today = new Date();
 		today.setUTCHours(0, 0, 0, 0);
 
-		const dbTasks: Array<() => Promise<unknown>> = [];
+		// Separate parent MarketIndex upserts from child IndexHistory upserts to prevent FK race conditions
+		const marketIndexTasks = new Map<string, () => Promise<unknown>>();
+		const indexHistoryTasks = new Map<string, () => Promise<unknown>>();
+		const otherDbTasks: Array<() => Promise<unknown>> = [];
+
 		const assetHistoryBatch = new Map<
 			string,
 			{ symbol: string; date: Date; closePrice: number; currency: string }
 		>();
 
-		// A. Update Yahoo Market Indices
+		// A. Stage Yahoo Market Indices
 		for (const [appSymbol, yahooSymbol] of Object.entries(YAHOO_SYMBOLS)) {
 			const quote = quotesArray.find((q) => q && q.symbol === yahooSymbol);
 			if (!quote || !quote.regularMarketPrice) continue;
 
-			dbTasks.push(() =>
+			marketIndexTasks.set(appSymbol, () =>
 				db.marketIndex.upsert({
 					where: { symbol: appSymbol },
 					update: {
@@ -159,7 +163,8 @@ export async function GET(req: Request) {
 					},
 				}),
 			);
-			dbTasks.push(() =>
+
+			indexHistoryTasks.set(appSymbol, () =>
 				db.indexHistory.upsert({
 					where: { symbol_date: { symbol: appSymbol, date: today } },
 					update: { closePrice: quote.regularMarketPrice },
@@ -172,24 +177,30 @@ export async function GET(req: Request) {
 			);
 		}
 
-		// B. Extract real-time Forex rates and stage them for AssetPriceHistory
-		const getFxRate = (symbol: string, fallback: number) => {
+		// B. Extract real-time Forex rates safely (never crash route if FX fallback fails)
+		const getFxRate = async (
+			symbol: string,
+			code: "USD" | "EUR" | "GBP",
+			staticFallback: number,
+		) => {
 			const q = quotesArray.find((item) => item && item.symbol === symbol);
-			return q?.regularMarketPrice || fallback;
+			if (q?.regularMarketPrice && q.regularMarketPrice > 0) {
+				return Number(q.regularMarketPrice);
+			}
+			try {
+				const live = await getLiveExchangeRate(code);
+				if (live?.value && live.value > 0) return Number(live.value);
+			} catch (fxErr) {
+				console.warn(`[CRON HOURLY] FX fallback failed for ${code}:`, fxErr);
+			}
+			return staticFallback;
 		};
 
-		const gbpRate = getFxRate(
-			FX_SYMBOLS.GBP,
-			(await getLiveExchangeRate("GBP"))?.value || 5.0,
-		);
-		const usdRate = getFxRate(
-			FX_SYMBOLS.USD,
-			(await getLiveExchangeRate("USD"))?.value || 4.0,
-		);
-		const eurRate = getFxRate(
-			FX_SYMBOLS.EUR,
-			(await getLiveExchangeRate("EUR"))?.value || 4.3,
-		);
+		const [gbpRate, usdRate, eurRate] = await Promise.all([
+			getFxRate(FX_SYMBOLS.GBP, "GBP", 5.0),
+			getFxRate(FX_SYMBOLS.USD, "USD", 4.0),
+			getFxRate(FX_SYMBOLS.EUR, "EUR", 4.3),
+		]);
 
 		const ratesToUpdate = [
 			{ code: "USDPLN", yahooSymbol: FX_SYMBOLS.USD, value: usdRate },
@@ -198,7 +209,7 @@ export async function GET(req: Request) {
 		];
 
 		for (const rate of ratesToUpdate) {
-			dbTasks.push(() =>
+			otherDbTasks.push(() =>
 				db.exchangeRate.upsert({
 					where: { code: rate.code },
 					update: { value: rate.value, updatedAt: new Date() },
@@ -245,7 +256,7 @@ export async function GET(req: Request) {
 					currency,
 				});
 
-				dbTasks.push(() =>
+				otherDbTasks.push(() =>
 					db.asset.update({
 						where: { id: asset.id },
 						data: {
@@ -262,7 +273,7 @@ export async function GET(req: Request) {
 				);
 
 				if (asset.isObserved && !isMacroSymbol) {
-					dbTasks.push(() =>
+					marketIndexTasks.set(rawTicker, () =>
 						db.marketIndex.upsert({
 							where: { symbol: rawTicker },
 							update: {
@@ -278,7 +289,8 @@ export async function GET(req: Request) {
 							},
 						}),
 					);
-					dbTasks.push(() =>
+
+					indexHistoryTasks.set(rawTicker, () =>
 						db.indexHistory.upsert({
 							where: { symbol_date: { symbol: rawTicker, date: today } },
 							update: { closePrice: rawPrice },
@@ -294,7 +306,7 @@ export async function GET(req: Request) {
 				updatedCount++;
 			}
 
-			dbTasks.push(() =>
+			otherDbTasks.push(() =>
 				db.portfolio.update({
 					where: { id: portfolio.id },
 					data: { lastRefreshedAt: new Date() },
@@ -302,20 +314,30 @@ export async function GET(req: Request) {
 			);
 		}
 
-		await runInChunks(dbTasks, 10);
+		// 1. Upsert parent MarketIndex rows first so FK constraints are satisfied
+		await runInChunks(Array.from(marketIndexTasks.values()), 10);
 
+		// 2. Upsert child IndexHistory rows and remaining asset/FX updates
+		await runInChunks(Array.from(indexHistoryTasks.values()), 10);
+		await runInChunks(otherDbTasks, 10);
+
+		// 3. Persist today's native quotes in AssetPriceHistory without blocking cron completion
 		const historyRecords = Array.from(assetHistoryBatch.values());
 		if (historyRecords.length > 0) {
-			await db.assetPriceHistory.deleteMany({
-				where: {
-					date: today,
-					symbol: { in: historyRecords.map((r) => r.symbol) },
-				},
-			});
-			await db.assetPriceHistory.createMany({
-				data: historyRecords,
-				skipDuplicates: true,
-			});
+			try {
+				await db.assetPriceHistory.deleteMany({
+					where: {
+						date: today,
+						symbol: { in: historyRecords.map((r) => r.symbol) },
+					},
+				});
+				await db.assetPriceHistory.createMany({
+					data: historyRecords,
+					skipDuplicates: true,
+				});
+			} catch (histErr) {
+				console.warn("[CRON HOURLY] AssetPriceHistory write skipped:", histErr);
+			}
 		}
 
 		revalidateTag("indices", "max");

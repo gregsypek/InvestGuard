@@ -1,10 +1,12 @@
 "use server";
 
+import { revalidatePath, revalidateTag } from "next/cache";
+
 import { ActionResponse } from "../types";
 import type { Category } from "@prisma/client";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
-import { revalidatePath } from "next/cache";
+import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 import { syncUserAlerts } from "@/lib/notifications/alert-engine";
 
 // Helper types for the asset map inside syncPortfolioAssets
@@ -20,20 +22,25 @@ type SyncAssetMapItem = {
 export async function updateAssetValues(
 	assetId: string,
 	newCurrentValue: number,
-	newInvestedCapital?: number, // Optional, if you also want to update the invested capital base
+	newInvestedCapital?: number,
 ): Promise<ActionResponse> {
 	try {
 		const updatedAsset = await db.asset.update({
 			where: { id: assetId },
 			data: {
 				currentValue: newCurrentValue,
-				// If investedCapital is omitted, keep the previous value (or 0)
 				...(newInvestedCapital !== undefined && {
 					investedCapital: newInvestedCapital,
 				}),
 			},
-			select: { portfolio: { select: { userId: true } } },
+			select: {
+				portfolioId: true,
+				portfolio: { select: { userId: true } },
+			},
 		});
+
+		await rebuildPortfolioHistory(updatedAsset.portfolioId);
+		revalidateTag("snapshots", "max");
 
 		try {
 			await syncUserAlerts(updatedAsset.portfolio.userId);
@@ -42,6 +49,7 @@ export async function updateAssetValues(
 		}
 
 		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${updatedAsset.portfolioId}`);
 		revalidatePath("/", "layout");
 		return { success: true };
 	} catch (error) {
@@ -194,7 +202,10 @@ export async function addAssetAction(formData: FormData) {
 					(existingAssetId !== "new" ? "Dokupienie" : "Pierwszy zakup"),
 			},
 		});
+
 		await syncPortfolioAssets(portfolioId);
+		await rebuildPortfolioHistory(portfolioId);
+		revalidateTag("snapshots", "max");
 
 		try {
 			await syncUserAlerts(session.user.id);
@@ -203,6 +214,7 @@ export async function addAssetAction(formData: FormData) {
 		}
 
 		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${portfolioId}`);
 		revalidatePath("/alpha");
 		revalidatePath("/", "layout");
 
@@ -217,20 +229,14 @@ export async function addAssetAction(formData: FormData) {
 }
 
 export async function sellAssetAction(formData: FormData) {
-	// Extracting data from the modal form
 	const assetId = formData.get("assetId") as string;
 	const quantityToSell = Number(formData.get("quantity"));
-	const targetCashPortfolioId = formData.get("targetPortfolioId") as string; // Selected from dropdown
+	const targetCashPortfolioId = formData.get("targetPortfolioId") as string;
 	const executedAt = new Date(formData.get("executedAt") as string);
-
-	// 1. Fetch the note from the form (can be null if not provided)
 	const note = formData.get("note") as string | null;
-
-	// Total sell value passed from the form
 	const totalSellValue = Number(formData.get("sellPrice"));
 
 	const result = await db.$transaction(async (tx) => {
-		// 1. Fetch the current state of the asset
 		const asset = await tx.asset.findUnique({
 			where: { id: assetId },
 			include: { portfolio: { select: { userId: true } } },
@@ -240,7 +246,6 @@ export async function sellAssetAction(formData: FormData) {
 		const ratio = quantityToSell / asset.quantity;
 		const newQuantity = asset.quantity - quantityToSell;
 
-		// 2. Update or Delete the asset record
 		if (newQuantity <= 0) {
 			await tx.asset.delete({ where: { id: assetId } });
 		} else {
@@ -254,7 +259,6 @@ export async function sellAssetAction(formData: FormData) {
 			});
 		}
 
-		// 3. Create the SELL transaction history record (The orange/red minus)
 		const isCash = asset.category === "CASH";
 		let finalRationale = note;
 		if (isCash && !note) {
@@ -278,9 +282,7 @@ export async function sellAssetAction(formData: FormData) {
 			},
 		});
 
-		// 4. Handle Cash Flow if a target portfolio was selected AND it is not "none"
 		if (targetCashPortfolioId && targetCashPortfolioId !== "none") {
-			// 2. Replaced broken upsert with findFirst + update/create logic
 			const existingCashAsset = await tx.asset.findFirst({
 				where: {
 					portfolioId: targetCashPortfolioId,
@@ -289,7 +291,6 @@ export async function sellAssetAction(formData: FormData) {
 			});
 
 			if (existingCashAsset) {
-				// Update existing cash
 				await tx.asset.update({
 					where: { id: existingCashAsset.id },
 					data: {
@@ -299,7 +300,6 @@ export async function sellAssetAction(formData: FormData) {
 					},
 				});
 			} else {
-				// Create new cash position
 				await tx.asset.create({
 					data: {
 						portfolioId: targetCashPortfolioId,
@@ -309,17 +309,15 @@ export async function sellAssetAction(formData: FormData) {
 						quantity: totalSellValue,
 						currentValue: totalSellValue,
 						investedCapital: totalSellValue,
-						// Required field in the Asset model
 						purchaseDate: new Date(),
 						maturityDate: null,
 					},
 				});
 			}
 
-			// Create the CASH INFLOW history record (The green plus)
 			await tx.transactionHistory.create({
 				data: {
-					type: "BUY", // Cash inflow is treated as a "purchase" of currency
+					type: "BUY",
 					portfolioId: targetCashPortfolioId,
 					assetName: "Gotówka",
 					ticker: "CASH",
@@ -332,8 +330,22 @@ export async function sellAssetAction(formData: FormData) {
 			});
 		}
 
-		return { success: true, userId: asset.portfolio.userId };
+		return {
+			success: true,
+			userId: asset.portfolio.userId,
+			portfolioId: asset.portfolioId,
+		};
 	});
+
+	// Rebuild historical TWR snapshots for source portfolio (and target cash portfolio if separate)
+	const portfoliosToRebuild = new Set<string>([result.portfolioId]);
+	if (targetCashPortfolioId && targetCashPortfolioId !== "none") {
+		portfoliosToRebuild.add(targetCashPortfolioId);
+	}
+	await Promise.all(
+		Array.from(portfoliosToRebuild).map((id) => rebuildPortfolioHistory(id)),
+	);
+	revalidateTag("snapshots", "max");
 
 	try {
 		await syncUserAlerts(result.userId);
@@ -342,6 +354,7 @@ export async function sellAssetAction(formData: FormData) {
 	}
 
 	revalidatePath("/dashboard");
+	revalidatePath(`/dashboard/${result.portfolioId}`);
 	revalidatePath("/", "layout");
 
 	return { success: true };
@@ -355,17 +368,14 @@ export async function adjustAssetAction(formData: FormData) {
 	const note = formData.get("note") as string | null;
 
 	const result = await db.$transaction(async (tx) => {
-		// 1. Fetch current asset state
 		const asset = await tx.asset.findUnique({
 			where: { id: assetId },
 			include: { portfolio: { select: { userId: true } } },
 		});
 		if (!asset) throw new Error("Nie znaleziono aktywa");
 
-		// 2. Calculate difference (units gained/lost and value delta)
 		const quantityDiff = newQuantity - asset.quantity;
 
-		// Safeguard against creating empty audit logs
 		if (
 			quantityDiff === 0 &&
 			newInvestedCapital === asset.investedCapital &&
@@ -375,10 +385,10 @@ export async function adjustAssetAction(formData: FormData) {
 				success: true as const,
 				message: "Brak zmian do zapisania.",
 				userId: null,
+				portfolioId: asset.portfolioId,
 			};
 		}
 
-		// 3. Hard-overwrite asset with new values
 		await tx.asset.update({
 			where: { id: assetId },
 			data: {
@@ -388,7 +398,6 @@ export async function adjustAssetAction(formData: FormData) {
 			},
 		});
 
-		// 4. Record adjustment in history ONLY when physical quantity changed
 		if (quantityDiff !== 0) {
 			await tx.transactionHistory.create({
 				data: {
@@ -409,10 +418,14 @@ export async function adjustAssetAction(formData: FormData) {
 			success: true as const,
 			message: undefined,
 			userId: asset.portfolio.userId,
+			portfolioId: asset.portfolioId,
 		};
 	});
 
 	if (result.userId) {
+		await rebuildPortfolioHistory(result.portfolioId);
+		revalidateTag("snapshots", "max");
+
 		try {
 			await syncUserAlerts(result.userId);
 		} catch (alertError) {
@@ -420,6 +433,7 @@ export async function adjustAssetAction(formData: FormData) {
 		}
 
 		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${result.portfolioId}`);
 		revalidatePath("/", "layout");
 	}
 
@@ -432,8 +446,14 @@ export async function deleteAssetAction(id: string) {
 	try {
 		const deletedAsset = await db.asset.delete({
 			where: { id },
-			select: { portfolio: { select: { userId: true } } },
+			select: {
+				portfolioId: true,
+				portfolio: { select: { userId: true } },
+			},
 		});
+
+		await rebuildPortfolioHistory(deletedAsset.portfolioId);
+		revalidateTag("snapshots", "max");
 
 		try {
 			await syncUserAlerts(deletedAsset.portfolio.userId);
@@ -443,6 +463,7 @@ export async function deleteAssetAction(id: string) {
 
 		revalidatePath("/alpha");
 		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${deletedAsset.portfolioId}`);
 		revalidatePath("/", "layout");
 		return { success: true };
 	} catch {
@@ -543,15 +564,12 @@ export async function syncPortfolioAssets(
 
 		if (asset) {
 			if (tx.type === "BUY") {
-				// Increase asset invested capital and unit quantity
 				asset.totalQuantity += tx.quantity;
 				asset.totalInvested += tx.executedValue;
 
-				// Deduct spent cash from the cash account
 				cashAsset.totalQuantity -= tx.executedValue;
 				cashAsset.totalInvested -= tx.executedValue;
 			} else if (tx.type === "SELL") {
-				// Calculate proportional cost basis reduction
 				const ratio =
 					asset.totalQuantity > 0 ? tx.quantity / asset.totalQuantity : 1;
 
@@ -563,7 +581,6 @@ export async function syncPortfolioAssets(
 					asset.totalInvested = 0;
 				}
 
-				// Return sale proceeds to the cash account
 				cashAsset.totalQuantity += tx.executedValue;
 				cashAsset.totalInvested += tx.executedValue;
 			}
@@ -581,7 +598,6 @@ export async function syncPortfolioAssets(
 		}
 
 		if (ticker === "CASH") {
-			// Prevent negative cash balance in UI visualization
 			if (data.totalQuantity < 0) data.totalQuantity = 0;
 			data.totalInvested = data.totalQuantity;
 		}

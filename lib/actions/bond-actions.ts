@@ -5,16 +5,30 @@ import {
 	calculateLiveBondValue,
 	getBondDictionaries,
 } from "../bond-calculations";
+import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 
 import { BOND_TEMPLATES } from "../constants";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { formatCurrency } from "@/lib/utils/format-currency";
 import { notFound } from "next/navigation";
-import { revalidatePath } from "next/cache";
+import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 import { saveXtbTransaction } from "./transactions";
 import { syncPortfolioAssets } from "./asset-actions";
-import { unstable_cache } from "next/cache";
+
+function getBaseSeriesPrefix(ticker: string): keyof typeof BOND_TEMPLATES {
+	return ticker
+		.trim()
+		.toUpperCase()
+		.split("_")[0]
+		.replace(/\d+$/, "") as keyof typeof BOND_TEMPLATES;
+}
+
+function getBondDurationMonths(ticker: string): number {
+	const basePrefix = getBaseSeriesPrefix(ticker);
+	const template = BOND_TEMPLATES[basePrefix];
+	return template ? Math.round(template.duration * 12) : 120;
+}
 
 export async function getBonds(portfolioId?: string) {
 	const session = await auth();
@@ -78,7 +92,6 @@ export async function getBondsData(portfolioId: string) {
 
 	const configMap = rawConfigs.reduce(
 		(acc, item) => {
-			// 🚀 Wymuszamy wielkie litery i usuwamy niewidzialne spacje z bazy
 			const safeCode = item.seriesCode.trim().toUpperCase();
 			acc[safeCode] = {
 				firstYearRate: item.firstYearRate,
@@ -92,7 +105,6 @@ export async function getBondsData(portfolioId: string) {
 	const hasDictionaries = Object.keys(inflationMap).length > 0;
 
 	const bonds: Bond[] = rawBonds.map((b) => {
-		// 🚀 Upewniamy się, że ticker z portfela jest tak samo czysty
 		const cleanTicker = b.ticker
 			? b.ticker.split("_")[0].trim().toUpperCase()
 			: "NIEZNANY";
@@ -133,8 +145,6 @@ export async function getBondsData(portfolioId: string) {
 			configMap,
 		);
 
-		// 🚀 KLUCZOWA ZMIANA:
-		// Jeśli nie mamy słowników, kalkulator kłamie. Sztywno używamy wyceny z raportu!
 		let finalValue = Number(b.currentValue);
 		if (hasDictionaries && calculated.value > Number(b.investedCapital)) {
 			finalValue = calculated.value;
@@ -154,8 +164,7 @@ export async function getBondsData(portfolioId: string) {
 					: String(b.maturityDate)
 				: null,
 			investedCapital: Number(b.investedCapital) ?? 0,
-
-			currentValue: finalValue, //
+			currentValue: finalValue,
 			interestRate: effectiveInterestRate,
 			quantity: b.quantity ?? 0,
 			currentPeriodRate:
@@ -200,15 +209,14 @@ export async function deleteBond(id: string) {
 		if (!bond) return { success: false, message: "Nie znaleziono obligacji" };
 
 		await db.$transaction([
-			// 2. Add entry to history (balancing transaction logs)
 			db.transactionHistory.create({
 				data: {
 					portfolioId: bond.portfolioId,
 					assetName: bond.name || (bond.ticker ?? "NIE PODANO"),
 					ticker: bond.ticker,
 					type: "SELL",
-					quantity: Math.abs(bond.quantity), // 🚀 FIX: Use absolute positive value to prevent "+-" UI layout bugs
-					executedValue: Math.abs(bond.currentValue), // 🚀 FIX: Positive volume since SELL type natively handles negative balance shifts
+					quantity: Math.abs(bond.quantity),
+					executedValue: Math.abs(bond.currentValue),
 					executedAt: new Date(),
 					category: "BONDS",
 					rationale: "[ZAMKNIĘCIE POZYCJI] Usunięcie transzy z portfela",
@@ -220,8 +228,11 @@ export async function deleteBond(id: string) {
 			}),
 		]);
 
+		await rebuildPortfolioHistory(bond.portfolioId);
+		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
 		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${bond.portfolioId}`);
 
 		return {
 			success: true,
@@ -250,11 +261,8 @@ export const handleDeleteBond = async (id: string): Promise<ActionResponse> => {
 };
 
 function getRateTypeByTicker(ticker: string): "VARIABLE" | "FIXED" {
-	const cleanTicker = ticker
-		.toUpperCase()
-		.split("_")[0] as keyof typeof BOND_TEMPLATES;
-
-	const type = BOND_TEMPLATES[cleanTicker]?.rateType as
+	const basePrefix = getBaseSeriesPrefix(ticker);
+	const type = BOND_TEMPLATES[basePrefix]?.rateType as
 		| "FIXED"
 		| "VARIABLE"
 		| undefined;
@@ -266,22 +274,15 @@ export async function getBondMaturityDate(
 	purchaseDate: Date,
 	ticker: string,
 ): Promise<Date> {
-	const cleanTicker = ticker
-		.toUpperCase()
-		.split("_")[0] as keyof typeof BOND_TEMPLATES;
-
-	const template = BOND_TEMPLATES[cleanTicker];
+	const durationMonths = getBondDurationMonths(ticker);
 	const maturity = new Date(purchaseDate);
-
-	if (template) {
-		maturity.setMonth(maturity.getMonth() + template.duration * 12);
-	}
+	maturity.setUTCMonth(maturity.getUTCMonth() + durationMonths);
 	return maturity;
 }
 
 export async function addBond(formData: FormData, portfolioId: string) {
 	try {
-		const rawTicker = formData.get("ticker") as string;
+		const rawTicker = (formData.get("ticker") as string).trim().toUpperCase();
 		const purchaseDate = new Date(formData.get("purchaseDate") as string);
 		const quantity = Number(formData.get("quantity")) || 1;
 		const investedCapital = Number(formData.get("investedCapital"));
@@ -291,24 +292,18 @@ export async function addBond(formData: FormData, portfolioId: string) {
 		const rateType = getRateTypeByTicker(rawTicker);
 		const maturityDate = await getBondMaturityDate(purchaseDate, rawTicker);
 
-		// ==========================================
-		// 1. GENEROWANIE PIĘKNEJ NAZWY (np. EDO0836)
-		// ==========================================
-		// Bierzemy miesiąc i dwie ostatnie cyfry roku z daty WYKUPU
-		const matMonth = String(maturityDate.getMonth() + 1).padStart(2, "0");
-		const matYear = String(maturityDate.getFullYear()).slice(-2);
-		// Składamy Ticker (np. EDO + 08 + 36 = EDO0836)
-		const prettyTicker = `${rawTicker.substring(0, 3)}${matMonth}${matYear}`;
+		const matMonth = String(maturityDate.getUTCMonth() + 1).padStart(2, "0");
+		const matYear = String(maturityDate.getUTCFullYear()).slice(-2);
+		const basePrefix = getBaseSeriesPrefix(rawTicker);
+		const prettyTicker = /\d{4}$/.test(rawTicker)
+			? rawTicker
+			: `${basePrefix}${matMonth}${matYear}`;
 
 		let name = formData.get("name") as string;
-		// Jeśli użytkownik nic nie wpisał albo wpisał gołe "EDO", nadpisujemy ładną nazwą
 		if (!name || name === rawTicker) {
 			name = `Obligacje ${prettyTicker}`;
 		}
 
-		// ==========================================
-		// 2. KLUCZE DEDUPLIKACJI (Zgodne z Importerem)
-		// ==========================================
 		const dateStr = purchaseDate.toISOString().split("T")[0];
 		const dbTicker = `${prettyTicker}_${dateStr}`;
 		const uniqueExternalId = `BOND_${prettyTicker}_${dateStr}`;
@@ -326,7 +321,11 @@ export async function addBond(formData: FormData, portfolioId: string) {
 			);
 			const r = interestRate / 100;
 
-			if (rateType === "FIXED" || rawTicker === "OTS" || rawTicker === "DOR") {
+			if (
+				rateType === "FIXED" ||
+				basePrefix === "OTS" ||
+				basePrefix === "DOR"
+			) {
 				startingCurrentValue = investedCapital * (1 + r * diffYears);
 			} else {
 				startingCurrentValue = investedCapital * Math.pow(1 + r, diffYears);
@@ -378,7 +377,7 @@ export async function addBond(formData: FormData, portfolioId: string) {
 				await tx.transactionHistory.create({
 					data: {
 						portfolioId,
-						externalId: uniqueExternalId, // 🚀 To sprawi, że Importer odrzuci to jako duplikat, jeśli wgrasz Excela z tą samą datą!
+						externalId: uniqueExternalId,
 						assetName: name,
 						ticker: dbTicker,
 						quantity,
@@ -392,7 +391,10 @@ export async function addBond(formData: FormData, portfolioId: string) {
 			}
 		});
 
+		await rebuildPortfolioHistory(portfolioId);
+		revalidateTag("snapshots", "max");
 		revalidatePath(`/bond-reports/${portfolioId}`);
+		revalidatePath(`/dashboard/${portfolioId}`);
 		revalidatePath("/dashboard");
 		revalidatePath("/bond-reports");
 
@@ -432,7 +434,11 @@ export async function updateBondValue(id: string, newValue: number) {
 			}),
 		]);
 
+		await rebuildPortfolioHistory(bond.portfolioId);
+		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
+		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${bond.portfolioId}`);
 		return { success: true };
 	} catch (error) {
 		console.error(error);
@@ -453,7 +459,7 @@ export async function updateBondInterestRate(id: string, newRate: number) {
 			(now.getTime() - purchaseDate.getTime()) / (1000 * 60 * 60 * 24 * 365.25),
 		);
 
-		const cleanTicker = bond.ticker?.split("_")[0].toUpperCase() || "";
+		const basePrefix = getBaseSeriesPrefix(bond.ticker || "");
 		const capital = bond.investedCapital ?? 0;
 
 		let simulatedValue = capital;
@@ -461,8 +467,8 @@ export async function updateBondInterestRate(id: string, newRate: number) {
 
 		if (
 			bond.rateType === "FIXED" ||
-			cleanTicker === "OTS" ||
-			cleanTicker === "DOR"
+			basePrefix === "OTS" ||
+			basePrefix === "DOR"
 		) {
 			simulatedValue = capital * (1 + r * diffYears);
 		} else {
@@ -496,8 +502,11 @@ export async function updateBondInterestRate(id: string, newRate: number) {
 			}),
 		]);
 
+		await rebuildPortfolioHistory(bond.portfolioId);
+		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
 		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${bond.portfolioId}`);
 		return { success: true };
 	} catch (error) {
 		console.error("🔥 Błąd w updateBondInterestRate:", error);
@@ -506,10 +515,8 @@ export async function updateBondInterestRate(id: string, newRate: number) {
 }
 
 export async function sellBondAction(formData: FormData) {
-	// 1. Pobieranie danych (Używamy klucza 'bondId', bo tak wysyła BondLedgerTable)
 	const bondId = formData.get("bondId") as string;
 	const quantityToSell = Number(formData.get("quantity"));
-	// ZMIANA: Pobieramy gotową kwotę całkowitą (np. 300), NIE mnożymy jej ponownie przez ilość
 	const totalSellValue = Number(formData.get("sellPrice"));
 	const targetPortfolioId = formData.get("targetPortfolioId") as string;
 	const note = (formData.get("note") as string) || "";
@@ -528,11 +535,9 @@ export async function sellBondAction(formData: FormData) {
 		const ratio = quantityToSell / bond.quantity;
 		const capitalReduction = bond.investedCapital * ratio;
 		const realizedProfit = totalSellValue - capitalReduction;
-
 		const isFullSale = bond.quantity === quantityToSell;
 
 		await db.$transaction(async (tx) => {
-			// 2. AKTUALIZACJA OBLIGACJI
 			if (isFullSale) {
 				await tx.asset.delete({ where: { id: bondId } });
 			} else {
@@ -546,7 +551,6 @@ export async function sellBondAction(formData: FormData) {
 				});
 			}
 
-			// 3. HISTORIA SPRZEDAŻY (Zostaje w portfelu OBLIGACJI dla wykresu)
 			await tx.transactionHistory.create({
 				data: {
 					type: "SELL",
@@ -563,7 +567,6 @@ export async function sellBondAction(formData: FormData) {
 				},
 			});
 
-			// 4. KSIĘGOWANIE GOTÓWKI (Jeśli wybrano portfel docelowy)
 			if (targetPortfolioId && targetPortfolioId !== "none") {
 				const existingCash = await tx.asset.findFirst({
 					where: { portfolioId: targetPortfolioId, ticker: "CASH" },
@@ -579,7 +582,6 @@ export async function sellBondAction(formData: FormData) {
 						},
 					});
 				} else {
-					// Tworzymy nową pozycję CASH
 					await tx.asset.create({
 						data: {
 							portfolioId: targetPortfolioId,
@@ -594,7 +596,6 @@ export async function sellBondAction(formData: FormData) {
 					});
 				}
 
-				// Historia wpływu do portfela CASH (Zielony plus)
 				await tx.transactionHistory.create({
 					data: {
 						type: "BUY",
@@ -611,8 +612,18 @@ export async function sellBondAction(formData: FormData) {
 			}
 		});
 
+		const portfoliosToRebuild = new Set<string>([bond.portfolioId]);
+		if (targetPortfolioId && targetPortfolioId !== "none") {
+			portfoliosToRebuild.add(targetPortfolioId);
+		}
+		await Promise.all(
+			Array.from(portfoliosToRebuild).map((id) => rebuildPortfolioHistory(id)),
+		);
+
+		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
 		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${bond.portfolioId}`);
 		return { success: true };
 	} catch (error) {
 		console.error("Błąd sprzedaży obligacji:", error);
@@ -625,44 +636,65 @@ export async function importBondsAction(
 	aggregatedBonds: any[],
 ) {
 	try {
-		for (const key in aggregatedBonds) {
-			const bond = aggregatedBonds[key];
+		const entries = Array.isArray(aggregatedBonds)
+			? aggregatedBonds
+			: Object.values(aggregatedBonds);
+
+		for (const bond of entries) {
+			if (!bond?.ticker) continue;
+			const cleanSeries = bond.ticker.trim().toUpperCase();
 			const expiryDate = new Date(bond.expiryDate);
+			const durationMonths = getBondDurationMonths(cleanSeries);
 
-			const duration = 10;
 			const purchaseDate = new Date(expiryDate);
-			purchaseDate.setFullYear(expiryDate.getFullYear() - duration);
+			purchaseDate.setUTCMonth(purchaseDate.getUTCMonth() - durationMonths);
+			purchaseDate.setUTCHours(0, 0, 0, 0);
 
-			const uniqueTicker = `${bond.ticker}_${expiryDate.toISOString().split("T")[0]}`;
+			const uniqueTicker = `${cleanSeries}_${expiryDate.toISOString().split("T")[0]}`;
 
-			await saveXtbTransaction(
-				{
-					date: purchaseDate,
-					ticker: uniqueTicker,
-					assetName: bond.assetName,
-					amountPLN: bond.investedValue,
-					quantity: bond.quantity,
-					category: "BONDS",
-					type: "UPDATE",
-					uniqueKey: `BOND_${uniqueTicker}_${portfolioId}`,
-					exchangeRate: 1,
-					comment: `Automatyczny import: Nominał ${bond.investedValue}`,
-				},
-				portfolioId,
-			);
+			try {
+				await saveXtbTransaction(
+					{
+						date: purchaseDate,
+						ticker: uniqueTicker,
+						assetName: bond.assetName || `Obligacje ${cleanSeries}`,
+						amountPLN: Number(bond.investedValue) || 0,
+						quantity: Number(bond.quantity) || 0,
+						category: "BONDS",
+						// Must be BUY so portfolio-replay builds historical BondLot from purchaseDate
+						type: "BUY",
+						uniqueKey: `BOND_${uniqueTicker}_${portfolioId}`,
+						exchangeRate: 1,
+						comment: `Automatyczny import: Nominał ${bond.investedValue}`,
+					},
+					portfolioId,
+				);
+			} catch (err) {
+				// Skip already imported tranche on re-import instead of aborting the batch
+				if (
+					err instanceof Error &&
+					err.message.includes("została już zaimportowana")
+				) {
+					continue;
+				}
+				throw err;
+			}
 		}
 
 		await syncPortfolioAssets(portfolioId);
 
-		for (const key in aggregatedBonds) {
-			const bond = aggregatedBonds[key];
-			const uniqueTicker = `${bond.ticker}_${new Date(bond.expiryDate).toISOString().split("T")[0]}`;
-			const cleanTicker = bond.ticker ? bond.ticker.split("_")[0] : "";
+		for (const bond of entries) {
+			if (!bond?.ticker) continue;
+			const cleanSeries = bond.ticker.trim().toUpperCase();
+			const uniqueTicker = `${cleanSeries}_${new Date(bond.expiryDate).toISOString().split("T")[0]}`;
 
 			const asset = await db.asset.findFirst({
 				where: {
 					portfolioId,
-					OR: [{ ticker: uniqueTicker }, { ticker: { contains: cleanTicker } }],
+					OR: [
+						{ ticker: uniqueTicker },
+						{ ticker: { startsWith: cleanSeries } },
+					],
 				},
 			});
 
@@ -697,20 +729,56 @@ export async function importBondsAction(
 					data: {
 						currentValue: bond.currentValue || asset.currentValue,
 						interestRate: rate > 0 ? rate : asset.interestRate,
+						maturityDate: new Date(bond.expiryDate),
 					},
 				});
 			}
 		}
 
+		// Align Asset.currentValue with accrued bond valuation immediately on import
+		const { inflationMap, configMap } = await getBondDictionaries();
+		if (Object.keys(inflationMap).length > 0) {
+			const importedBonds = await db.asset.findMany({
+				where: { portfolioId, category: "BONDS" },
+			});
+			await Promise.all(
+				importedBonds.map((b) => {
+					const series = b.ticker
+						? b.ticker.split("_")[0].trim().toUpperCase()
+						: "UNKNOWN";
+					const live = calculateLiveBondValue(
+						Number(b.investedCapital),
+						b.interestRate ?? 0,
+						b.purchaseDate,
+						series,
+						inflationMap,
+						configMap,
+					);
+					return db.asset.update({
+						where: { id: b.id },
+						data: {
+							currentValue: live.value > 0 ? live.value : b.currentValue,
+						},
+					});
+				}),
+			);
+		}
+
+		// Rebuild full daily TWR & valuation snapshots from historical bond purchase dates
+		await rebuildPortfolioHistory(portfolioId);
+
+		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
+		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${portfolioId}`);
+		revalidatePath("/", "layout");
+
 		return { success: true };
 	} catch (error) {
 		console.error("Import Error:", error);
 		return { success: false, error: "Błąd podczas zapisu w bazie danych" };
 	}
 }
-
-// 🚀 ROZWIĄZANIE P2025 ORAZ AUTOMATYCZNEGO PRZELICZANIA PRZY IMPORCIE
 export async function updateImportedBondSpecs(
 	portfolioId: string,
 	ticker: string,
@@ -718,7 +786,7 @@ export async function updateImportedBondSpecs(
 	interestRate: number,
 ) {
 	try {
-		const cleanTicker = ticker.split("_")[0];
+		const cleanTicker = ticker.split("_")[0].trim().toUpperCase();
 
 		const existingAsset = await db.asset.findFirst({
 			where: {
@@ -729,7 +797,6 @@ export async function updateImportedBondSpecs(
 
 		let calculatedRate = interestRate;
 
-		// Jeśli w raporcie nie podano stopy %, obliczamy ją z różnicy wyceny i czasu
 		if ((!calculatedRate || calculatedRate === 0) && existingAsset) {
 			const capital = Number(existingAsset.investedCapital) || 0;
 			const pDate = existingAsset.purchaseDate
@@ -769,6 +836,11 @@ export async function updateImportedBondSpecs(
 			});
 		}
 
+		await rebuildPortfolioHistory(portfolioId);
+		revalidateTag("snapshots", "max");
+		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${portfolioId}`);
+
 		return { success: true };
 	} catch (error) {
 		console.error("Failed to update imported bond specs:", error);
@@ -776,21 +848,19 @@ export async function updateImportedBondSpecs(
 	}
 }
 
-// Cache bond dictionaries (GUS inflation + config) for 24 hours
 const getCachedBondDictionaries = unstable_cache(
 	async () => {
 		return getBondDictionaries();
 	},
 	["bond-dictionaries"],
 	{
-		revalidate: 86400, // 24 hours
+		revalidate: 86400,
 		tags: ["inflation"],
 	},
 );
 
 export async function syncBondsWithMarket(portfolioId: string) {
 	try {
-		// Fetch only minimal fields required for daily bond accrual check
 		const bonds = await db.asset.findMany({
 			where: { portfolioId, category: "BONDS" },
 			select: {
@@ -806,7 +876,6 @@ export async function syncBondsWithMarket(portfolioId: string) {
 
 		if (bonds.length === 0) return;
 
-		// Daily guard: bonds accrue interest once per day, skip if already synced today
 		const startOfToday = new Date();
 		startOfToday.setHours(0, 0, 0, 0);
 
@@ -815,7 +884,6 @@ export async function syncBondsWithMarket(portfolioId: string) {
 
 		const { inflationMap, configMap } = await getCachedBondDictionaries();
 
-		// Safety lock: abort if dictionaries are empty to avoid overwriting exact import data
 		if (Object.keys(inflationMap).length === 0) {
 			console.warn(
 				"Brak słowników inflacji GUS. Pomijam sztuczne przeliczanie wycen.",
@@ -823,11 +891,12 @@ export async function syncBondsWithMarket(portfolioId: string) {
 			return;
 		}
 
-		// Batch updates in parallel instead of sequential awaits
 		const updates: Promise<unknown>[] = [];
 
 		for (const bond of bonds) {
-			const cleanTicker = bond.ticker ? bond.ticker.split("_")[0] : "UNKNOWN";
+			const cleanTicker = bond.ticker
+				? bond.ticker.split("_")[0].trim().toUpperCase()
+				: "UNKNOWN";
 
 			const calculated = calculateLiveBondValue(
 				Number(bond.investedCapital),

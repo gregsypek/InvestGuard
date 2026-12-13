@@ -100,6 +100,9 @@ async function runRebuildPortfolioHistory(
 			select: {
 				ticker: true,
 				category: true,
+				quantity: true,
+				investedCapital: true,
+				currentValue: true,
 				interestRate: true,
 				purchaseDate: true,
 			},
@@ -117,16 +120,32 @@ async function runRebuildPortfolioHistory(
 		assets.some((a) => a.category === "CASH") ||
 		transactions.some((tx) => tx.type === "DEPOSIT");
 
-	// Map bond series interest rates from Asset table as fallback/reference
+	// Map bond series interest rates and fallback unit prices (PLN) from current Asset table
 	const bondRateBySeries = new Map<string, number>();
+	const fallbackUnitPricePlnBySymbol = new Map<string, number>();
+
 	for (const asset of assets) {
 		if (
 			asset.category === "BONDS" &&
 			asset.ticker &&
-			asset.interestRate != null
+			asset.interestRate != null &&
+			asset.interestRate > 0
 		) {
-			const cleanSeries = asset.ticker.split("_")[0];
+			const cleanSeries = asset.ticker.split("_")[0].trim().toUpperCase();
 			bondRateBySeries.set(cleanSeries, asset.interestRate);
+		} else if (
+			asset.ticker &&
+			asset.ticker !== "CASH" &&
+			asset.quantity > 0 &&
+			asset.currentValue > 0
+		) {
+			const yahooSym = resolveYahooSymbol(asset.ticker);
+			if (yahooSym) {
+				fallbackUnitPricePlnBySymbol.set(
+					yahooSym,
+					asset.currentValue / asset.quantity,
+				);
+			}
 		}
 	}
 
@@ -196,6 +215,7 @@ async function runRebuildPortfolioHistory(
 	const calendarDays = generateCalendarDates(startDateStr, todayStr);
 	const holdings = new Map<string, { qty: number; costPln: number }>();
 	const bondLots: BondLot[] = [];
+	let untickeredAssetsPln = 0;
 
 	let cashPln = 0;
 	let netInvestedPln = 0;
@@ -225,8 +245,6 @@ async function runRebuildPortfolioHistory(
 				netInvestedPln = Math.max(0, netInvestedPln - absVal);
 				externalCashFlowPln -= absVal;
 			} else if (tx.type === "BUY") {
-				// If cash buffer doesn't cover the purchase (e.g. direct asset entry without DEPOSIT),
-				// treat the uncovered portion as direct external capital contribution
 				const availableCash = Math.max(0, cashPln);
 				const usedCash = Math.min(availableCash, absVal);
 				const directContribution = absVal - usedCash;
@@ -235,19 +253,45 @@ async function runRebuildPortfolioHistory(
 				netInvestedPln += directContribution;
 				externalCashFlowPln += directContribution;
 
-				if (tx.category === "BONDS") {
-					const seriesCode = (tx.ticker || "UNKNOWN").split("_")[0];
+				if (
+					tx.category === "BONDS" ||
+					/\b(EDO|TOS|COI|ROS|ROD|DOR|ROR|OTS)\d*/i.test(
+						`${tx.ticker ?? ""} ${tx.assetName ?? ""}`,
+					)
+				) {
+					const rawTickerPrefix = (tx.ticker || "")
+						.split("_")[0]
+						.trim()
+						.toUpperCase();
+					const labelMatch = `${tx.ticker ?? ""} ${tx.assetName ?? ""}`
+						.toUpperCase()
+						.match(/\b(EDO|TOS|COI|ROS|ROD|DOR|ROR|OTS)\d*/)?.[0];
+
+					const seriesCode =
+						rawTickerPrefix && rawTickerPrefix !== "UNKNOWN"
+							? rawTickerPrefix
+							: labelMatch || "UNKNOWN";
+
+					const bondCapital = absVal > 0 ? absVal : Math.abs(tx.quantity) * 100;
+					const basePrefix = seriesCode.replace(/\d+$/, "");
+
 					const fallbackRate =
 						bondRateBySeries.get(seriesCode) ??
 						dictionaries.configMap[seriesCode]?.firstYearRate ??
+						dictionaries.configMap[basePrefix]?.firstYearRate ??
 						6.0;
+
 					bondLots.push({
 						seriesCode,
-						investedCapital: absVal,
+						investedCapital: bondCapital,
 						purchaseDate: tx.executedAt,
 						interestRate: fallbackRate,
 					});
-				} else if (tx.ticker && tx.ticker !== "CASH") {
+				} else if (
+					tx.ticker &&
+					tx.ticker !== "CASH" &&
+					tx.ticker !== "UNKNOWN"
+				) {
 					const yahooSym = resolveYahooSymbol(tx.ticker);
 					if (yahooSym) {
 						const prev = holdings.get(yahooSym) ?? { qty: 0, costPln: 0 };
@@ -255,13 +299,17 @@ async function runRebuildPortfolioHistory(
 							qty: prev.qty + Math.abs(tx.quantity),
 							costPln: prev.costPln + absVal,
 						});
+					} else {
+						untickeredAssetsPln += absVal;
 					}
+				} else if (tx.category !== "CASH") {
+					// Preserve cost basis for custom/manual assets without a market ticker
+					untickeredAssetsPln += absVal;
 				}
 			} else if (tx.type === "SELL") {
 				if (tracksCash) {
 					cashPln += absVal;
 				} else {
-					// Portfolio does not hold cash; treat sale proceeds as capital withdrawal
 					externalCashFlowPln -= absVal;
 				}
 
@@ -276,7 +324,11 @@ async function runRebuildPortfolioHistory(
 					if (!tracksCash) {
 						netInvestedPln = Math.max(0, netInvestedPln - absVal);
 					}
-				} else if (tx.ticker && tx.ticker !== "CASH") {
+				} else if (
+					tx.ticker &&
+					tx.ticker !== "CASH" &&
+					tx.ticker !== "UNKNOWN"
+				) {
 					const yahooSym = resolveYahooSymbol(tx.ticker);
 					if (yahooSym) {
 						const prev = holdings.get(yahooSym) ?? { qty: 0, costPln: 0 };
@@ -294,6 +346,11 @@ async function runRebuildPortfolioHistory(
 							netInvestedPln = Math.max(0, netInvestedPln - releasedCost);
 						}
 					}
+				} else if (tx.category !== "CASH") {
+					untickeredAssetsPln = Math.max(0, untickeredAssetsPln - absVal);
+					if (!tracksCash) {
+						netInvestedPln = Math.max(0, netInvestedPln - absVal);
+					}
 				}
 			} else if (tx.type === "INTEREST") {
 				if (tracksCash) {
@@ -303,20 +360,32 @@ async function runRebuildPortfolioHistory(
 		}
 
 		// End-of-day valuation in PLN
-		let marketAssetsPln = 0;
+		let marketAssetsPln = untickeredAssetsPln;
 		for (const [yahooSym, pos] of holdings.entries()) {
 			if (pos.qty <= 1e-8) continue;
 			const closePrice = prices[yahooSym]?.[dayStr] ?? 0;
-			const rawCurrency = symbolCurrencyMap.get(yahooSym) || "PLN";
-			const fxToPln = getFxRateToPln(rawCurrency, dayStr, prices);
-			marketAssetsPln += pos.qty * closePrice * fxToPln;
+
+			if (closePrice > 0) {
+				const rawCurrency = symbolCurrencyMap.get(yahooSym) || "PLN";
+				const fxToPln = getFxRateToPln(rawCurrency, dayStr, prices);
+				marketAssetsPln += pos.qty * closePrice * fxToPln;
+			} else {
+				// Fallback to cost basis (or live unit price) so unquoted tickers never crash to 0 PLN
+				const fallbackUnitPln = fallbackUnitPricePlnBySymbol.get(yahooSym);
+				marketAssetsPln +=
+					pos.costPln > 0
+						? pos.costPln
+						: fallbackUnitPln
+							? pos.qty * fallbackUnitPln
+							: 0;
+			}
 		}
 
 		let bondsValuePln = 0;
 		const asOfDateObj = new Date(`${dayStr}T23:59:59.000Z`);
 		for (const lot of bondLots) {
 			if (lot.investedCapital <= 0.01) continue;
-			const val = calculateLiveBondValue(
+			const computed = calculateLiveBondValue(
 				lot.investedCapital,
 				lot.interestRate,
 				lot.purchaseDate,
@@ -325,7 +394,9 @@ async function runRebuildPortfolioHistory(
 				dictionaries.configMap,
 				asOfDateObj,
 			).value;
-			bondsValuePln += val;
+
+			// Never allow a valid bond lot to drop to 0 PLN if series metadata is missing
+			bondsValuePln += computed > 0 ? computed : lot.investedCapital;
 		}
 
 		const effectiveCashPln = Math.abs(cashPln) < 1.0 ? 0 : Math.max(0, cashPln);
@@ -692,7 +763,22 @@ function getFxRateToPln(
 ): number {
 	const normalized = rawCurrency === "GBp" ? "GBP" : rawCurrency.toUpperCase();
 	if (normalized === "PLN") return 1;
-	return prices[`${normalized}PLN=X`]?.[dateStr] ?? 1;
+
+	const pairSeries = prices[`${normalized}PLN=X`];
+	if (pairSeries?.[dateStr]) return pairSeries[dateStr];
+
+	// Fallback to earliest recorded rate in window instead of 1.0
+	if (pairSeries) {
+		const firstAvailable = Object.values(pairSeries).find((v) => v > 0);
+		if (firstAvailable) return firstAvailable;
+	}
+
+	const staticFallback: Record<string, number> = {
+		USD: 4.0,
+		EUR: 4.3,
+		GBP: 5.0,
+	};
+	return staticFallback[normalized] ?? 1;
 }
 
 function generateCalendarDates(start: string, end: string): string[] {

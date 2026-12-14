@@ -14,6 +14,62 @@ export interface BarChartPoint {
 	withdrawals: number;
 }
 
+export interface SnapshotAnalyticsInput {
+	date: Date | string;
+	totalValue: number;
+	investedValue: number;
+	twrIndex?: number | null;
+}
+
+/**
+ * EN: Builds monthly capital growth and true compounded TWR (%) from PortfolioSnapshot records
+ * PL: Buduje miesięczny wzrost kapitału oraz prawdziwy składany TWR (%) ze snapshotów portfela
+ */
+export const prepareSnapshotAreaAnalytics = (
+	snapshots: SnapshotAnalyticsInput[],
+): AreaChartPoint[] => {
+	if (!Array.isArray(snapshots) || snapshots.length === 0) return [];
+
+	const sorted = [...snapshots].sort(
+		(a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+	);
+
+	// Keep the last snapshot of each calendar month (month-end valuation & TWR)
+	const monthlyEndMap = new Map<
+		number,
+		{ label: string; sortKey: number; snap: SnapshotAnalyticsInput }
+	>();
+
+	sorted.forEach((snap) => {
+		const d = new Date(snap.date);
+		const sortKey = d.getFullYear() * 100 + d.getMonth();
+		const label = d.toLocaleDateString("pl-PL", {
+			month: "2-digit",
+			year: "2-digit",
+		});
+		monthlyEndMap.set(sortKey, { label, sortKey, snap });
+	});
+
+	const buckets = Array.from(monthlyEndMap.values()).sort(
+		(a, b) => a.sortKey - b.sortKey,
+	);
+
+	return buckets.map(({ label, snap }) => {
+		const twrIdx =
+			typeof snap.twrIndex === "number" && Number.isFinite(snap.twrIndex)
+				? snap.twrIndex
+				: 1.0;
+		const twrPct = (twrIdx - 1) * 100;
+
+		return {
+			name: label,
+			wkład: Math.round(Number(snap.investedValue) || 0),
+			wycena: Math.round(Number(snap.totalValue) || 0),
+			stopaZwrotu: Number(twrPct.toFixed(2)),
+		};
+	});
+};
+
 export const prepareChartAnalytics = (
 	transactions: Transaction[],
 	roiFactor: number,
@@ -104,14 +160,12 @@ export const prepareChartAnalytics = (
 				bucket.deposits += newExternalCapital;
 			}
 		}
-		// INTEREST and UPDATE events are ignored for external cash-flow calculations
 	});
 
 	const sortedBuckets = Object.values(monthlyMap).sort(
 		(a, b) => a.sortKey - b.sortKey,
 	);
 
-	// If portfolio has no CASH ledger rows, uninvested SELL proceeds count as withdrawn capital
 	if (!hasExplicitCashLedger) {
 		sortedBuckets.forEach((bucket) => {
 			if (bucket.unspentSaleProceeds > 0.01) {
@@ -120,27 +174,31 @@ export const prepareChartAnalytics = (
 		});
 	}
 
-	let cumulative = 0;
-	const totalMonths = sortedBuckets.length;
+	// Compute geometric monthly return so TWR compounds across active months
+	const activeMonthsCount = Math.max(1, sortedBuckets.length);
+	const safeRoiFactor = roiFactor > 0 ? roiFactor : 1;
+	const geometricMonthlyRate =
+		Math.pow(safeRoiFactor, 1 / activeMonthsCount) - 1;
 
-	const areaPoints: AreaChartPoint[] = sortedBuckets.map((bucket, idx) => {
+	let cumulative = 0;
+	let compoundedTwrIndex = 1.0;
+
+	const areaPoints: AreaChartPoint[] = sortedBuckets.map((bucket) => {
 		cumulative += bucket.deposits - bucket.withdrawals;
 		const safeCumulative = Math.max(0, cumulative);
 
-		const progress = totalMonths > 1 ? idx / (totalMonths - 1) : 1;
-		const effectiveFactor =
-			safeCumulative > 0 ? 1 + (roiFactor - 1) * progress : 1;
-		const estimatedValue = safeCumulative * effectiveFactor;
-		const returnPct =
-			safeCumulative > 0
-				? ((estimatedValue - safeCumulative) / safeCumulative) * 100
-				: 0;
+		if (safeCumulative > 0) {
+			compoundedTwrIndex *= 1 + geometricMonthlyRate;
+		}
+
+		const estimatedValue = safeCumulative * compoundedTwrIndex;
+		const twrPct = (compoundedTwrIndex - 1) * 100;
 
 		return {
 			name: bucket.label,
 			wkład: Math.round(safeCumulative),
 			wycena: Math.round(estimatedValue),
-			stopaZwrotu: Number(returnPct.toFixed(2)),
+			stopaZwrotu: Number(twrPct.toFixed(2)),
 		};
 	});
 

@@ -1,6 +1,11 @@
 "use client";
 
-import { AreaChartPoint, prepareChartAnalytics } from "@/lib/chart-helpers";
+import {
+	AreaChartPoint,
+	SnapshotAnalyticsInput,
+	prepareChartAnalytics,
+	prepareSnapshotAreaAnalytics,
+} from "@/lib/chart-helpers";
 import { DashboardAsset, Transaction } from "@/lib/types";
 import { useEffect, useMemo, useState } from "react";
 
@@ -12,6 +17,7 @@ import { MonthlyDepositsChart } from "./alpha/MonthlyDepositChart";
 interface Props {
 	transactions: Transaction[];
 	assets: DashboardAsset[];
+	snapshots?: SnapshotAnalyticsInput[];
 }
 
 export type AlphaPoint = AreaChartPoint;
@@ -19,6 +25,7 @@ export type AlphaPoint = AreaChartPoint;
 export function InteractiveChartSection({
 	transactions = [],
 	assets = [],
+	snapshots = [],
 }: Props) {
 	const availableCategories = useMemo(() => {
 		if (!assets || assets.length === 0) return [];
@@ -45,7 +52,6 @@ export function InteractiveChartSection({
 			return { areaPoints: [], barPoints: [] };
 		}
 
-		// When viewing the whole portfolio, include CASH deposits/withdrawals in the flow pool
 		const filteredTx = allCategoriesSelected
 			? transactions.filter(
 					(t) => selectedCats.includes(t.category) || t.category === "CASH",
@@ -69,8 +75,20 @@ export function InteractiveChartSection({
 
 		const currentRoiFactor = totalInvoiced > 0 ? totalValue / totalInvoiced : 1;
 
-		return prepareChartAnalytics(filteredTx, currentRoiFactor);
-	}, [transactions, selectedCats, assets, allCategoriesSelected]);
+		const txAnalytics = prepareChartAnalytics(filteredTx, currentRoiFactor);
+
+		// Use real PortfolioSnapshot TWR & valuations when viewing the full portfolio
+		const snapshotArea =
+			allCategoriesSelected && Array.isArray(snapshots) && snapshots.length > 0
+				? prepareSnapshotAreaAnalytics(snapshots)
+				: [];
+
+		return {
+			areaPoints:
+				snapshotArea.length > 0 ? snapshotArea : txAnalytics.areaPoints,
+			barPoints: txAnalytics.barPoints,
+		};
+	}, [transactions, selectedCats, assets, allCategoriesSelected, snapshots]);
 
 	const validChartTransactions =
 		transactions?.filter(
@@ -122,13 +140,11 @@ export function InteractiveChartSection({
 
 			{/* KONTENERY WYKRESÓW */}
 			<div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-				{/* Wykres Wzrostu (Wartość / Stopa zwrotu %) */}
-				<div className="xl:col-span-2 bg-t-bg-panel border border-t-border rounded-2xl h-[370px] min-h-[370px] relative w-full flex flex-col p-3">
+				<div className="xl:col-span-2 border border-t-border rounded-xl h-[440px] min-h-[440px] w-full flex flex-col">
 					<AlphaChart data={areaPoints} />
 				</div>
 
-				{/* Wykres Słupkowy (Wpłaty / Wypłaty) */}
-				<div className="bg-t-bg-panel p-3 border border-t-border h-[370px] min-h-[370px] rounded-2xl relative w-full flex flex-col">
+				<div className="border border-t-border rounded-xl h-[440px] min-h-[440px] w-full flex flex-col">
 					<MonthlyDepositsChart data={barPoints} />
 				</div>
 			</div>

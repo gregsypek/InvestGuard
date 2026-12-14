@@ -12,8 +12,9 @@ import {
 } from "recharts";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 
+import { ArrowUpDown } from "lucide-react";
 import { BarChartPoint } from "@/lib/chart-helpers";
-import { ChartContainer } from "../shared/ChartContainer";
+import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
 import { useChartContext } from "../providers/ChartProvider";
 import { useState } from "react";
@@ -43,38 +44,83 @@ export function MonthlyDepositsChart({ data }: { data: BarChartPoint[] }) {
 		setShowWithdrawals((prev) => !prev);
 	};
 
+	const totalDeposits = data.reduce((sum, item) => sum + item.deposits, 0);
+	const totalWithdrawals = data.reduce(
+		(sum, item) => sum + item.withdrawals,
+		0,
+	);
+	const netTotal = totalDeposits - totalWithdrawals;
+
 	const averageAmount = showDeposits
-		? data.reduce((sum, item) => sum + item.deposits, 0) / data.length
-		: data.reduce((sum, item) => sum + item.withdrawals, 0) / data.length;
+		? totalDeposits / data.length
+		: totalWithdrawals / data.length;
 
 	const averageLabel = showDeposits
 		? `ŚREDNIA WPŁAT: ${formatCurrency(convertPLN(averageAmount), 0)} ${currencySymbol}`
 		: `ŚREDNIA WYPŁAT: ${formatCurrency(convertPLN(averageAmount), 0)} ${currencySymbol}`;
 
-	return (
-		<div className="flex flex-col h-full w-full">
-			{/* Filtry Wpłaty / Wypłaty */}
-			<div className="flex items-center justify-between gap-2 px-2 pb-2">
-				<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
-					Przepływy
-				</span>
-				<div className="flex items-center gap-1.5">
-					<FilterBadge
-						id="DEPOSITS"
-						label="Wpłaty"
-						isSelected={showDeposits}
-						onToggle={handleToggleDeposits}
-					/>
-					<FilterBadge
-						id="WITHDRAWALS"
-						label="Wypłaty"
-						isSelected={showWithdrawals}
-						onToggle={handleToggleWithdrawals}
-					/>
-				</div>
-			</div>
+	const topControls = (
+		<div className="flex items-center gap-1.5">
+			<FilterBadge
+				id="DEPOSITS"
+				label="Wpłaty"
+				isSelected={showDeposits}
+				onToggle={handleToggleDeposits}
+			/>
+			<FilterBadge
+				id="WITHDRAWALS"
+				label="Wypłaty"
+				isSelected={showWithdrawals}
+				onToggle={handleToggleWithdrawals}
+			/>
+		</div>
+	);
 
-			<ChartContainer className="flex-1 w-full min-h-0">
+	const headerBadge = (
+		<div className="flex flex-wrap items-center gap-2">
+			<div
+				className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+					netTotal >= 0
+						? "bg-emerald-500/10 border-emerald-500/20 text-emerald-500"
+						: "bg-rose-500/10 border-rose-500/20 text-rose-500"
+				}`}
+			>
+				<span className="text-t-text-tertiary font-medium">Bilans netto:</span>
+				<span>
+					{netTotal > 0 ? "+" : ""}
+					{formatCurrency(convertPLN(netTotal), 0)} {currencySymbol}
+				</span>
+			</div>
+		</div>
+	);
+
+	const footerLegend = (
+		<div className="flex flex-wrap items-center gap-4 text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
+			{showDeposits && (
+				<div className="flex items-center gap-1.5">
+					<span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
+					<span>Wpłaty</span>
+				</div>
+			)}
+			{showWithdrawals && (
+				<div className="flex items-center gap-1.5">
+					<span className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" />
+					<span>Wypłaty</span>
+				</div>
+			)}
+		</div>
+	);
+
+	return (
+		<ChartCardLayout
+			title="Przepływy"
+			subtitle={`Miesięczne wpłaty i wypłaty (${currencySymbol})`}
+			icon={ArrowUpDown}
+			controls={topControls}
+			headerExtra={headerBadge}
+			footer={footerLegend}
+		>
+			<div className="w-full flex-1 min-h-[240px] relative h-full">
 				<ResponsiveContainer
 					width="100%"
 					height="100%"
@@ -196,7 +242,7 @@ export function MonthlyDepositsChart({ data }: { data: BarChartPoint[] }) {
 						/>
 					</BarChart>
 				</ResponsiveContainer>
-			</ChartContainer>
-		</div>
+			</div>
+		</ChartCardLayout>
 	);
 }

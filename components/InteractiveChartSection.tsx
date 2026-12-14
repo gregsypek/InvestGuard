@@ -1,5 +1,6 @@
 "use client";
 
+import { AreaChartPoint, prepareChartAnalytics } from "@/lib/chart-helpers";
 import { DashboardAsset, Transaction } from "@/lib/types";
 import { useEffect, useMemo, useState } from "react";
 
@@ -7,51 +8,51 @@ import { AlphaChart } from "./alpha/AlphaChart";
 import { CATEGORY_LABELS } from "@/lib/constants";
 import { FilterBadge } from "./shared/FilterBadge";
 import { MonthlyDepositsChart } from "./alpha/MonthlyDepositChart";
-import { prepareChartAnalytics } from "@/lib/chart-helpers";
 
 interface Props {
 	transactions: Transaction[];
 	assets: DashboardAsset[];
 }
 
-export interface AlphaPoint {
-	name: string; // np. "03.26" (miesiąc i rok)
-	wkład: number; // np. 429 (kapitał zainwestowany)
-	wycena: number; // np. 506 (aktualna wartość rynkowa)
-}
+export type AlphaPoint = AreaChartPoint;
 
 export function InteractiveChartSection({
 	transactions = [],
 	assets = [],
 }: Props) {
-	// 1. HOOK: Obliczamy dostępne kategorie
 	const availableCategories = useMemo(() => {
 		if (!assets || assets.length === 0) return [];
 		return Array.from(new Set(assets.map((a) => a.category)));
 	}, [assets]);
 
-	// 2. HOOK: Stan wybranych kategorii
 	const [selectedCats, setSelectedCats] =
 		useState<string[]>(availableCategories);
 
-	// 3. Używamy useEffect zamiast useMemo do zmiany stanu!
 	useEffect(() => {
 		setSelectedCats(availableCategories);
 	}, [availableCategories]);
 
-	// 4. HOOK: Przenosimy to wyżej, przed "if (...) return"
+	const allCategoriesSelected =
+		availableCategories.length > 0 &&
+		selectedCats.length === availableCategories.length;
+
 	const { areaPoints, barPoints } = useMemo(() => {
-		if (!Array.isArray(transactions) || transactions.length === 0) {
+		if (
+			!Array.isArray(transactions) ||
+			transactions.length === 0 ||
+			selectedCats.length === 0
+		) {
 			return { areaPoints: [], barPoints: [] };
 		}
 
-		const filteredTx = transactions.filter((t) =>
-			selectedCats.includes(t.category),
-		);
+		// When viewing the whole portfolio, include CASH deposits/withdrawals in the flow pool
+		const filteredTx = allCategoriesSelected
+			? transactions.filter(
+					(t) => selectedCats.includes(t.category) || t.category === "CASH",
+				)
+			: transactions.filter((t) => selectedCats.includes(t.category));
 
 		if (filteredTx.length === 0) return { areaPoints: [], barPoints: [] };
-
-		// Obliczamy prawdziwy mnożnik na podstawie realnych danych
 
 		const selectedAssets = assets.filter((a) =>
 			selectedCats.includes(a.category),
@@ -69,16 +70,16 @@ export function InteractiveChartSection({
 		const currentRoiFactor = totalInvoiced > 0 ? totalValue / totalInvoiced : 1;
 
 		return prepareChartAnalytics(filteredTx, currentRoiFactor);
-	}, [transactions, selectedCats, assets]);
+	}, [transactions, selectedCats, assets, allCategoriesSelected]);
 
-	// Walidacja "No Data" oparta tylko na tym, co zaznaczone w selectedCats
 	const validChartTransactions =
-		transactions?.filter((t) => availableCategories.includes(t.category)) || [];
-	// 5. WCZESNE ZAKOŃCZENIE (Early Return) - Zawsze na samym dole, po wszystkich Hookach!
+		transactions?.filter(
+			(t) => availableCategories.includes(t.category) || t.category === "CASH",
+		) || [];
+
 	if (validChartTransactions.length === 0) {
 		return (
-			// ZMIANA: Mroczny stan pusty wtapiający się w tło
-			<div className="w-full bg-t-bg-panel border-t-border p-12 rounded-2xl   flex flex-col items-center justify-center text-center space-y-3 my-4">
+			<div className="w-full bg-t-bg-panel border-t-border p-12 rounded-2xl flex flex-col items-center justify-center text-center space-y-3 my-4">
 				<p className="text-sm font-semibold text-slate-300">
 					Brak historii transakcji dla tego widoku
 				</p>
@@ -97,10 +98,11 @@ export function InteractiveChartSection({
 				: [...prev, category],
 		);
 	};
+
 	return (
 		<div className="space-y-6">
-			{/* Selektor Kategorii w stylu Trading UI */}
-			<div className="flex flex-wrap items-center gap-x-2 gap-y-2 py-1.5 px-1.5  dark:bg-transparent rounded-2xl w-fit">
+			{/* Selektor Kategorii */}
+			<div className="flex flex-wrap items-center gap-x-2 gap-y-2 py-1.5 px-1.5 dark:bg-transparent rounded-2xl w-fit">
 				{availableCategories.map((cat) => {
 					const isActive = selectedCats.includes(cat);
 					const label =
@@ -112,7 +114,7 @@ export function InteractiveChartSection({
 							id={cat}
 							label={label}
 							isSelected={isActive}
-							onToggle={toggleCategory} // Przekazujemy funkcję bezpośrednio
+							onToggle={toggleCategory}
 						/>
 					);
 				})}
@@ -120,13 +122,13 @@ export function InteractiveChartSection({
 
 			{/* KONTENERY WYKRESÓW */}
 			<div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-				{/* Wykres Liniowy (Alpha) */}
-				<div className="xl:col-span-2  bg-t-bg-panel border border-t-border rounded-2xl  h-[350px] min-h-[350px] relative w-full flex flex-col">
+				{/* Wykres Wzrostu (Wartość / Stopa zwrotu %) */}
+				<div className="xl:col-span-2 bg-t-bg-panel border border-t-border rounded-2xl h-[370px] min-h-[370px] relative w-full flex flex-col p-3">
 					<AlphaChart data={areaPoints} />
 				</div>
 
-				{/* Wykres Słupkowy (Wpłaty) */}
-				<div className="bg-t-bg-panel p-2 border border-t-border h-[350px] min-h-[350px] rounded-2xl  relative w-full flex flex-col">
+				{/* Wykres Słupkowy (Wpłaty / Wypłaty) */}
+				<div className="bg-t-bg-panel p-3 border border-t-border h-[370px] min-h-[370px] rounded-2xl relative w-full flex flex-col">
 					<MonthlyDepositsChart data={barPoints} />
 				</div>
 			</div>

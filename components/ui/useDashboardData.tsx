@@ -443,7 +443,11 @@ export function useDashboardData({
 
 			// Sync today's bar with live intraday valuations only when market assets are present
 			const todayStr = getDateStr(new Date());
-			if (portfolios.length > 0 && finalAbsoluteData.length > 0) {
+			const dayOfWeek = new Date(`${todayStr}T00:00:00Z`).getUTCDay();
+			const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+
+			if (!isWeekend && portfolios.length > 0 && finalAbsoluteData.length > 0) {
+				// if (portfolios.length > 0 && finalAbsoluteData.length > 0) {
 				let liveTotalVal = 0;
 				let hasMarketAssets = false;
 

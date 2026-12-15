@@ -12,6 +12,7 @@ export interface BarChartPoint {
 	month: string;
 	deposits: number;
 	withdrawals: number;
+	purchases: number;
 }
 
 export interface SnapshotAnalyticsInput {
@@ -19,6 +20,7 @@ export interface SnapshotAnalyticsInput {
 	totalValue: number;
 	investedValue: number;
 	twrIndex?: number | null;
+	isSimulated?: boolean;
 }
 
 /**
@@ -30,7 +32,10 @@ export const prepareSnapshotAreaAnalytics = (
 ): AreaChartPoint[] => {
 	if (!Array.isArray(snapshots) || snapshots.length === 0) return [];
 
-	const sorted = [...snapshots].sort(
+	const realSnapshots = snapshots.filter((s) => !s.isSimulated);
+	const source = realSnapshots.length > 0 ? realSnapshots : snapshots;
+
+	const sorted = [...source].sort(
 		(a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
 	);
 
@@ -70,21 +75,44 @@ export const prepareSnapshotAreaAnalytics = (
 	});
 };
 
+/**
+ * EN: Solves for the time-weighted monthly return rate r that reconciles monthly cash flows with ending value
+ * PL: Wyznacza miesięczną stopę zwrotu r ważoną czasem przepływów kapitałowych
+ */
+function solveTimeWeightedMonthlyRate(
+	netFlows: number[],
+	endingValue: number,
+): number {
+	const totalNetIn = netFlows.reduce((s, f) => s + f, 0);
+	if (endingValue <= 0 || totalNetIn <= 0) return 0;
+
+	const M = netFlows.length;
+	const project = (r: number) =>
+		netFlows.reduce((sum, flow, idx) => {
+			const periods = M - idx;
+			return sum + flow * Math.pow(1 + r, periods);
+		}, 0);
+
+	let low = -0.95;
+	let high = 2.0;
+
+	for (let i = 0; i < 40; i++) {
+		const mid = (low + high) / 2;
+		if (project(mid) < endingValue) {
+			low = mid;
+		} else {
+			high = mid;
+		}
+	}
+
+	return (low + high) / 2;
+}
+
 export const prepareChartAnalytics = (
 	transactions: Transaction[],
 	roiFactor: number,
 ) => {
-	// Exclude internal cash transfers created when auto-booking plans from CASH
-	const relevantTx = transactions.filter(
-		(t) =>
-			!(
-				t.category === "CASH" &&
-				t.type === "SELL" &&
-				t.rationale?.startsWith("Transfer środków na:")
-			),
-	);
-
-	const sortedTx = [...relevantTx].sort(
+	const sortedTx = [...transactions].sort(
 		(a, b) =>
 			new Date(a.executedAt).getTime() - new Date(b.executedAt).getTime(),
 	);
@@ -104,7 +132,10 @@ export const prepareChartAnalytics = (
 			sortKey: number;
 			deposits: number;
 			withdrawals: number;
-			unspentSaleProceeds: number;
+			purchases: number;
+			sameMonthSalesPool: number;
+			sameMonthCashDeposits: number;
+			bookedCashTransfers: number;
 		}
 	> = {};
 
@@ -123,14 +154,14 @@ export const prepareChartAnalytics = (
 				sortKey,
 				deposits: 0,
 				withdrawals: 0,
-				unspentSaleProceeds: 0,
+				purchases: 0,
+				sameMonthSalesPool: 0,
+				sameMonthCashDeposits: 0,
+				bookedCashTransfers: 0,
 			};
 		}
 		return monthlyMap[sortKey];
 	};
-
-	// Track internal reinvestable cash pool so SELL -> BUY rotations do not inflate deposits
-	let reinvestableCash = 0;
 
 	sortedTx.forEach((t) => {
 		const date = new Date(t.executedAt);
@@ -139,25 +170,64 @@ export const prepareChartAnalytics = (
 		const txType = String(t.type).toUpperCase();
 		const isCashRow = t.category === "CASH";
 
+		// Internal CASH deduction created when booking a plan from CASH
+		if (
+			isCashRow &&
+			txType === "SELL" &&
+			t.rationale?.startsWith("Transfer środków na:")
+		) {
+			bucket.bookedCashTransfers += val;
+			return;
+		}
+
 		if (txType === "DEPOSIT" || (isCashRow && txType === "BUY")) {
 			bucket.deposits += val;
-			reinvestableCash += val;
+			bucket.sameMonthCashDeposits += val;
 		} else if (txType === "WITHDRAWAL" || (isCashRow && txType === "SELL")) {
 			bucket.withdrawals += val;
-			reinvestableCash = Math.max(0, reinvestableCash - val);
+			bucket.sameMonthCashDeposits = Math.max(
+				0,
+				bucket.sameMonthCashDeposits - val,
+			);
 		} else if (!isCashRow && txType === "SELL") {
-			reinvestableCash += val;
-			bucket.unspentSaleProceeds += val;
+			// Offset only purchases within the same calendar month (SELL -> BUY rotation)
+			bucket.sameMonthSalesPool += val;
 		} else if (!isCashRow && txType === "BUY") {
-			const usedFromPool = Math.min(reinvestableCash, val);
-			reinvestableCash -= usedFromPool;
+			bucket.purchases += val;
 
-			const usedFromMonthSales = Math.min(bucket.unspentSaleProceeds, val);
-			bucket.unspentSaleProceeds -= usedFromMonthSales;
+			// 1. If funded via explicit CASH transfer from planner, it was already deposited into CASH
+			if (bucket.bookedCashTransfers > 0.01) {
+				const usedFromTransfer = Math.min(bucket.bookedCashTransfers, val);
+				bucket.bookedCashTransfers -= usedFromTransfer;
+				const uncoveredByTransfer = val - usedFromTransfer;
+				if (uncoveredByTransfer > 0.01) {
+					bucket.deposits += uncoveredByTransfer;
+				}
+				return;
+			}
 
-			const newExternalCapital = val - usedFromPool;
-			if (newExternalCapital > 0.01) {
-				bucket.deposits += newExternalCapital;
+			// 2. Retail Treasury bonds (PKO BP) bought directly from bank account are always direct external inflows
+			if (t.category === "BONDS") {
+				bucket.deposits += val;
+				return;
+			}
+
+			// 3. Offset against same-month asset sales first (SELL -> BUY reinvestment rotation)
+			const usedFromSameMonthSales = Math.min(bucket.sameMonthSalesPool, val);
+			bucket.sameMonthSalesPool -= usedFromSameMonthSales;
+			const afterSalesOffset = val - usedFromSameMonthSales;
+
+			// 4. Offset against same-month CASH deposits (already counted when deposited to broker)
+			const usedFromMonthCash = Math.min(
+				bucket.sameMonthCashDeposits,
+				afterSalesOffset,
+			);
+			bucket.sameMonthCashDeposits -= usedFromMonthCash;
+
+			// 5. Any remaining purchase value is a direct external capital inflow
+			const newExternalDeposit = afterSalesOffset - usedFromMonthCash;
+			if (newExternalDeposit > 0.01) {
+				bucket.deposits += newExternalDeposit;
 			}
 		}
 	});
@@ -166,38 +236,49 @@ export const prepareChartAnalytics = (
 		(a, b) => a.sortKey - b.sortKey,
 	);
 
+	// Without a CASH ledger, unspent same-month SELL proceeds count as withdrawn capital
 	if (!hasExplicitCashLedger) {
 		sortedBuckets.forEach((bucket) => {
-			if (bucket.unspentSaleProceeds > 0.01) {
-				bucket.withdrawals += bucket.unspentSaleProceeds;
+			if (bucket.sameMonthSalesPool > 0.01) {
+				bucket.withdrawals += bucket.sameMonthSalesPool;
 			}
 		});
 	}
 
-	// Compute geometric monthly return so TWR compounds across active months
-	const activeMonthsCount = Math.max(1, sortedBuckets.length);
-	const safeRoiFactor = roiFactor > 0 ? roiFactor : 1;
-	const geometricMonthlyRate =
-		Math.pow(safeRoiFactor, 1 / activeMonthsCount) - 1;
+	const netFlows = sortedBuckets.map((b) => b.deposits - b.withdrawals);
+	const totalNetCapital = Math.max(
+		0,
+		netFlows.reduce((s, f) => s + f, 0),
+	);
+	const impliedEndingValue = totalNetCapital * (roiFactor > 0 ? roiFactor : 1);
+
+	const timeWeightedMonthlyRate = solveTimeWeightedMonthlyRate(
+		netFlows,
+		impliedEndingValue,
+	);
 
 	let cumulative = 0;
+	let runningValue = 0;
 	let compoundedTwrIndex = 1.0;
 
 	const areaPoints: AreaChartPoint[] = sortedBuckets.map((bucket) => {
-		cumulative += bucket.deposits - bucket.withdrawals;
-		const safeCumulative = Math.max(0, cumulative);
+		const netFlow = bucket.deposits - bucket.withdrawals;
+		cumulative = Math.max(0, cumulative + netFlow);
 
-		if (safeCumulative > 0) {
-			compoundedTwrIndex *= 1 + geometricMonthlyRate;
+		if (runningValue + netFlow > 0) {
+			compoundedTwrIndex *= 1 + timeWeightedMonthlyRate;
+			runningValue = Math.max(
+				0,
+				(runningValue + netFlow) * (1 + timeWeightedMonthlyRate),
+			);
 		}
 
-		const estimatedValue = safeCumulative * compoundedTwrIndex;
 		const twrPct = (compoundedTwrIndex - 1) * 100;
 
 		return {
 			name: bucket.label,
-			wkład: Math.round(safeCumulative),
-			wycena: Math.round(estimatedValue),
+			wkład: Math.round(cumulative),
+			wycena: Math.round(runningValue),
 			stopaZwrotu: Number(twrPct.toFixed(2)),
 		};
 	});
@@ -206,6 +287,7 @@ export const prepareChartAnalytics = (
 		month: bucket.monthShort,
 		deposits: Math.round(bucket.deposits),
 		withdrawals: Math.round(bucket.withdrawals),
+		purchases: Math.round(bucket.purchases),
 	}));
 
 	return { areaPoints, barPoints };

@@ -38,17 +38,28 @@ export default async function DashboardPage({ params, searchParams }: Props) {
 		? { ...resolvedSearchParams, from: undefined }
 		: resolvedSearchParams;
 
-	// Fetch active portfolio and cash-target portfolios concurrently to remove waterfall
-	const [guardedResult, allPortfoliosWithCash] = await Promise.all([
-		getGuardedPortfolio({
-			searchParams: Promise.resolve({ portfolioId: id }),
-			userId,
-		}),
-		db.portfolio.findMany({
-			where: { userId, targetCash: { gt: 0 } },
-			select: { id: true, name: true },
-		}),
-	]);
+	// Fetch active portfolio, cash-target portfolios, and full snapshot history concurrently
+	const [guardedResult, allPortfoliosWithCash, fullSnapshots] =
+		await Promise.all([
+			getGuardedPortfolio({
+				searchParams: Promise.resolve({ portfolioId: id }),
+				userId,
+			}),
+			db.portfolio.findMany({
+				where: { userId, targetCash: { gt: 0 } },
+				select: { id: true, name: true },
+			}),
+			db.portfolioSnapshot.findMany({
+				where: { portfolioId: id },
+				orderBy: { date: "asc" },
+				select: {
+					date: true,
+					totalValue: true,
+					investedValue: true,
+					twrIndex: true,
+				},
+			}),
+		]);
 
 	if (guardedResult.errorComponent || !guardedResult.portfolio) {
 		return guardedResult.errorComponent;
@@ -121,6 +132,7 @@ export default async function DashboardPage({ params, searchParams }: Props) {
 				transactions={portfolio.transactionHistories}
 				snapshots={simulatedSnapshots}
 				realSnapshots={realSnapshots}
+				fullSnapshots={fullSnapshots}
 				oldestRealSnapshotDate={oldestRealSnapshotDate}
 			/>
 		</div>

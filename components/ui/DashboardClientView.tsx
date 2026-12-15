@@ -5,18 +5,18 @@ import { useEffect, useState } from "react";
 
 import DashboardAnalytics from "./DashboardAnalytics";
 import { SimulatedSnapshot } from "./useDashboardData";
+import { SnapshotAnalyticsInput } from "@/lib/chart-helpers";
 
 interface Props {
 	portfolio: PortfolioWithAssets;
 	portfolioStatus: CategoryStatus[];
-	// EN: Add the new prop here to receive data from the Server Component
 	allPortfoliosWithCash: { id: string; name: string }[];
 	transactions: Transaction[];
-
 	userName?: string | null;
 	isDemo?: boolean;
 	snapshots?: SimulatedSnapshot[];
 	realSnapshots?: SimulatedSnapshot[];
+	fullSnapshots?: SnapshotAnalyticsInput[];
 	oldestRealSnapshotDate?: Date;
 }
 
@@ -28,6 +28,7 @@ export default function DashboardClientView({
 	isDemo,
 	snapshots = [],
 	realSnapshots = [],
+	fullSnapshots = [],
 	oldestRealSnapshotDate,
 }: Props) {
 	const [hasMounted, setHasMounted] = useState(false);
@@ -38,17 +39,19 @@ export default function DashboardClientView({
 	}, []);
 
 	if (!hasMounted) return null;
+
 	return (
-		<div className="space-y-10 ">
-			{/* 3. REBALANCING & CHARTS (Sekcja analityczna) */}
+		<div className="space-y-10">
+			{/* 3. REBALANCING & CHARTS (Analytics section) */}
 			<DashboardAnalytics
 				portfolio={portfolio}
 				portfolioStatus={portfolioStatus}
 				allPortfoliosWithCash={allPortfoliosWithCash}
 				isDemo={isDemo}
-				transactions={transactions} // EN: Pass transactions to the analytics component
-				snapshots={snapshots} // Z wygenerowanej historii
+				transactions={transactions}
+				snapshots={snapshots}
 				realSnapshots={realSnapshots}
+				fullSnapshots={fullSnapshots}
 				oldestRealSnapshotDate={oldestRealSnapshotDate}
 			/>
 		</div>

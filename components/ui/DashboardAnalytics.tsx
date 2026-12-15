@@ -1,7 +1,6 @@
 "use client";
 
 import {
-	ArrowRightCircle,
 	Banknote,
 	Calculator,
 	ChartArea,
@@ -29,6 +28,7 @@ import RecentActivityCard from "./assets/RecentActivityCard";
 import { SafeActionButton } from "./SafeActionButton";
 import { SectionLayout } from "../shared/SectionLayout";
 import { SimulatedSnapshot } from "./useDashboardData";
+import { SnapshotAnalyticsInput } from "@/lib/chart-helpers";
 import StrategyHealthTable from "@/app/portfel/components/StrategyHealthTable";
 import { useAbsoluteDailyPnL } from "@/hooks/useAbsoluteDailyPnL";
 import { useChartContext } from "../providers/ChartProvider";
@@ -41,12 +41,12 @@ interface Props {
 	transactions: Transaction[];
 	allPortfoliosWithCash: { id: string; name: string }[];
 	isDemo?: boolean;
-	snapshots?: SimulatedSnapshot[]; // DODANE
+	snapshots?: SimulatedSnapshot[];
 	realSnapshots?: SimulatedSnapshot[];
+	fullSnapshots?: SnapshotAnalyticsInput[];
 	oldestRealSnapshotDate?: Date;
 }
 
-// Definiujemy sekcje dedykowane dla tego widoku (Dashboardu)
 const DASHBOARD_SECTIONS: SectionTab[] = [
 	{ id: "section-rebalance", label: "Rebalans", icon: Calculator },
 	{ id: "section-daily-pnl", label: "Wynik", icon: Banknote },
@@ -64,22 +64,20 @@ const DashboardAnalytics = ({
 	isDemo,
 	snapshots = [],
 	realSnapshots = [],
+	fullSnapshots = [],
 	oldestRealSnapshotDate,
 }: Props) => {
 	const { assets } = portfolio;
 	const searchParams = useSearchParams();
 	const highlightedId = searchParams.get("newAssetId");
 
-	// 1. Zaciągamy kontekst (bez absoluteChartData, zrobimy to niżej!)
 	const { chartMode, isPending } = useChartContext();
 
-	// 2. Stany dla filtrów i paginacji
 	const [hideClosed, setHideClosed] = useState(true);
 	const [sortBy, setSortBy] = useState("ACTIVITY");
 	const [visibleCount, setVisibleCount] = useState(6);
 	const [filterCategory, setFilterCategory] = useState("ALL");
 
-	// 3. Wyliczamy obecną (żywą) wartość portfela i kapitał
 	const liveTotalValue = useMemo(
 		() => assets.reduce((sum, a) => sum + (a.currentValue || 0), 0),
 		[assets],
@@ -90,7 +88,7 @@ const DashboardAnalytics = ({
 		[assets],
 	);
 
-	// 4. Wstrzykujemy punkt "Na żywo" na koniec tablic
+	// Append live intraday point to real snapshots
 	const addLiveSnapshot = useCallback(
 		(arr: any[]) => {
 			const liveSnapshot = {
@@ -104,38 +102,23 @@ const DashboardAnalytics = ({
 			};
 
 			if (!arr || arr.length === 0) return [liveSnapshot];
-
-			// PO PROSTU DOKLEJAMY SŁUPEK LIVE NA KONIEC
-			// (Usunięto warunek arr.slice(0, -1), który nadpisywał zrzuty z bazy)
 			return [...arr, liveSnapshot];
 		},
 		[portfolio.id, liveTotalValue, liveInvestedValue],
 	);
 
-	// const combinedSnapshots = useMemo(
-	// 	() => addLiveSnapshot(snapshots),
-	// 	[snapshots, addLiveSnapshot], // 👈 Zmienione
-	// );
-
-	// const combinedRealSnapshots = useMemo(
-	// 	() => addLiveSnapshot(realSnapshots),
-	// 	[realSnapshots, addLiveSnapshot], // 👈 Zmienione
-	// );
-	// 🚀 ZMIANA: Symulacja leci z czystymi, oryginalnymi danymi (bez dzisiejszego LIVE)
 	const combinedSnapshots = snapshots;
 
-	// Słupek LIVE doklejamy TYLKO do danych realnych
 	const combinedRealSnapshots = useMemo(
 		() => addLiveSnapshot(realSnapshots),
 		[realSnapshots, addLiveSnapshot],
 	);
-	// 5. DOPIERO TUTAJ wywołujemy hooka z gotowymi (połączonymi) danymi
+
 	const { absoluteChartData } = useAbsoluteDailyPnL(
 		combinedSnapshots,
 		combinedRealSnapshots,
 	);
 
-	// 6. Reszta logiki sortowania i kategorii
 	const filteredAndSortedAssets = useSortedAssets(
 		assets,
 		transactions,
@@ -161,7 +144,7 @@ const DashboardAnalytics = ({
 
 	if (!portfolio || !portfolio.assets) {
 		return (
-			<div className="flex flex-col items-center justify-center p-20 border border-white/5 rounded-2xl bg-slate-900/20 ">
+			<div className="flex flex-col items-center justify-center p-20 border border-white/5 rounded-2xl bg-slate-900/20">
 				<div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mb-4" />
 				<p className="text-slate-400 font-medium tracking-wide text-sm">
 					Wczytywanie danych portfela...
@@ -172,8 +155,9 @@ const DashboardAnalytics = ({
 
 	return (
 		<div className="flex flex-col">
-			<SectionNavTabs sections={DASHBOARD_SECTIONS} />{" "}
-			{/* 1. SEKCJA: REBALANSOWANIE */}
+			<SectionNavTabs sections={DASHBOARD_SECTIONS} />
+
+			{/* 1. REBALANCING SECTION */}
 			<div id="section-rebalance" className="scroll-mt-20">
 				<SectionLayout
 					title="Przewodnik rebalansowania"
@@ -197,7 +181,8 @@ const DashboardAnalytics = ({
 					/>
 				</SectionLayout>
 			</div>
-			{/* 2. NOWA SEKCJA: NOMINALNY WYNIK DZIENNY */}
+
+			{/* 2. NOMINAL DAILY P&L SECTION */}
 			<div id="section-daily-pnl" className="scroll-mt-20">
 				<SectionLayout
 					title="Nominalny Wynik Dzienny"
@@ -206,16 +191,13 @@ const DashboardAnalytics = ({
 					description="Wykres przedstawia dokładną kwotę w PLN, o jaką zmieniła się wartość Twoich aktywów danego dnia. Obliczenia ignorują wpłaty i wypłaty z tego dnia."
 				>
 					<div className="mt-6 flex flex-col gap-3">
-						{/* Pasek filtrów */}
 						<InlineChartFilters
 							portfolios={[portfolio]}
 							oldestRealSnapshotDate={oldestRealSnapshotDate}
 							showModeToggle={false}
 						/>
 
-						{/* KONTENER Z WYKRESEM I SPINNEREM */}
 						<div className="relative w-full h-[400px] sm:h-[520px]">
-							{/* NAKŁADKA ŁADUJĄCA */}
 							{isPending && (
 								<div className="absolute inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px] rounded-2xl transition-all duration-300 flex items-center justify-center">
 									<div className="flex flex-col items-center gap-3 bg-slate-900/90 border border-slate-700/50 p-4 rounded-2xl shadow-2xl">
@@ -236,7 +218,8 @@ const DashboardAnalytics = ({
 					</div>
 				</SectionLayout>
 			</div>
-			{/* 2. SEKCJA: KARTY AKTYWÓW */}
+
+			{/* 3. ASSET CARDS SECTION */}
 			<div id="section-cards" className="scroll-mt-20">
 				<SectionLayout
 					title="Karty Aktywów"
@@ -256,7 +239,6 @@ const DashboardAnalytics = ({
 					}
 				>
 					<div className="flex flex-col gap-4 md:gap-8">
-						{/* 🚀 ZMIANA 3: Nasz nowy uniwersalny panel */}
 						<AssetFilterPanel
 							hideClosed={hideClosed}
 							onToggleHideClosed={() => setHideClosed(!hideClosed)}
@@ -266,11 +248,10 @@ const DashboardAnalytics = ({
 								{ id: "ACTIVITY", label: "Ostatnia aktywność" },
 								{ id: "PROFIT", label: "Zysk PLN" },
 								{ id: "PROFIT_PCT", label: "Zysk %" },
-								{ id: "CATEGORY", label: "Kategoria" }, // 👈 Zmieniona nazwa
+								{ id: "CATEGORY", label: "Kategoria" },
 								{ id: "ALPHA", label: "A-Z" },
 								{ id: "VALUE", label: "Wartość" },
 							]}
-							// 🚀 Przekazujemy dane do drugiego rzędu filtrów
 							filterCategory={filterCategory}
 							onCategoryChange={setFilterCategory}
 							availableCategories={activeCategories}
@@ -293,14 +274,12 @@ const DashboardAnalytics = ({
 										isHighlighted={asset.id === highlightedId}
 										key={asset.id}
 										isDemo={isDemo}
-										// 🚀 Przekazujemy naszą wyliczoną datę!
 										activityDate={asset.lastActivityDate}
 									/>
 								))
 							)}
 						</div>
 
-						{/* 🚀 ZMIANA 4: Przyciski pokazujące więcej lub zwijające widok */}
 						{(hasMore || canCollapse) && (
 							<div className="flex gap-2 w-full mt-2">
 								{hasMore && (
@@ -325,7 +304,8 @@ const DashboardAnalytics = ({
 					</div>
 				</SectionLayout>
 			</div>
-			{/* 3. SEKCJA: WYKRESY ALOKACJI */}
+
+			{/* 4. ALLOCATION CHARTS SECTION */}
 			<div id="section-allocation" className="scroll-mt-20">
 				<SectionLayout
 					title="Strategia Alokacji"
@@ -347,7 +327,8 @@ const DashboardAnalytics = ({
 					<PortfolioCharts data={portfolioStatus} />
 				</SectionLayout>
 			</div>
-			{/* 4. SEKCJA: WYKRES WZROSTU */}
+
+			{/* 5. GROWTH & DEPOSITS CHART SECTION */}
 			<div id="section-growth" className="scroll-mt-20">
 				<SectionLayout
 					title="Analiza Wzrostu i Depozytów"
@@ -359,10 +340,16 @@ const DashboardAnalytics = ({
 					<InteractiveChartSection
 						transactions={transactions}
 						assets={portfolio.assets.filter((a) => a.category !== "CASH")}
+						snapshots={
+							fullSnapshots && fullSnapshots.length > 0
+								? fullSnapshots
+								: realSnapshots
+						}
 					/>
 				</SectionLayout>
 			</div>
-			{/* 5. SEKCJA: TABELA AKTYWÓW */}
+
+			{/* 6. ASSET LEDGER TABLE SECTION */}
 			<div id="section-ledger" className="scroll-mt-20">
 				<SectionLayout
 					title="Szczegółowy Rejestr Aktywów"

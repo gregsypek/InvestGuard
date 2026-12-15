@@ -29,7 +29,13 @@ export function InteractiveChartSection({
 }: Props) {
 	const availableCategories = useMemo(() => {
 		if (!assets || assets.length === 0) return [];
-		return Array.from(new Set(assets.map((a) => a.category)));
+		return Array.from(
+			new Set(
+				assets
+					.map((a) => a.category)
+					.filter((category) => Boolean(category) && category !== "CASH"),
+			),
+		);
 	}, [assets]);
 
 	const [selectedCats, setSelectedCats] =

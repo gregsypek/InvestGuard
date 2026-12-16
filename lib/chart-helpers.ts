@@ -117,13 +117,6 @@ export const prepareChartAnalytics = (
 			new Date(a.executedAt).getTime() - new Date(b.executedAt).getTime(),
 	);
 
-	const hasExplicitCashLedger = sortedTx.some((t) => {
-		const txType = String(t.type).toUpperCase();
-		return (
-			t.category === "CASH" || txType === "DEPOSIT" || txType === "WITHDRAWAL"
-		);
-	});
-
 	const monthlyMap: Record<
 		number,
 		{
@@ -189,8 +182,11 @@ export const prepareChartAnalytics = (
 				0,
 				bucket.sameMonthCashDeposits - val,
 			);
+		} else if (txType === "INTEREST") {
+			// Internal dividends/interest can fund same-month purchases without counting as external deposits
+			bucket.sameMonthCashDeposits += val;
 		} else if (!isCashRow && txType === "SELL") {
-			// Offset only purchases within the same calendar month (SELL -> BUY rotation)
+			// Offset purchases within the same calendar month (SELL -> BUY rotation)
 			bucket.sameMonthSalesPool += val;
 		} else if (!isCashRow && txType === "BUY") {
 			bucket.purchases += val;
@@ -206,7 +202,7 @@ export const prepareChartAnalytics = (
 				return;
 			}
 
-			// 2. Retail Treasury bonds (PKO BP) bought directly from bank account are always direct external inflows
+			// 2. Retail Treasury bonds (PKO BP) bought directly from bank account are direct external inflows
 			if (t.category === "BONDS") {
 				bucket.deposits += val;
 				return;
@@ -236,14 +232,16 @@ export const prepareChartAnalytics = (
 		(a, b) => a.sortKey - b.sortKey,
 	);
 
-	// Without a CASH ledger, unspent same-month SELL proceeds count as withdrawn capital
-	if (!hasExplicitCashLedger) {
-		sortedBuckets.forEach((bucket) => {
-			if (bucket.sameMonthSalesPool > 0.01) {
-				bucket.withdrawals += bucket.sameMonthSalesPool;
-			}
-		});
-	}
+	// Reconcile unspent same-month SELL proceeds as outflows (avoiding double-counting explicit CASH withdrawals)
+	sortedBuckets.forEach((bucket) => {
+		const unrecordedSalesOutflow = Math.max(
+			0,
+			bucket.sameMonthSalesPool - bucket.withdrawals,
+		);
+		if (unrecordedSalesOutflow > 0.01) {
+			bucket.withdrawals += unrecordedSalesOutflow;
+		}
+	});
 
 	const netFlows = sortedBuckets.map((b) => b.deposits - b.withdrawals);
 	const totalNetCapital = Math.max(

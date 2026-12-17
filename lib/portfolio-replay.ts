@@ -190,13 +190,58 @@ async function runRebuildPortfolioHistory(
 		currencyRows.map((r) => [r.symbol, r.currency]),
 	);
 
-	// Sort transactions within each day: DEPOSIT/WITHDRAWAL -> INTEREST -> SELL -> BUY -> UPDATE
-	const typePriority: Record<string, number> = {
-		DEPOSIT: 1,
-		INTEREST: 2,
-		SELL: 3,
-		BUY: 4,
-		UPDATE: 5,
+	// Unified classifier shared by same-day ordering and ledger replay
+	const classifyTx = (tx: (typeof transactions)[number]) => {
+		const txType = String(tx.type).toUpperCase();
+		const isCashRow = tx.category === "CASH" || tx.ticker === "CASH";
+		const rationaleStr = (tx as { rationale?: string | null }).rationale ?? "";
+		const commentStr = tx.comment ?? "";
+		const commentLower = commentStr.toLowerCase();
+
+		const isPlannerCashTransfer =
+			isCashRow &&
+			txType === "SELL" &&
+			(rationaleStr.startsWith("Transfer środków na:") ||
+				commentStr.startsWith("Transfer środków na:"));
+
+		const isWithdrawal =
+			txType === "WITHDRAWAL" ||
+			(isCashRow && txType === "SELL" && !isPlannerCashTransfer) ||
+			(isCashRow && txType === "BUY" && tx.executedValue < 0) ||
+			(tx.executedValue < 0 &&
+				(txType === "DEPOSIT" ||
+					commentLower.includes("withdraw") ||
+					commentLower.includes("wypłat")));
+
+		const isDeposit =
+			(txType === "DEPOSIT" && !isWithdrawal) ||
+			(isCashRow && txType === "BUY" && tx.executedValue >= 0);
+
+		return {
+			txType,
+			isCashRow,
+			isPlannerCashTransfer,
+			isWithdrawal,
+			isDeposit,
+		};
+	};
+
+	// Same-day order: DEPOSIT/CASH BUY -> INTEREST -> asset SELL -> asset BUY -> planner transfer -> WITHDRAWAL/CASH SELL -> UPDATE
+	const getTxPriority = (tx: (typeof transactions)[number]): number => {
+		const {
+			txType,
+			isCashRow,
+			isPlannerCashTransfer,
+			isWithdrawal,
+			isDeposit,
+		} = classifyTx(tx);
+		if (isDeposit) return 1;
+		if (txType === "INTEREST") return 2;
+		if (!isCashRow && txType === "SELL") return 3;
+		if (!isCashRow && txType === "BUY") return 4;
+		if (isPlannerCashTransfer) return 4.5;
+		if (isWithdrawal) return 5;
+		return 6;
 	};
 
 	const txByDate = new Map<string, typeof transactions>();
@@ -207,9 +252,7 @@ async function runRebuildPortfolioHistory(
 		txByDate.set(dStr, list);
 	}
 	for (const list of txByDate.values()) {
-		list.sort(
-			(a, b) => (typePriority[a.type] ?? 9) - (typePriority[b.type] ?? 9),
-		);
+		list.sort((a, b) => getTxPriority(a) - getTxPriority(b));
 	}
 
 	const calendarDays = generateCalendarDates(startDateStr, todayStr);
@@ -230,21 +273,21 @@ async function runRebuildPortfolioHistory(
 
 		for (const tx of dayTxs) {
 			const absVal = Math.abs(tx.executedValue);
-			const isWithdrawal =
-				tx.executedValue < 0 &&
-				(tx.type === "DEPOSIT" ||
-					(tx.comment || "").toLowerCase().includes("withdraw") ||
-					(tx.comment || "").toLowerCase().includes("wypłat"));
+			const { txType, isPlannerCashTransfer, isWithdrawal, isDeposit } =
+				classifyTx(tx);
 
-			if (tx.type === "DEPOSIT" && !isWithdrawal) {
+			// Skip internal CASH deduction created by the planner; the paired BUY consumes cashPln directly
+			if (isPlannerCashTransfer) continue;
+
+			if (isDeposit) {
 				cashPln += absVal;
 				netInvestedPln += absVal;
 				externalCashFlowPln += absVal;
 			} else if (isWithdrawal) {
-				cashPln -= absVal;
+				cashPln = Math.max(0, cashPln - absVal);
 				netInvestedPln = Math.max(0, netInvestedPln - absVal);
 				externalCashFlowPln -= absVal;
-			} else if (tx.type === "BUY") {
+			} else if (txType === "BUY") {
 				const availableCash = Math.max(0, cashPln);
 				const usedCash = Math.min(availableCash, absVal);
 				const directContribution = absVal - usedCash;
@@ -306,7 +349,7 @@ async function runRebuildPortfolioHistory(
 					// Preserve cost basis for custom/manual assets without a market ticker
 					untickeredAssetsPln += absVal;
 				}
-			} else if (tx.type === "SELL") {
+			} else if (txType === "SELL") {
 				if (tracksCash) {
 					cashPln += absVal;
 				} else {
@@ -352,7 +395,7 @@ async function runRebuildPortfolioHistory(
 						netInvestedPln = Math.max(0, netInvestedPln - absVal);
 					}
 				}
-			} else if (tx.type === "INTEREST") {
+			} else if (txType === "INTEREST") {
 				if (tracksCash) {
 					cashPln += tx.executedValue;
 				}

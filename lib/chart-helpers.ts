@@ -6,6 +6,7 @@ export interface AreaChartPoint {
 	wkład: number;
 	wycena: number;
 	stopaZwrotu: number;
+	sortKey?: number;
 }
 
 export interface BarChartPoint {
@@ -13,6 +14,7 @@ export interface BarChartPoint {
 	deposits: number;
 	withdrawals: number;
 	purchases: number;
+	sortKey?: number;
 }
 
 export interface SnapshotAnalyticsInput {
@@ -22,6 +24,127 @@ export interface SnapshotAnalyticsInput {
 	twrIndex?: number | null;
 	isSimulated?: boolean;
 }
+
+export interface PortfolioSnapshotRecord extends SnapshotAnalyticsInput {
+	portfolioId: string;
+	externalCashFlow?: number | null;
+	dailyProfit?: number | null;
+	dailyTwrReturn?: number | null;
+}
+
+/**
+ * EN: Aggregates per-portfolio PortfolioSnapshot records into a single combined daily TWR series
+ * PL: Agreguje snapshoty wielu portfeli w jedną dzienną serię wyceny, wkładu i ważonego TWR
+ */
+export const aggregatePortfolioSnapshots = (
+	snapshots: PortfolioSnapshotRecord[],
+): SnapshotAnalyticsInput[] => {
+	if (!Array.isArray(snapshots) || snapshots.length === 0) return [];
+
+	const realSnapshots = snapshots.filter((s) => !s.isSimulated);
+	const source = realSnapshots.length > 0 ? realSnapshots : snapshots;
+
+	const sorted = [...source].sort(
+		(a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+	);
+
+	// Group snapshots by local calendar day (YYYY-MM-DD)
+	const byDate = new Map<
+		string,
+		{ date: Date; rows: Map<string, PortfolioSnapshotRecord> }
+	>();
+
+	sorted.forEach((snap) => {
+		const d = new Date(snap.date);
+		const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+		let bucket = byDate.get(dateKey);
+		if (!bucket) {
+			bucket = { date: d, rows: new Map<string, PortfolioSnapshotRecord>() };
+			byDate.set(dateKey, bucket);
+		}
+		bucket.date = d;
+		bucket.rows.set(snap.portfolioId, snap);
+	});
+
+	const dateKeys = Array.from(byDate.keys()).sort();
+	const lastState = new Map<string, PortfolioSnapshotRecord>();
+	let combinedTwrIndex = 1.0;
+
+	return dateKeys.map((dateKey, idx) => {
+		const bucket = byDate.get(dateKey)!;
+		let dayProfit = 0;
+		let dayBase = 0;
+
+		// Portfolios without a snapshot today carry forward their prior valuation with zero profit
+		lastState.forEach((prev, portfolioId) => {
+			if (!bucket.rows.has(portfolioId)) {
+				dayBase += Number(prev.totalValue) || 0;
+			}
+		});
+
+		bucket.rows.forEach((snap, portfolioId) => {
+			const isNew = !lastState.has(portfolioId);
+			const prevVal = isNew
+				? 0
+				: Number(lastState.get(portfolioId)?.totalValue) || 0;
+			const currentVal = Number(snap.totalValue) || 0;
+			const cashFlow = Number(snap.externalCashFlow) || 0;
+
+			if (
+				typeof snap.dailyProfit === "number" &&
+				Number.isFinite(snap.dailyProfit)
+			) {
+				const profit = snap.dailyProfit;
+				// Exclude a brand-new portfolio funded today with 0 profit so it does not dilute existing portfolios
+				if (!(isNew && Math.abs(profit) < 0.01)) {
+					let base = currentVal - profit;
+					if (base <= 0 && prevVal > 0) base = prevVal;
+					dayProfit += profit;
+					dayBase += Math.max(0, base);
+				}
+			} else if (!isNew) {
+				const profit = currentVal - prevVal - cashFlow;
+				const base = prevVal + Math.max(0, cashFlow);
+				dayProfit += profit;
+				dayBase += Math.max(0, base);
+			}
+
+			lastState.set(portfolioId, snap);
+		});
+
+		let totalValue = 0;
+		let investedValue = 0;
+		lastState.forEach((snap) => {
+			totalValue += Number(snap.totalValue) || 0;
+			investedValue += Number(snap.investedValue) || 0;
+		});
+
+		if (idx === 0) {
+			if (bucket.rows.size === 1) {
+				const onlySnap = Array.from(bucket.rows.values())[0];
+				combinedTwrIndex =
+					typeof onlySnap.twrIndex === "number" &&
+					Number.isFinite(onlySnap.twrIndex)
+						? onlySnap.twrIndex
+						: 1.0;
+			} else {
+				combinedTwrIndex = 1.0;
+			}
+		} else if (dayBase > 0.01) {
+			const dailyReturn = dayProfit / dayBase;
+			if (dailyReturn > -0.95 && dailyReturn < 5.0) {
+				combinedTwrIndex *= 1 + dailyReturn;
+			}
+		}
+
+		return {
+			date: bucket.date,
+			totalValue,
+			investedValue,
+			twrIndex: combinedTwrIndex,
+		};
+	});
+};
 
 /**
  * EN: Builds monthly capital growth and true compounded TWR (%) from PortfolioSnapshot records
@@ -59,7 +182,7 @@ export const prepareSnapshotAreaAnalytics = (
 		(a, b) => a.sortKey - b.sortKey,
 	);
 
-	return buckets.map(({ label, snap }) => {
+	return buckets.map(({ label, sortKey, snap }) => {
 		const twrIdx =
 			typeof snap.twrIndex === "number" && Number.isFinite(snap.twrIndex)
 				? snap.twrIndex
@@ -71,6 +194,189 @@ export const prepareSnapshotAreaAnalytics = (
 			wkład: Math.round(Number(snap.investedValue) || 0),
 			wycena: Math.round(Number(snap.totalValue) || 0),
 			stopaZwrotu: Number(twrPct.toFixed(2)),
+			sortKey,
+		};
+	});
+};
+
+/**
+ * EN: Builds a continuous monthly cash balance series from cash-flow bar points (no TWR calculation)
+ * PL: Buduje ciągłą miesięczną serię salda gotówki na podstawie przepływów (bez kalkulacji TWR)
+ */
+export const prepareCashBalanceAnalytics = (
+	barPoints: BarChartPoint[],
+): AreaChartPoint[] => {
+	if (!Array.isArray(barPoints) || barPoints.length === 0) return [];
+
+	const hasSortKeys = barPoints.every(
+		(pt) => typeof pt.sortKey === "number" && Number.isFinite(pt.sortKey),
+	);
+
+	// Fallback if sortKey is missing on incoming bar points
+	if (!hasSortKeys) {
+		let runningBalance = 0;
+		return barPoints.map((pt) => {
+			runningBalance = Math.max(
+				0,
+				runningBalance + pt.deposits - pt.withdrawals,
+			);
+			return {
+				name: pt.month,
+				wkład: Math.round(runningBalance),
+				wycena: Math.round(runningBalance),
+				stopaZwrotu: 0,
+			};
+		});
+	}
+
+	const netByMonth = new Map<number, number>();
+	let minKey = Infinity;
+	let maxKey = -Infinity;
+
+	barPoints.forEach((pt) => {
+		const key = pt.sortKey as number;
+		netByMonth.set(
+			key,
+			(netByMonth.get(key) ?? 0) + pt.deposits - pt.withdrawals,
+		);
+		if (key < minKey) minKey = key;
+		if (key > maxKey) maxKey = key;
+	});
+
+	let year = Math.floor(minKey / 100);
+	let month = minKey % 100;
+	const endYear = Math.floor(maxKey / 100);
+	const endMonth = maxKey % 100;
+
+	let balance = 0;
+	const points: AreaChartPoint[] = [];
+
+	while (year < endYear || (year === endYear && month <= endMonth)) {
+		const currentKey = year * 100 + month;
+		const netFlow = netByMonth.get(currentKey) ?? 0;
+		balance = Math.max(0, balance + netFlow);
+
+		const label = new Date(year, month, 1).toLocaleDateString("pl-PL", {
+			month: "2-digit",
+			year: "2-digit",
+		});
+
+		points.push({
+			name: label,
+			wkład: Math.round(balance),
+			wycena: Math.round(balance),
+			stopaZwrotu: 0,
+			sortKey: currentKey,
+		});
+
+		month += 1;
+		if (month > 11) {
+			month = 0;
+			year += 1;
+		}
+	}
+
+	return points;
+};
+/**
+ * EN: Sums monthly bar cash flows computed independently per portfolio
+ * PL: Sumuje miesięczne przepływy wyliczone niezależnie dla każdego portfela
+ */
+export const mergePortfolioBarPoints = (
+	groups: BarChartPoint[][],
+): BarChartPoint[] => {
+	if (!Array.isArray(groups) || groups.length === 0) return [];
+	if (groups.length === 1) return groups[0];
+
+	const merged = new Map<
+		number,
+		{
+			month: string;
+			sortKey: number;
+			deposits: number;
+			withdrawals: number;
+			purchases: number;
+		}
+	>();
+
+	groups.forEach((pts) => {
+		pts.forEach((pt) => {
+			if (typeof pt.sortKey !== "number") return;
+			const existing = merged.get(pt.sortKey);
+			if (existing) {
+				existing.deposits += pt.deposits;
+				existing.withdrawals += pt.withdrawals;
+				existing.purchases += pt.purchases;
+			} else {
+				merged.set(pt.sortKey, {
+					month: pt.month,
+					sortKey: pt.sortKey,
+					deposits: pt.deposits,
+					withdrawals: pt.withdrawals,
+					purchases: pt.purchases,
+				});
+			}
+		});
+	});
+
+	return Array.from(merged.values())
+		.sort((a, b) => a.sortKey - b.sortKey)
+		.map(({ sortKey, month, deposits, withdrawals, purchases }) => ({
+			sortKey,
+			month,
+			deposits: Math.round(deposits),
+			withdrawals: Math.round(withdrawals),
+			purchases: Math.round(purchases),
+		}));
+};
+
+/**
+ * EN: Merges per-portfolio area chart fallback series while carrying forward prior months
+ * PL: Łączy zapasowe serie wzrostu wielu portfeli z przeniesieniem ostatnich wartości
+ */
+export const mergePortfolioAreaPoints = (
+	groups: AreaChartPoint[][],
+): AreaChartPoint[] => {
+	if (!Array.isArray(groups) || groups.length === 0) return [];
+	if (groups.length === 1) return groups[0];
+
+	const monthMeta = new Map<number, string>();
+	const groupMaps = groups.map((pts) => {
+		const map = new Map<number, AreaChartPoint>();
+		pts.forEach((pt) => {
+			if (typeof pt.sortKey !== "number") return;
+			monthMeta.set(pt.sortKey, pt.name);
+			map.set(pt.sortKey, pt);
+		});
+		return map;
+	});
+
+	const sortedKeys = Array.from(monthMeta.keys()).sort((a, b) => a - b);
+	const lastPoints = new Array<AreaChartPoint | null>(groups.length).fill(null);
+
+	return sortedKeys.map((sortKey) => {
+		let totalWklad = 0;
+		let totalWycena = 0;
+
+		groupMaps.forEach((map, idx) => {
+			const current = map.get(sortKey);
+			if (current) lastPoints[idx] = current;
+			const active = lastPoints[idx];
+			if (active) {
+				totalWklad += active.wkład;
+				totalWycena += active.wycena;
+			}
+		});
+
+		const returnPct =
+			totalWklad > 0 ? ((totalWycena - totalWklad) / totalWklad) * 100 : 0;
+
+		return {
+			name: monthMeta.get(sortKey) || "",
+			wkład: Math.round(totalWklad),
+			wycena: Math.round(totalWycena),
+			stopaZwrotu: Number(returnPct.toFixed(2)),
+			sortKey,
 		};
 	});
 };
@@ -243,6 +549,28 @@ export const prepareChartAnalytics = (
 		}
 	});
 
+	// Temporary debug: inspect August transactions and final computed bucket totals
+	if (process.env.NODE_ENV === "development") {
+		const augustRows = sortedTx
+			.filter((t) => new Date(t.executedAt).getMonth() === 7)
+			.map((t) => ({
+				date: new Date(t.executedAt).toISOString(),
+				type: String(t.type),
+				category: t.category,
+				value: Number(t.executedValue),
+				rationale: t.rationale ?? "",
+			}));
+
+		if (augustRows.length > 0) {
+			console.group("[chart-helpers] August transactions");
+			console.table(augustRows);
+			console.log(
+				"Computed August buckets:",
+				sortedBuckets.filter((b) => b.sortKey % 100 === 7),
+			);
+			console.groupEnd();
+		}
+	}
 	const netFlows = sortedBuckets.map((b) => b.deposits - b.withdrawals);
 	const totalNetCapital = Math.max(
 		0,
@@ -278,6 +606,7 @@ export const prepareChartAnalytics = (
 			wkład: Math.round(cumulative),
 			wycena: Math.round(runningValue),
 			stopaZwrotu: Number(twrPct.toFixed(2)),
+			sortKey: bucket.sortKey,
 		};
 	});
 
@@ -286,6 +615,7 @@ export const prepareChartAnalytics = (
 		deposits: Math.round(bucket.deposits),
 		withdrawals: Math.round(bucket.withdrawals),
 		purchases: Math.round(bucket.purchases),
+		sortKey: bucket.sortKey,
 	}));
 
 	return { areaPoints, barPoints };

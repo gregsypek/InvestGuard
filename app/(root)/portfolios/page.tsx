@@ -74,6 +74,26 @@ export default async function PortfoliosPage({ searchParams }: Props) {
 	const { simulatedSnapshots, realSnapshots, oldestRealSnapshotDate } =
 		await getPortfolioSnapshotsHistory(portfolios, historySearchParams, userId);
 
+	// Fetch full snapshot history across all user portfolios (independent of ?range= filter)
+	const portfolioIds = portfolios.map((p) => p.id);
+	const fullSnapshots =
+		portfolioIds.length > 0
+			? await db.portfolioSnapshot.findMany({
+					where: { portfolioId: { in: portfolioIds } },
+					orderBy: { date: "asc" },
+					select: {
+						portfolioId: true,
+						date: true,
+						totalValue: true,
+						investedValue: true,
+						externalCashFlow: true,
+						dailyProfit: true,
+						dailyTwrReturn: true,
+						twrIndex: true,
+					},
+				})
+			: [];
+
 	return (
 		<div className="space-y-10">
 			<PortfoliosClientView
@@ -90,6 +110,7 @@ export default async function PortfoliosPage({ searchParams }: Props) {
 				}}
 				defaultPortfolioId={user?.defaultPortfolioId}
 				fromOverview={isFromOverview}
+				fullSnapshots={fullSnapshots}
 			/>
 		</div>
 	);

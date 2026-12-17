@@ -10,22 +10,29 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
+import { Info, TrendingUp, Wallet2 } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 
 import { AlphaPoint } from "../InteractiveChartSection";
 import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
-import { TrendingUp } from "lucide-react";
 import { useChartContext } from "../providers/ChartProvider";
 import { useState } from "react";
 
-export function AlphaChart({ data }: { data: AlphaPoint[] }) {
+interface AlphaChartProps {
+	data: AlphaPoint[];
+	isCashOnly?: boolean;
+}
+
+export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 	const [mode, setMode] = useState<"VALUE" | "RETURN">("VALUE");
+	const [isHelpOpen, setIsHelpOpen] = useState(false);
 
+	// Keep all monthly points in cash-only mode so flat balances remain visible
 	const cleanData =
-		data && data.length > 1
+		!isCashOnly && data && data.length > 1
 			? data.filter((point, i, arr) => {
 					if (i === arr.length - 1) {
 						const prev = arr[i - 1];
@@ -41,6 +48,8 @@ export function AlphaChart({ data }: { data: AlphaPoint[] }) {
 
 	if (!cleanData || cleanData.length === 0) return null;
 
+	const effectiveMode = isCashOnly ? "VALUE" : mode;
+
 	const chartData = cleanData.map((d) => ({
 		...d,
 		wkładConverted: convertPLN(d.wkład),
@@ -48,53 +57,121 @@ export function AlphaChart({ data }: { data: AlphaPoint[] }) {
 	}));
 
 	const latestPoint = chartData[chartData.length - 1];
+	const latestBalance = latestPoint?.wycenaConverted ?? 0;
 	const latestTwr = latestPoint?.stopaZwrotu ?? 0;
 	const latestProfit =
 		(latestPoint?.wycenaConverted ?? 0) - (latestPoint?.wkładConverted ?? 0);
 	const isPositive = latestTwr >= 0;
 
-	const topControls = (
+	const topControls = isCashOnly ? undefined : (
 		<div className="flex items-center gap-1.5">
 			<FilterBadge
 				id="VALUE"
 				label={`Wartość (${currencySymbol})`}
-				isSelected={mode === "VALUE"}
+				isSelected={effectiveMode === "VALUE"}
 				onToggle={() => setMode("VALUE")}
 			/>
 			<FilterBadge
 				id="RETURN"
 				label="Stopa zwrotu (TWR %)"
-				isSelected={mode === "RETURN"}
+				isSelected={effectiveMode === "RETURN"}
 				onToggle={() => setMode("RETURN")}
 			/>
 		</div>
 	);
 
 	const headerBadge = (
-		<div className="flex items-center gap-2">
+		<div className="relative flex flex-wrap items-center justify-between gap-2">
+			{isCashOnly ? (
+				<div className="inline-flex items-center gap-1.5 rounded-full border border-t-border bg-t-bg-base/60 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-t-text-primary">
+					<span className="text-t-text-tertiary font-medium">
+						Saldo gotówki:
+					</span>
+					<span>
+						{formatCurrency(latestBalance, 0)} {currencySymbol}
+					</span>
+				</div>
+			) : (
+				<div
+					className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+						isPositive
+							? "bg-emerald-500/10 border-emerald-500/20 text-emerald-500"
+							: "bg-rose-500/10 border-rose-500/20 text-rose-500"
+					}`}
+				>
+					<span className="text-t-text-tertiary font-medium">TWR:</span>
+					<span>
+						{isPositive ? "+" : ""}
+						{latestTwr.toFixed(2)}%
+					</span>
+					<span className="text-[10px] opacity-80">
+						({latestProfit >= 0 ? "+" : ""}
+						{formatCurrency(latestProfit, 0)} {currencySymbol})
+					</span>
+				</div>
+			)}
+
+			{/* Interactive legend & chart reading guide */}
 			<div
-				className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
-					isPositive
-						? "bg-emerald-500/10 border-emerald-500/20 text-emerald-500"
-						: "bg-rose-500/10 border-rose-500/20 text-rose-500"
-				}`}
+				className="relative"
+				onMouseEnter={() => setIsHelpOpen(true)}
+				onMouseLeave={() => setIsHelpOpen(false)}
 			>
-				<span className="text-t-text-tertiary font-medium">TWR:</span>
-				<span>
-					{isPositive ? "+" : ""}
-					{latestTwr.toFixed(2)}%
-				</span>
-				<span className="text-[10px] opacity-80">
-					({latestProfit >= 0 ? "+" : ""}
-					{formatCurrency(latestProfit, 0)} {currencySymbol})
-				</span>
+				<button
+					type="button"
+					onClick={() => setIsHelpOpen((prev) => !prev)}
+					className="inline-flex items-center gap-1 rounded-full border border-t-border bg-t-bg-base/60 px-2 py-0.5 text-[10px] font-bold text-t-text-tertiary hover:text-t-text-primary hover:border-t-border-subtle transition-colors cursor-pointer"
+					aria-label="Jak czytać ten wykres?"
+				>
+					<Info className="w-3 h-3" />
+					<span>Jak czytać?</span>
+				</button>
+
+				{isHelpOpen && (
+					<div className="absolute right-0 top-full mt-2 w-72 sm:w-80 p-3.5 bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl shadow-2xl z-[1000] text-left space-y-2">
+						<p className="text-[11px] font-bold text-t-text-primary border-b border-t-border pb-1.5">
+							{isCashOnly
+								? "Jak czytać saldo gotówki?"
+								: "Jak czytać wykres wzrostu?"}
+						</p>
+						{isCashOnly ? (
+							<p className="text-[10px] text-t-text-secondary leading-relaxed">
+								Ten portfel zawiera wyłącznie gotówkę, dlatego wskaźnik TWR jest
+								ukryty. Wykres schodkowy prezentuje skumulowane saldo na koniec
+								każdego miesiąca (wpłaty minus wypłaty).
+							</p>
+						) : (
+							<ul className="space-y-1.5 text-[10px] text-t-text-secondary leading-relaxed">
+								<li>
+									<strong className="text-t-text-primary">
+										Wkład netto vs Wycena:
+									</strong>{" "}
+									Przerywana linia pokazuje kapitał własny (wpłaty minus
+									wypłaty), a ciągła linia bieżącą wartość rynkową aktywów.
+								</li>
+								<li>
+									<strong className="text-emerald-500">
+										Stopa zwrotu (TWR %):
+									</strong>{" "}
+									Mierzy czystą skuteczność portfela niezależnie od wielkości i
+									momentu Twoich dopłat (zgodnie ze standardem).
+								</li>
+							</ul>
+						)}
+					</div>
+				)}
 			</div>
 		</div>
 	);
 
 	const footerLegend = (
 		<div className="flex flex-wrap items-center gap-4 text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
-			{mode === "VALUE" ? (
+			{isCashOnly ? (
+				<div className="flex items-center gap-1.5">
+					<span className="w-2.5 h-2.5 rounded-full bg-[var(--theme-primary)] inline-block" />
+					<span>Saldo gotówki</span>
+				</div>
+			) : effectiveMode === "VALUE" ? (
 				<>
 					<div className="flex items-center gap-1.5">
 						<span className="w-3 h-0.5 border-t-2 border-dashed border-slate-400 inline-block" />
@@ -116,13 +193,15 @@ export function AlphaChart({ data }: { data: AlphaPoint[] }) {
 
 	return (
 		<ChartCardLayout
-			title="Wzrost Kapitału"
+			title={isCashOnly ? "Saldo Gotówki" : "Wzrost Kapitału"}
 			subtitle={
-				mode === "VALUE"
-					? `Skumulowany wkład vs wycena w ${currencySymbol}`
-					: "Skumulowana stopa zwrotu ważona czasem (TWR %)"
+				isCashOnly
+					? `Historia salda gotówkowego w ${currencySymbol}`
+					: effectiveMode === "VALUE"
+						? `Skumulowany wkład vs wycena w ${currencySymbol}`
+						: "Skumulowana stopa zwrotu ważona czasem (TWR %)"
 			}
-			icon={TrendingUp}
+			icon={isCashOnly ? Wallet2 : TrendingUp}
 			controls={topControls}
 			headerExtra={headerBadge}
 			footer={footerLegend}
@@ -173,7 +252,7 @@ export function AlphaChart({ data }: { data: AlphaPoint[] }) {
 							tickLine={false}
 							axisLine={false}
 							tickFormatter={(v: number) =>
-								mode === "RETURN"
+								effectiveMode === "RETURN"
 									? `${v > 0 ? "+" : ""}${v.toFixed(1)}%`
 									: Math.abs(v) >= 1000
 										? `${(v / 1000).toFixed(0)}k`
@@ -182,7 +261,7 @@ export function AlphaChart({ data }: { data: AlphaPoint[] }) {
 							tick={{ fill: "#94a3b8" }}
 						/>
 
-						{mode === "RETURN" && (
+						{effectiveMode === "RETURN" && (
 							<ReferenceLine
 								y={0}
 								stroke="var(--t-border)"
@@ -207,7 +286,15 @@ export function AlphaChart({ data }: { data: AlphaPoint[] }) {
 										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary border-b border-t-border pb-1">
 											Okres: {label}
 										</p>
-										{mode === "VALUE" ? (
+										{isCashOnly ? (
+											<div className="flex justify-between gap-4">
+												<span className="text-t-text-secondary">Saldo:</span>
+												<span className="font-bold text-[var(--theme-primary)]">
+													{formatCurrency(point.wycenaConverted)}{" "}
+													{currencySymbol}
+												</span>
+											</div>
+										) : effectiveMode === "VALUE" ? (
 											<>
 												<div className="flex justify-between gap-4">
 													<span className="text-t-text-secondary">Wkład:</span>
@@ -268,7 +355,18 @@ export function AlphaChart({ data }: { data: AlphaPoint[] }) {
 							}}
 						/>
 
-						{mode === "VALUE" ? (
+						{isCashOnly ? (
+							<Area
+								type="stepAfter"
+								dataKey="wycenaConverted"
+								name="Saldo gotówki"
+								stroke="var(--theme-primary)"
+								fill="url(#colorWycena)"
+								strokeWidth={3}
+								isAnimationActive={false}
+								dot={{ r: 3, fill: "var(--theme-primary)", strokeWidth: 0 }}
+							/>
+						) : effectiveMode === "VALUE" ? (
 							<>
 								<Area
 									type="monotone"

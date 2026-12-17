@@ -11,6 +11,10 @@ import {
 	TrendingUp,
 	WalletCards,
 } from "lucide-react";
+import {
+	PortfolioSnapshotRecord,
+	aggregatePortfolioSnapshots,
+} from "@/lib/chart-helpers";
 import { SectionNavTabs, SectionTab } from "../shared/SectionNavTabs";
 import { useCallback, useMemo, useState } from "react";
 
@@ -32,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { useChartContext } from "../providers/ChartProvider";
 import { usePortfoliosComparison } from "@/hooks/usePortfoliosComparison";
 
+// Add fullSnapshots to Props interface:
 interface Props {
 	portfolios: PortfolioWithAssets[];
 	isDemo?: boolean;
@@ -40,6 +45,7 @@ interface Props {
 	categoryTotals: Record<string, number>;
 	snapshots?: SimulatedSnapshot[];
 	realSnapshots?: SimulatedSnapshot[];
+	fullSnapshots?: PortfolioSnapshotRecord[];
 	oldestRealSnapshotDate?: Date;
 	globalStats?: {
 		totalValue: number;
@@ -57,6 +63,15 @@ const PORTFOLIOS_SECTIONS: SectionTab[] = [
 	{ id: "section-allocation", label: "Alokacja", icon: Globe },
 ];
 
+// Helper placed outside the component to avoid recreating on every render
+const isCashOnlyPortfolio = (portfolio: PortfolioWithAssets): boolean => {
+	const hasNonCashAsset = portfolio.assets.some((a) => a.category !== "CASH");
+	const hasNonCashTx = (portfolio.transactionHistories || []).some(
+		(t) => t.category !== "CASH",
+	);
+	return !hasNonCashAsset && !hasNonCashTx;
+};
+
 export default function PortfoliosClientView({
 	portfolios,
 	portfolioId: initialPortfolioId,
@@ -64,6 +79,7 @@ export default function PortfoliosClientView({
 	defaultPortfolioId,
 	snapshots,
 	realSnapshots = [],
+	fullSnapshots = [],
 	oldestRealSnapshotDate,
 	globalStats,
 	fromOverview = false,
@@ -206,19 +222,46 @@ export default function PortfoliosClientView({
 	}, [tableAssets]);
 
 	// --- LOGIKA: ANALIZA WZROSTU ---
-	const growthAssets = useMemo(() => {
-		return growthPortfolioId === "ALL"
-			? portfolios.flatMap((p) => p.assets)
-			: portfolios.find((p) => p.id === growthPortfolioId)?.assets || [];
+	const growthPortfolios = useMemo(() => {
+		if (growthPortfolioId === "ALL") {
+			// Exclude standalone cash-only portfolios from combined investment cash flows
+			const investmentPortfolios = portfolios.filter(
+				(p) => !isCashOnlyPortfolio(p),
+			);
+			return investmentPortfolios.length > 0
+				? investmentPortfolios
+				: portfolios;
+		}
+		return portfolios.filter((p) => p.id === growthPortfolioId);
 	}, [portfolios, growthPortfolioId]);
+
+	const growthAssets = useMemo(() => {
+		return growthPortfolios.flatMap((p) => p.assets);
+	}, [growthPortfolios]);
 
 	const growthTransactions = useMemo(() => {
-		return growthPortfolioId === "ALL"
-			? portfolios.flatMap((p) => p.transactionHistories || [])
-			: portfolios.find((p) => p.id === growthPortfolioId)
-					?.transactionHistories || [];
-	}, [portfolios, growthPortfolioId]);
+		return growthPortfolios.flatMap((p) => p.transactionHistories || []);
+	}, [growthPortfolios]);
 
+	const growthPortfolioGroups = useMemo(() => {
+		return growthPortfolios.map((p) => ({
+			id: p.id,
+			transactions: p.transactionHistories || [],
+			assets: p.assets.filter((a) => a.category !== "CASH"),
+		}));
+	}, [growthPortfolios]);
+
+	const growthSnapshots = useMemo(() => {
+		if (!Array.isArray(fullSnapshots) || fullSnapshots.length === 0) return [];
+		if (growthPortfolioId === "ALL") {
+			const activeIds = new Set(growthPortfolios.map((p) => p.id));
+			const filteredSnaps = fullSnapshots.filter((s) =>
+				activeIds.has(s.portfolioId),
+			);
+			return aggregatePortfolioSnapshots(filteredSnaps);
+		}
+		return fullSnapshots.filter((s) => s.portfolioId === growthPortfolioId);
+	}, [fullSnapshots, growthPortfolioId, growthPortfolios]);
 	// --- KOMPONENT POMOCNICZY: Minimalistyczny selektor do nagłówków sekcji ---
 	const renderInlinePortfolioSelector = (
 		value: string,
@@ -412,6 +455,8 @@ export default function PortfoliosClientView({
 						<InteractiveChartSection
 							transactions={growthTransactions}
 							assets={growthAssets.filter((a) => a.category !== "CASH")}
+							snapshots={growthSnapshots}
+							portfolioGroups={growthPortfolioGroups}
 						/>
 					</SectionLayout>
 				</div>

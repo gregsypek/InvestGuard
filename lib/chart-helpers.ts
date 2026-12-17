@@ -550,27 +550,27 @@ export const prepareChartAnalytics = (
 	});
 
 	// Temporary debug: inspect August transactions and final computed bucket totals
-	if (process.env.NODE_ENV === "development") {
-		const augustRows = sortedTx
-			.filter((t) => new Date(t.executedAt).getMonth() === 7)
-			.map((t) => ({
-				date: new Date(t.executedAt).toISOString(),
-				type: String(t.type),
-				category: t.category,
-				value: Number(t.executedValue),
-				rationale: t.rationale ?? "",
-			}));
+	// if (process.env.NODE_ENV === "development") {
+	// 	const augustRows = sortedTx
+	// 		.filter((t) => new Date(t.executedAt).getMonth() === 7)
+	// 		.map((t) => ({
+	// 			date: new Date(t.executedAt).toISOString(),
+	// 			type: String(t.type),
+	// 			category: t.category,
+	// 			value: Number(t.executedValue),
+	// 			rationale: t.rationale ?? "",
+	// 		}));
 
-		if (augustRows.length > 0) {
-			console.group("[chart-helpers] August transactions");
-			console.table(augustRows);
-			console.log(
-				"Computed August buckets:",
-				sortedBuckets.filter((b) => b.sortKey % 100 === 7),
-			);
-			console.groupEnd();
-		}
-	}
+	// 	if (augustRows.length > 0) {
+	// 		console.group("[chart-helpers] August transactions");
+	// 		console.table(augustRows);
+	// 		console.log(
+	// 			"Computed August buckets:",
+	// 			sortedBuckets.filter((b) => b.sortKey % 100 === 7),
+	// 		);
+	// 		console.groupEnd();
+	// 	}
+	// }
 	const netFlows = sortedBuckets.map((b) => b.deposits - b.withdrawals);
 	const totalNetCapital = Math.max(
 		0,

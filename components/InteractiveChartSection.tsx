@@ -2,7 +2,11 @@
 
 import {
 	AreaChartPoint,
+	BarChartPoint,
 	SnapshotAnalyticsInput,
+	mergePortfolioAreaPoints,
+	mergePortfolioBarPoints,
+	prepareCashBalanceAnalytics,
 	prepareChartAnalytics,
 	prepareSnapshotAreaAnalytics,
 } from "@/lib/chart-helpers";
@@ -14,10 +18,17 @@ import { CATEGORY_LABELS } from "@/lib/constants";
 import { FilterBadge } from "./shared/FilterBadge";
 import { MonthlyDepositsChart } from "./alpha/MonthlyDepositChart";
 
+export interface PortfolioChartGroup {
+	id: string;
+	transactions: Transaction[];
+	assets: DashboardAsset[];
+}
+
 interface Props {
 	transactions: Transaction[];
 	assets: DashboardAsset[];
 	snapshots?: SnapshotAnalyticsInput[];
+	portfolioGroups?: PortfolioChartGroup[];
 }
 
 export type AlphaPoint = AreaChartPoint;
@@ -26,6 +37,7 @@ export function InteractiveChartSection({
 	transactions = [],
 	assets = [],
 	snapshots = [],
+	portfolioGroups,
 }: Props) {
 	const availableCategories = useMemo(() => {
 		if (!assets || assets.length === 0) return [];
@@ -37,6 +49,17 @@ export function InteractiveChartSection({
 			),
 		);
 	}, [assets]);
+
+	const hasCashTransactions = useMemo(
+		() =>
+			Array.isArray(transactions) &&
+			transactions.some((t) => t.category === "CASH"),
+		[transactions],
+	);
+
+	// Detect a standalone cash-only portfolio (no non-CASH investment assets, but has CASH history)
+	const isCashOnlyView =
+		availableCategories.length === 0 && hasCashTransactions;
 
 	const [selectedCats, setSelectedCats] =
 		useState<string[]>(availableCategories);
@@ -53,16 +76,80 @@ export function InteractiveChartSection({
 		if (
 			!Array.isArray(transactions) ||
 			transactions.length === 0 ||
-			selectedCats.length === 0
+			(!isCashOnlyView && selectedCats.length === 0)
 		) {
 			return { areaPoints: [], barPoints: [] };
 		}
 
-		const filteredTx = allCategoriesSelected
-			? transactions.filter(
-					(t) => selectedCats.includes(t.category) || t.category === "CASH",
-				)
-			: transactions.filter((t) => selectedCats.includes(t.category));
+		// Use real PortfolioSnapshot TWR & valuations for full investment portfolio view
+		const snapshotArea =
+			allCategoriesSelected &&
+			!isCashOnlyView &&
+			Array.isArray(snapshots) &&
+			snapshots.length > 0
+				? prepareSnapshotAreaAnalytics(snapshots)
+				: [];
+
+		// Compute cash flows independently per portfolio so CASH buffers never leak across portfolios
+		if (Array.isArray(portfolioGroups) && portfolioGroups.length > 1) {
+			const areaGroups: AreaChartPoint[][] = [];
+			const barGroups: BarChartPoint[][] = [];
+
+			for (const group of portfolioGroups) {
+				const groupTx = isCashOnlyView
+					? group.transactions.filter((t) => t.category === "CASH")
+					: allCategoriesSelected
+						? group.transactions.filter(
+								(t) =>
+									selectedCats.includes(t.category) || t.category === "CASH",
+							)
+						: group.transactions.filter((t) =>
+								selectedCats.includes(t.category),
+							);
+
+				if (groupTx.length === 0) continue;
+
+				const groupAssets = group.assets.filter((a) =>
+					selectedCats.includes(a.category),
+				);
+				const groupInvested = groupAssets.reduce(
+					(sum, a) => sum + Number(a.investedCapital),
+					0,
+				);
+				const groupValue = groupAssets.reduce(
+					(sum, a) => sum + Number(a.currentValue),
+					0,
+				);
+				const groupRoiFactor =
+					groupInvested > 0 ? groupValue / groupInvested : 1;
+
+				const groupResult = prepareChartAnalytics(groupTx, groupRoiFactor);
+				if (groupResult.areaPoints.length > 0) {
+					areaGroups.push(groupResult.areaPoints);
+				}
+				if (groupResult.barPoints.length > 0) {
+					barGroups.push(groupResult.barPoints);
+				}
+			}
+
+			const mergedBars = mergePortfolioBarPoints(barGroups);
+			return {
+				areaPoints: isCashOnlyView
+					? prepareCashBalanceAnalytics(mergedBars)
+					: snapshotArea.length > 0
+						? snapshotArea
+						: mergePortfolioAreaPoints(areaGroups),
+				barPoints: mergedBars,
+			};
+		}
+
+		const filteredTx = isCashOnlyView
+			? transactions.filter((t) => t.category === "CASH")
+			: allCategoriesSelected
+				? transactions.filter(
+						(t) => selectedCats.includes(t.category) || t.category === "CASH",
+					)
+				: transactions.filter((t) => selectedCats.includes(t.category));
 
 		if (filteredTx.length === 0) return { areaPoints: [], barPoints: [] };
 
@@ -80,21 +167,25 @@ export function InteractiveChartSection({
 		);
 
 		const currentRoiFactor = totalInvoiced > 0 ? totalValue / totalInvoiced : 1;
-
 		const txAnalytics = prepareChartAnalytics(filteredTx, currentRoiFactor);
 
-		// Use real PortfolioSnapshot TWR & valuations when viewing the full portfolio
-		const snapshotArea =
-			allCategoriesSelected && Array.isArray(snapshots) && snapshots.length > 0
-				? prepareSnapshotAreaAnalytics(snapshots)
-				: [];
-
 		return {
-			areaPoints:
-				snapshotArea.length > 0 ? snapshotArea : txAnalytics.areaPoints,
+			areaPoints: isCashOnlyView
+				? prepareCashBalanceAnalytics(txAnalytics.barPoints)
+				: snapshotArea.length > 0
+					? snapshotArea
+					: txAnalytics.areaPoints,
 			barPoints: txAnalytics.barPoints,
 		};
-	}, [transactions, selectedCats, assets, allCategoriesSelected, snapshots]);
+	}, [
+		transactions,
+		selectedCats,
+		assets,
+		allCategoriesSelected,
+		isCashOnlyView,
+		snapshots,
+		portfolioGroups,
+	]);
 
 	const validChartTransactions =
 		transactions?.filter(
@@ -125,29 +216,31 @@ export function InteractiveChartSection({
 
 	return (
 		<div className="space-y-6">
-			{/* Selektor Kategorii */}
-			<div className="flex flex-wrap items-center gap-x-2 gap-y-2 py-1.5 px-1.5 dark:bg-transparent rounded-2xl w-fit">
-				{availableCategories.map((cat) => {
-					const isActive = selectedCats.includes(cat);
-					const label =
-						CATEGORY_LABELS[cat as keyof typeof CATEGORY_LABELS] || cat;
+			{/* Selektor Kategorii (ukryty dla portfela wyłącznie gotówkowego) */}
+			{availableCategories.length > 0 && (
+				<div className="flex flex-wrap items-center gap-x-2 gap-y-2 py-1.5 px-1.5 dark:bg-transparent rounded-2xl w-fit">
+					{availableCategories.map((cat) => {
+						const isActive = selectedCats.includes(cat);
+						const label =
+							CATEGORY_LABELS[cat as keyof typeof CATEGORY_LABELS] || cat;
 
-					return (
-						<FilterBadge
-							key={cat}
-							id={cat}
-							label={label}
-							isSelected={isActive}
-							onToggle={toggleCategory}
-						/>
-					);
-				})}
-			</div>
+						return (
+							<FilterBadge
+								key={cat}
+								id={cat}
+								label={label}
+								isSelected={isActive}
+								onToggle={toggleCategory}
+							/>
+						);
+					})}
+				</div>
+			)}
 
 			{/* KONTENERY WYKRESÓW */}
 			<div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
 				<div className="xl:col-span-2 border border-t-border rounded-xl h-[440px] min-h-[440px] w-full flex flex-col">
-					<AlphaChart data={areaPoints} />
+					<AlphaChart data={areaPoints} isCashOnly={isCashOnlyView} />
 				</div>
 
 				<div className="border border-t-border rounded-xl h-[440px] min-h-[440px] w-full flex flex-col">

@@ -41,7 +41,19 @@ interface MarketDetailChartProps {
 	onClose?: () => void;
 }
 
-const TIME_RANGES = ["1W", "1M", "3M", "YTD", "1Y", "3Y", "5Y", "MAX"];
+const TIME_RANGES = ["1W", "1M", "3M", "YTD", "1Y", "3Y", "5Y", "MAX"] as const;
+type TimeRange = (typeof TIME_RANGES)[number];
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+// Parse date-only strings (YYYY-MM-DD) strictly at UTC midnight
+function parseDateToUtcMs(dateStr: string): number {
+	const trimmed = dateStr.trim();
+	if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+		return Date.parse(`${trimmed}T00:00:00.000Z`);
+	}
+	return Date.parse(trimmed);
+}
 
 export function MarketDetailChart({
 	data,
@@ -49,13 +61,12 @@ export function MarketDetailChart({
 	ticker,
 	color = "#3b82f6",
 	srcCurrency = "USD",
-	onClose,
 }: MarketDetailChartProps) {
 	const { currency, exchangeRates } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 	const [isMobile, setIsMobile] = useState(false);
 
-	const [activeRange, setActiveRange] = useState("1Y");
+	const [activeRange, setActiveRange] = useState<TimeRange>("1Y");
 	const [customBrush, setCustomBrush] = useState<{
 		start: number;
 		end: number;
@@ -68,55 +79,108 @@ export function MarketDetailChart({
 		return () => window.removeEventListener("resize", checkMobile);
 	}, []);
 
-	// 🚀 Sprawdzamy czy mamy wystarczającą historię danych (min. 5 wpisów)
-	const hasEnoughHistory = useMemo(() => {
-		return data && data.length >= 5;
+	// Normalize, validate timestamps, and sort ascending
+	const sortedData = useMemo(() => {
+		if (!Array.isArray(data) || data.length === 0) return [];
+		return data
+			.map((d) => ({
+				...d,
+				ts: parseDateToUtcMs(d.date),
+			}))
+			.filter((d) => Number.isFinite(d.ts))
+			.sort((a, b) => a.ts - b.ts);
 	}, [data]);
+
+	// Check whether we have enough points to enable time-range slicing
+	const hasEnoughHistory = sortedData.length >= 5;
+
+	const historySpanDays = useMemo(() => {
+		if (sortedData.length < 2) return 0;
+		const firstTs = sortedData[0].ts;
+		const lastTs = sortedData[sortedData.length - 1].ts;
+		return Math.max(0, (lastTs - firstTs) / MS_PER_DAY);
+	}, [sortedData]);
+
+	const isRangeAvailable = useMemo(() => {
+		const earliestYear =
+			sortedData.length > 0 ? new Date(sortedData[0].ts).getUTCFullYear() : 0;
+		const latestYear =
+			sortedData.length > 0
+				? new Date(sortedData[sortedData.length - 1].ts).getUTCFullYear()
+				: 0;
+
+		return (range: TimeRange): boolean => {
+			if (!hasEnoughHistory) return range === "MAX";
+			switch (range) {
+				case "1W":
+					return historySpanDays >= 5;
+				case "1M":
+					return historySpanDays >= 25;
+				case "3M":
+					return historySpanDays >= 85;
+				case "YTD":
+					return earliestYear < latestYear;
+				case "1Y":
+					return historySpanDays >= 355;
+				case "3Y":
+					return historySpanDays >= 1065;
+				case "5Y":
+					return historySpanDays >= 1600;
+				case "MAX":
+				default:
+					return true;
+			}
+		};
+	}, [sortedData, hasEnoughHistory, historySpanDays]);
+
+	// Fall back to MAX if the selected range exceeds the available history span
+	const effectiveRange: TimeRange = isRangeAvailable(activeRange)
+		? activeRange
+		: "MAX";
 
 	const startDateFormatted = useMemo(() => {
-		if (!data || data.length === 0) return "";
-		return format(new Date(data[0].date), "dd MMMM yyyy", { locale: pl });
-	}, [data]);
+		if (sortedData.length === 0) return "";
+		return format(new Date(sortedData[0].ts), "dd MMMM yyyy", { locale: pl });
+	}, [sortedData]);
 
 	const filteredData = useMemo(() => {
-		if (!data || data.length === 0) return [];
-		if (!hasEnoughHistory) return data; // Jeśli danych jest mało, nie filtrujemy zakresami
+		if (sortedData.length === 0) return [];
+		if (!hasEnoughHistory || effectiveRange === "MAX") return sortedData;
 
-		const now = new Date();
-		now.setUTCHours(0, 0, 0, 0);
-		let cutoff = new Date(0);
+		// Anchor range cutoffs to the latest available quote date instead of wall-clock today
+		const latestDate = new Date(sortedData[sortedData.length - 1].ts);
+		const cutoff = new Date(latestDate.getTime());
 
-		switch (activeRange) {
+		switch (effectiveRange) {
 			case "1W":
-				cutoff = new Date(now.setDate(now.getDate() - 7));
+				cutoff.setUTCDate(cutoff.getUTCDate() - 7);
 				break;
 			case "1M":
-				cutoff = new Date(now.setMonth(now.getMonth() - 1));
+				cutoff.setUTCMonth(cutoff.getUTCMonth() - 1);
 				break;
 			case "3M":
-				cutoff = new Date(now.setMonth(now.getMonth() - 3));
+				cutoff.setUTCMonth(cutoff.getUTCMonth() - 3);
 				break;
 			case "YTD":
-				cutoff = new Date(now.getFullYear(), 0, 1);
+				cutoff.setTime(Date.UTC(latestDate.getUTCFullYear(), 0, 1));
 				break;
 			case "1Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 1));
+				cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
 				break;
 			case "3Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 3));
+				cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 3);
 				break;
 			case "5Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 5));
-				break;
-			case "MAX":
-			default:
-				cutoff = new Date(0);
+				cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 5);
 				break;
 		}
-		return data.filter((d) => new Date(d.date).getTime() >= cutoff.getTime());
-	}, [data, activeRange, hasEnoughHistory]);
 
-	// Przeliczamy dane na wybraną walutę w UI
+		const cutoffMs = cutoff.getTime();
+		const filtered = sortedData.filter((d) => d.ts >= cutoffMs);
+		return filtered.length >= 2 ? filtered : sortedData.slice(-2);
+	}, [sortedData, effectiveRange, hasEnoughHistory]);
+
+	// Convert prices into the currently selected UI currency
 	const chartDataWithCurrency = useMemo(() => {
 		let rate = 1;
 		const src = srcCurrency.toUpperCase();
@@ -141,31 +205,29 @@ export function MarketDetailChart({
 		}
 
 		return filteredData.map((d) => ({
-			...d,
+			date: d.date,
 			value: d.value * rate,
 		}));
 	}, [filteredData, srcCurrency, currency, exchangeRates]);
 
 	const brush = useMemo(() => {
-		const lastIdx = Math.max(0, (chartDataWithCurrency?.length || 1) - 1);
+		const lastIdx = Math.max(0, chartDataWithCurrency.length - 1);
 		if (!customBrush) return { start: 0, end: lastIdx };
-		return {
-			start: Math.min(Math.max(0, customBrush.start), lastIdx),
-			end: Math.min(Math.max(customBrush.start, customBrush.end), lastIdx),
-		};
-	}, [customBrush, chartDataWithCurrency]);
+		const start = Math.min(Math.max(0, customBrush.start), lastIdx);
+		const end = Math.min(Math.max(start, customBrush.end), lastIdx);
+		return { start, end };
+	}, [customBrush, chartDataWithCurrency.length]);
 
 	const percentChange = useMemo(() => {
-		if (!chartDataWithCurrency || chartDataWithCurrency.length === 0) return 0;
-		const startVal = chartDataWithCurrency[brush.start]?.value || 0;
-		const endVal = chartDataWithCurrency[brush.end]?.value || 0;
+		if (chartDataWithCurrency.length === 0) return 0;
+		const startVal = chartDataWithCurrency[brush.start]?.value ?? 0;
+		const endVal = chartDataWithCurrency[brush.end]?.value ?? 0;
 		if (startVal === 0) return 0;
 		return ((endVal - startVal) / startVal) * 100;
 	}, [chartDataWithCurrency, brush.start, brush.end]);
 
 	const yDomain = useMemo<[number, number]>(() => {
-		if (!chartDataWithCurrency || chartDataWithCurrency.length === 0)
-			return [-5, 5];
+		if (chartDataWithCurrency.length === 0) return [-5, 5];
 		let min = Infinity;
 		let max = -Infinity;
 		for (let i = brush.start; i <= brush.end; i++) {
@@ -181,21 +243,21 @@ export function MarketDetailChart({
 	}, [chartDataWithCurrency, brush.start, brush.end]);
 
 	const pills = useMemo<PillItem[]>(() => {
-		if (!chartDataWithCurrency || chartDataWithCurrency.length === 0) return [];
+		if (chartDataWithCurrency.length === 0) return [];
 		const lastVal =
-			chartDataWithCurrency[brush.end]?.value ||
+			chartDataWithCurrency[brush.end]?.value ??
 			chartDataWithCurrency[chartDataWithCurrency.length - 1]?.value;
 		return [
 			{
 				id: ticker || name,
-				color: color,
+				color,
 				value: lastVal,
 				index: brush.end - brush.start,
 			},
 		];
 	}, [chartDataWithCurrency, brush.start, brush.end, ticker, name, color]);
 
-	if (!data || data.length < 2) {
+	if (sortedData.length < 2) {
 		return (
 			<div className="flex flex-col items-center justify-center p-8 bg-t-bg-panel border border-t-border rounded-2xl shadow-sm my-4">
 				<p className="text-sm font-bold text-t-text-primary mb-1">
@@ -209,21 +271,33 @@ export function MarketDetailChart({
 		);
 	}
 
-	// 🚀 Jeśli brak pełnej historii, w stopce pokazujemy informację zamiast przycisków
 	const footerRanges = hasEnoughHistory ? (
-		TIME_RANGES.map((range) => (
-			<div key={range}>
-				<FilterBadge
-					id={range}
-					label={range}
-					isSelected={activeRange === range}
-					onToggle={() => {
-						setActiveRange(range);
-						setCustomBrush(null);
-					}}
-				/>
-			</div>
-		))
+		<div className="relative z-10 flex flex-wrap items-center gap-1.5">
+			{TIME_RANGES.map((range) => {
+				const enabled = isRangeAvailable(range);
+				return (
+					<div
+						key={range}
+						className={cn(!enabled && "opacity-40 pointer-events-none")}
+						title={
+							enabled
+								? undefined
+								: `Dostępne po zebraniu dłuższej historii (dane od ${startDateFormatted})`
+						}
+					>
+						<FilterBadge
+							id={range}
+							label={range}
+							isSelected={effectiveRange === range}
+							onToggle={() => {
+								setActiveRange(range);
+								setCustomBrush(null);
+							}}
+						/>
+					</div>
+				);
+			})}
+		</div>
 	) : (
 		<span className="text-[10px] font-medium text-t-text-tertiary">
 			Zakres czasowy zablokowany • Zbieranie danych w toku
@@ -232,7 +306,7 @@ export function MarketDetailChart({
 
 	return (
 		<div className="w-full animate-in slide-in-from-top-4 fade-in duration-300 mb-6">
-			<div className="relative h-[400px] sm:h-[500px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl p-2 sm:p-4 shadow-md">
+			<div className="relative h-[400px] sm:h-[500px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl p-2 sm:p-4 shadow-md overflow-hidden">
 				<ChartCardLayout
 					title={name}
 					subtitle={
@@ -263,7 +337,7 @@ export function MarketDetailChart({
 					icon={LineChartIcon}
 					footer={footerRanges}
 				>
-					<div className="w-full flex-1 min-h-0 border-b border-t-border-subtle pb-2 relative h-full">
+					<div className="w-full flex-1 min-h-0 overflow-hidden border-b border-t-border-subtle pb-2 relative">
 						<ResponsiveContainer width="100%" height="100%">
 							<ComposedChart
 								data={chartDataWithCurrency}
@@ -306,9 +380,10 @@ export function MarketDetailChart({
 									}
 									cursor={{ stroke: "var(--t-border-subtle)", strokeWidth: 2 }}
 								/>
-								{/* Pokazujemy pędzel nawigacyjny tylko przy pełnej historii */}
+								{/* Remount Brush whenever ticker, range, or series length changes to clear internal indices */}
 								{hasEnoughHistory && chartDataWithCurrency.length > 1 && (
 									<Brush
+										key={`${ticker || name}-${effectiveRange}-${chartDataWithCurrency.length}`}
 										dataKey="date"
 										height={24}
 										startIndex={brush.start}
@@ -321,10 +396,19 @@ export function MarketDetailChart({
 												Number.isFinite(e.startIndex) &&
 												Number.isFinite(e.endIndex)
 											) {
-												setCustomBrush({
-													start: e.startIndex,
-													end: e.endIndex,
-												});
+												const lastIdx = Math.max(
+													0,
+													chartDataWithCurrency.length - 1,
+												);
+												// Keep customBrush null when brush covers the entire visible range
+												if (e.startIndex <= 0 && e.endIndex >= lastIdx) {
+													setCustomBrush(null);
+												} else {
+													setCustomBrush({
+														start: e.startIndex,
+														end: e.endIndex,
+													});
+												}
 											}
 										}}
 									/>
@@ -341,7 +425,7 @@ export function MarketDetailChart({
 										stroke: "var(--t-bg-panel)",
 										strokeWidth: 2,
 									}}
-									isAnimationActive={true}
+									isAnimationActive={false}
 								/>
 								<EndPills
 									pills={pills}
@@ -356,7 +440,7 @@ export function MarketDetailChart({
 					</div>
 				</ChartCardLayout>
 			</div>
-			{/* Baner informacyjny przy krótkiej historii */}
+
 			{!hasEnoughHistory && (
 				<div className="flex items-center gap-2.5 p-3 mt-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-medium shadow-sm">
 					<Info className="w-4 h-4 shrink-0 text-blue-500" />
@@ -381,10 +465,13 @@ function MarketTooltip({
 }: any) {
 	if (!active || !payload || payload.length === 0) return null;
 	const val = payload[0].value;
+	const labelMs = parseDateToUtcMs(String(label));
 	return (
 		<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-3 shadow-xl min-w-[200px]">
 			<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest mb-2 border-b border-t-border pb-1">
-				{format(new Date(label as string), "dd MMMM yyyy", { locale: pl })}
+				{Number.isFinite(labelMs)
+					? format(new Date(labelMs), "dd MMMM yyyy", { locale: pl })
+					: String(label)}
 			</p>
 			<div className="flex flex-col gap-1 mb-2">
 				<div className="flex justify-between items-center gap-4">

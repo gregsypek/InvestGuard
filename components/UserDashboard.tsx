@@ -42,10 +42,11 @@ import { refreshPortfolioPrices } from "@/lib/actions/refresh-prices";
 import { toast } from "sonner";
 import { useChartContext } from "./providers/ChartProvider";
 
+// Align WIG20 label and currency with the actual EPOL proxy fetched in hourly-prices cron
 const GLOBAL_INDICES_MAP: Record<string, { name: string; currency: string }> = {
 	SP500: { name: "S&P 500", currency: "USD" },
 	NASDAQ: { name: "NASDAQ 100", currency: "USD" },
-	WIG20: { name: "WIG20", currency: "PLN" },
+	WIG20: { name: "Polska (EPOL)", currency: "USD" },
 	DAX: { name: "DAX 40", currency: "EUR" },
 	GOLD: { name: "Złoto (XAU/USD)", currency: "USD" },
 	BTC: { name: "Bitcoin", currency: "USD" },
@@ -633,6 +634,7 @@ export function UserDashboard(props: UserDashboardProps) {
 							{selectedMarketId &&
 								props.userIndices.includes(selectedMarketId) && (
 									<MarketDetailChart
+										key={selectedMarketId}
 										name={
 											GLOBAL_INDICES_MAP[selectedMarketId]?.name ||
 											selectedMarketId

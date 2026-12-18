@@ -50,7 +50,7 @@ const getCachedMarketHistory = unstable_cache(
 
 		return indexQuotesHistory;
 	},
-	["dashboard-market-history-5y-v2"],
+	["dashboard-market-history-5y-v3"],
 	{
 		revalidate: 3600, // 1 hour
 		tags: ["market-history", "indices"],

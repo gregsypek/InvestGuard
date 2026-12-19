@@ -52,6 +52,36 @@ const GLOBAL_INDICES_MAP: Record<string, { name: string; currency: string }> = {
 	BTC: { name: "Bitcoin", currency: "USD" },
 };
 
+const MS_PER_DAY = 86_400_000;
+
+function parseIsoDayUtcMs(dateStr: string): number {
+	const trimmed = dateStr.trim();
+	if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+		return Date.parse(`${trimmed}T00:00:00.000Z`);
+	}
+	return Date.parse(trimmed);
+}
+
+// Derive a human-readable Polish span label from sorted YYYY-MM-DD date keys
+function getHistorySpanLabel(sortedDates: string[]): string | undefined {
+	if (sortedDates.length < 2) return undefined;
+	const firstMs = parseIsoDayUtcMs(sortedDates[0]);
+	const lastMs = parseIsoDayUtcMs(sortedDates[sortedDates.length - 1]);
+	if (!Number.isFinite(firstMs) || !Number.isFinite(lastMs)) return undefined;
+
+	const days = Math.max(0, Math.round((lastMs - firstMs) / MS_PER_DAY));
+	if (days >= 1750) return "5L";
+	if (days >= 1400) return "4L";
+	if (days >= 1050) return "3L";
+	if (days >= 690) return "2L";
+	if (days >= 330) return "1R";
+	if (days >= 165) return "6M";
+	if (days >= 80) return "3M";
+	if (days >= 25) return "1M";
+	if (days >= 5) return "1T";
+	return `${Math.max(1, days)}D`;
+}
+
 const inferCurrencyFromTicker = (ticker?: string | null) => {
 	if (!ticker) return "PLN";
 	const t = ticker.toUpperCase();
@@ -619,9 +649,7 @@ export function UserDashboard(props: UserDashboardProps) {
 													latestDateStr,
 													indexId === "BTC",
 												)}
-												sparklineRangeLabel={
-													historyArray.length > 1 ? "5L" : undefined
-												}
+												sparklineRangeLabel={getHistorySpanLabel(sortedDates)}
 												historyData={historyArray}
 												logo={getStockLogo(indexId)}
 											/>
@@ -631,32 +659,19 @@ export function UserDashboard(props: UserDashboardProps) {
 							</div>
 
 							{/* Expanded chart for selected global index with unified slate line */}
-							{selectedMarketId &&
-								props.userIndices.includes(selectedMarketId) && (
-									<MarketDetailChart
-										key={selectedMarketId}
-										name={
-											GLOBAL_INDICES_MAP[selectedMarketId]?.name ||
-											selectedMarketId
-										}
-										ticker={selectedMarketId}
-										color="#64748b"
-										srcCurrency={
-											GLOBAL_INDICES_MAP[selectedMarketId]?.currency || "USD"
-										}
-										data={Object.entries(
-											props.indexQuotesHistory?.[selectedMarketId] || {},
-										)
-											.sort(
-												([dateA], [dateB]) =>
-													new Date(dateA).getTime() - new Date(dateB).getTime(),
-											)
-											.map(([date, value]) => ({ date, value }))}
-										onClose={() => setSelectedMarketId(null)}
-									/>
-								)}
-						</div>
-					)}
+							{selectedMarketId && props.userIndices.includes(selectedMarketId) && (
+	<MarketDetailChart
+		key={selectedMarketId}
+		name={GLOBAL_INDICES_MAP[selectedMarketId]?.name || selectedMarketId}
+		ticker={selectedMarketId}
+		color="#64748b"
+		srcCurrency={GLOBAL_INDICES_MAP[selectedMarketId]?.currency || "USD"}
+		data={Object.entries(props.indexQuotesHistory?.[selectedMarketId] || {})
+			.sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+			.map(([date, value]) => ({ date, value }))}
+		onClose={() => setSelectedMarketId(null)}
+	/>
+)}
 
 					{/* ---------- PORTFOLIO ASSETS ---------- */}
 					<div className="flex flex-col gap-2.5">
@@ -678,26 +693,20 @@ export function UserDashboard(props: UserDashboardProps) {
 									{processedAssets.slice(0, visibleAssetsCount).map((asset) => {
 										const isSelected = selectedMarketId === asset.id;
 
-										const historyObject =
-											props.indexQuotesHistory?.[asset.ticker || ""] || {};
-										const sortedDates = Object.keys(historyObject).sort();
-										const assetHistory = sortedDates.map(
-											(dateKey) => historyObject[dateKey],
-										);
-										const latestDateStr =
-											sortedDates.length > 0
-												? sortedDates[sortedDates.length - 1]
-												: asset.updatedAt
-													? new Date(asset.updatedAt).toLocaleDateString(
-															"sv-SE",
-															{ timeZone: "Europe/Warsaw" },
-														)
-													: undefined;
-										const latestUnitPrice =
-											assetHistory.length > 0
-												? assetHistory[assetHistory.length - 1]
-												: null;
-										const slicedHistory = assetHistory.slice(-30);
+									const historyObject = props.indexQuotesHistory?.[asset.ticker || ""] || {};
+const sortedDates = Object.keys(historyObject).sort();
+const slicedDates = sortedDates.slice(-30);
+const slicedHistory = slicedDates.map((dateKey) => historyObject[dateKey]);
+const latestDateStr =
+	sortedDates.length > 0
+		? sortedDates[sortedDates.length - 1]
+		: asset.updatedAt
+			? new Date(asset.updatedAt).toLocaleDateString("sv-SE", {
+					timeZone: "Europe/Warsaw",
+				})
+			: undefined;
+const latestUnitPrice =
+	slicedHistory.length > 0 ? slicedHistory[slicedHistory.length - 1] : null;
 
 										return (
 											<button
@@ -724,10 +733,7 @@ export function UserDashboard(props: UserDashboardProps) {
 														latestDateStr,
 														asset.ticker === "BTC",
 													)}
-													sparklineRangeLabel={
-														slicedHistory.length > 1
-															? `${slicedHistory.length}D`
-															: undefined
+													sparklineRangeLabel={getHistorySpanLabel(slicedDates)
 													}
 													logo={getStockLogo(asset.ticker ?? "")}
 													historyData={slicedHistory}
@@ -790,6 +796,7 @@ export function UserDashboard(props: UserDashboardProps) {
 
 								return (
 									<MarketDetailChart
+										key={selectedMarketId}
 										name={selectedAsset?.name || ""}
 										ticker={selectedAsset?.ticker || undefined}
 										srcCurrency={inferCurrencyFromTicker(selectedAsset?.ticker)}

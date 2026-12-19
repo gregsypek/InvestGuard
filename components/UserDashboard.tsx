@@ -20,12 +20,17 @@ import { SimulatedSnapshot, useDashboardData } from "./ui/useDashboardData";
 import { cn, getStockLogo } from "@/lib/utils";
 import { differenceInMinutes, format } from "date-fns";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import {
+	refreshAllUserPortfolios,
+	refreshPortfolioPrices,
+} from "@/lib/actions/refresh-prices";
 import { useEffect, useMemo, useState } from "react";
 
 import { AbsoluteDailyPnLChart } from "./dashboard/AbsoluteDailyPnLChart";
 import AccordionInfo from "./shared/AccordionInfo";
 import { DashboardHelpAndPlans } from "./dashboard/DashboardHelpAndPlans";
 import Footer from "./shared/Footer";
+import { GLOBAL_INDICES } from "@/lib/market-symbols";
 import { GlobalDashboardHeader } from "./dashboard/GlobalDashboardHeader";
 import Link from "next/link";
 import { MarketDetailChart } from "./dashboard/MarketDetailChart";
@@ -38,19 +43,8 @@ import { PremiumMarketCard } from "./home/PremiumMarketCard";
 import { SafeActionButton } from "./ui/SafeActionButton";
 import { SectionLayout } from "./shared/SectionLayout";
 import { pl } from "date-fns/locale";
-import { refreshPortfolioPrices } from "@/lib/actions/refresh-prices";
 import { toast } from "sonner";
 import { useChartContext } from "./providers/ChartProvider";
-
-// Align WIG20 label and currency with the actual EPOL proxy fetched in hourly-prices cron
-const GLOBAL_INDICES_MAP: Record<string, { name: string; currency: string }> = {
-	SP500: { name: "S&P 500", currency: "USD" },
-	NASDAQ: { name: "NASDAQ 100", currency: "USD" },
-	WIG20: { name: "Polska (EPOL)", currency: "USD" },
-	DAX: { name: "DAX 40", currency: "EUR" },
-	GOLD: { name: "Złoto (XAU/USD)", currency: "USD" },
-	BTC: { name: "Bitcoin", currency: "USD" },
-};
 
 const MS_PER_DAY = 86_400_000;
 
@@ -211,23 +205,29 @@ export function UserDashboard(props: UserDashboardProps) {
 
 	const handleGlobalRefresh = async () => {
 		setIsRefreshing(true);
-		let successCount = 0;
 		try {
-			for (const portfolio of props.portfolios) {
-				const result = await refreshPortfolioPrices(portfolio.id);
-				if (result.success) successCount++;
-			}
-			if (successCount > 0) {
-				toast.success("Zaktualizowano kursy dla wszystkich portfeli.");
+			const result = await refreshAllUserPortfolios();
+			if (result.success) {
+				toast.success(result.success);
 				if (!isPremium) {
 					toast.info(
-						"Pamiętaj: Aktualizacja na koncie darmowym działa raz na 24h.",
+						"Pamiętaj: Aktualizacja na koncie darmowym działa raz na 6h.",
+					);
+				}
+				if (result.skippedPortfolios && result.skippedPortfolios > 0) {
+					toast.info(
+						`Pominięto portfele z aktywnym limitem 6h: ${result.skippedPortfolios}.`,
+					);
+				}
+				if (result.failedSymbols && result.failedSymbols.length > 0) {
+					toast.warning(
+						`Nie udało się odświeżyć: ${result.failedSymbols.join(", ")}.`,
 					);
 				}
 			} else {
-				toast.error("Wykorzystano dzienny limit lub wystąpił błąd.");
+				toast.error(result.error || "Wykorzystano limit lub wystąpił błąd.");
 			}
-		} catch (error) {
+		} catch {
 			toast.error("Wystąpił problem z połączeniem.");
 		} finally {
 			setIsRefreshing(false);
@@ -639,12 +639,10 @@ export function UserDashboard(props: UserDashboardProps) {
 										>
 											<PremiumMarketCard
 												variant="index"
-												name={GLOBAL_INDICES_MAP[indexId]?.name || indexId}
+												name={GLOBAL_INDICES[indexId]?.name || indexId}
 												change={changeValue}
 												price={latestPrice}
-												currency={
-													GLOBAL_INDICES_MAP[indexId]?.currency || "USD"
-												}
+												currency={GLOBAL_INDICES[indexId]?.currency || "USD"}
 												sessionLabel={getSessionHorizonLabel(
 													latestDateStr,
 													indexId === "BTC",
@@ -659,19 +657,28 @@ export function UserDashboard(props: UserDashboardProps) {
 							</div>
 
 							{/* Expanded chart for selected global index with unified slate line */}
-							{selectedMarketId && props.userIndices.includes(selectedMarketId) && (
-	<MarketDetailChart
-		key={selectedMarketId}
-		name={GLOBAL_INDICES_MAP[selectedMarketId]?.name || selectedMarketId}
-		ticker={selectedMarketId}
-		color="#64748b"
-		srcCurrency={GLOBAL_INDICES_MAP[selectedMarketId]?.currency || "USD"}
-		data={Object.entries(props.indexQuotesHistory?.[selectedMarketId] || {})
-			.sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-			.map(([date, value]) => ({ date, value }))}
-		onClose={() => setSelectedMarketId(null)}
-	/>
-)}
+							{selectedMarketId &&
+								props.userIndices.includes(selectedMarketId) && (
+									<MarketDetailChart
+										key={selectedMarketId}
+										name={
+											GLOBAL_INDICES[selectedMarketId]?.name || selectedMarketId
+										}
+										ticker={selectedMarketId}
+										color="#64748b"
+										srcCurrency={
+											GLOBAL_INDICES[selectedMarketId]?.currency || "USD"
+										}
+										data={Object.entries(
+											props.indexQuotesHistory?.[selectedMarketId] || {},
+										)
+											.sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+											.map(([date, value]) => ({ date, value }))}
+										onClose={() => setSelectedMarketId(null)}
+									/>
+								)}
+						</div>
+					)}
 
 					{/* ---------- PORTFOLIO ASSETS ---------- */}
 					<div className="flex flex-col gap-2.5">
@@ -693,20 +700,28 @@ export function UserDashboard(props: UserDashboardProps) {
 									{processedAssets.slice(0, visibleAssetsCount).map((asset) => {
 										const isSelected = selectedMarketId === asset.id;
 
-									const historyObject = props.indexQuotesHistory?.[asset.ticker || ""] || {};
-const sortedDates = Object.keys(historyObject).sort();
-const slicedDates = sortedDates.slice(-30);
-const slicedHistory = slicedDates.map((dateKey) => historyObject[dateKey]);
-const latestDateStr =
-	sortedDates.length > 0
-		? sortedDates[sortedDates.length - 1]
-		: asset.updatedAt
-			? new Date(asset.updatedAt).toLocaleDateString("sv-SE", {
-					timeZone: "Europe/Warsaw",
-				})
-			: undefined;
-const latestUnitPrice =
-	slicedHistory.length > 0 ? slicedHistory[slicedHistory.length - 1] : null;
+										const historyObject =
+											props.indexQuotesHistory?.[asset.ticker || ""] || {};
+										const sortedDates = Object.keys(historyObject).sort();
+										const slicedDates = sortedDates.slice(-30);
+										const slicedHistory = slicedDates.map(
+											(dateKey) => historyObject[dateKey],
+										);
+										const latestDateStr =
+											sortedDates.length > 0
+												? sortedDates[sortedDates.length - 1]
+												: asset.updatedAt
+													? new Date(asset.updatedAt).toLocaleDateString(
+															"sv-SE",
+															{
+																timeZone: "Europe/Warsaw",
+															},
+														)
+													: undefined;
+										const latestUnitPrice =
+											slicedHistory.length > 0
+												? slicedHistory[slicedHistory.length - 1]
+												: null;
 
 										return (
 											<button
@@ -733,8 +748,7 @@ const latestUnitPrice =
 														latestDateStr,
 														asset.ticker === "BTC",
 													)}
-													sparklineRangeLabel={getHistorySpanLabel(slicedDates)
-													}
+													sparklineRangeLabel={getHistorySpanLabel(slicedDates)}
 													logo={getStockLogo(asset.ticker ?? "")}
 													historyData={slicedHistory}
 												/>

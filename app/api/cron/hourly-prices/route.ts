@@ -1,59 +1,85 @@
+import { GLOBAL_INDICES, resolveYahooSymbol } from "@/lib/market-symbols";
+
 import { NextResponse } from "next/server";
+import YahooFinance from "yahoo-finance2";
 import { db } from "@/lib/db";
 import { getLiveExchangeRate } from "@/lib/exchange-rates";
-import { resolveYahooSymbol } from "@/app/lib/historical-prices";
 import { revalidateTag } from "next/cache";
-import yahooFinance from "yahoo-finance2";
 
-const yf = new yahooFinance({ suppressNotices: ["yahooSurvey"] });
+const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 
-// Use EPOL for WIG20 and GC=F for GOLD to match historical chart scales
-const YAHOO_SYMBOLS: Record<string, string> = {
-	SP500: "^GSPC",
-	NASDAQ: "^IXIC",
-	WIG20: "EPOL",
-	DAX: "^GDAXI",
-	GOLD: "GC=F",
-	BTC: "BTC-USD",
-};
-
-// Live Forex pairs directly from Yahoo Finance
-const FX_SYMBOLS: Record<string, string> = {
+const FX_SYMBOLS: Record<"USD" | "EUR" | "GBP", string> = {
 	USD: "USDPLN=X",
 	EUR: "EURPLN=X",
 	GBP: "GBPPLN=X",
 };
 
-async function fetchQuotesResilient(symbols: string[]) {
+const EXCLUDED_TICKERS = new Set(["CASH", "UNKNOWN", "TEST_ETF"]);
+
+interface YahooQuoteItem {
+	symbol?: string;
+	regularMarketPrice?: number | null;
+	regularMarketChangePercent?: number | null;
+	currency?: string | null;
+	shortName?: string | null;
+	longName?: string | null;
+}
+
+function parseCurrencyMultiplier(rawCurrency?: string | null): {
+	fxCode: string;
+	multiplier: number;
+} {
+	const trimmed = (rawCurrency || "PLN").trim();
+	// London quotes are commonly returned in pence (GBp / GBX)
+	if (trimmed === "GBp" || trimmed === "GBX") {
+		return { fxCode: "GBP", multiplier: 0.01 };
+	}
+	return { fxCode: trimmed.toUpperCase(), multiplier: 1 };
+}
+
+async function fetchQuotesResilient(symbols: string[]): Promise<{
+	quotesBySymbol: Map<string, YahooQuoteItem>;
+	failedSymbols: string[];
+}> {
 	const cleanSymbols = Array.from(
 		new Set(symbols.map((s) => s.trim()).filter(Boolean)),
 	);
+	const quotesBySymbol = new Map<string, YahooQuoteItem>();
+
 	if (cleanSymbols.length === 0) {
-		return { quotes: [] as any[], failedSymbols: [] as string[] };
+		return { quotesBySymbol, failedSymbols: [] };
 	}
 
 	try {
 		const res = await yf.quote(cleanSymbols, {}, { validateResult: false });
-		const arr = Array.isArray(res) ? res : [res];
-		return { quotes: arr.filter(Boolean), failedSymbols: [] as string[] };
+		const arr = (Array.isArray(res) ? res : [res]) as Array<
+			YahooQuoteItem | null | undefined
+		>;
+		for (const item of arr) {
+			if (item?.symbol) {
+				quotesBySymbol.set(item.symbol.trim().toUpperCase(), item);
+			}
+		}
+		return { quotesBySymbol, failedSymbols: [] };
 	} catch {
 		// Batch failed (e.g. one delisted/invalid symbol) — retry individually so valid tickers succeed
-		const quotes: any[] = [];
 		const failedSymbols: string[] = [];
-
 		const settled = await Promise.allSettled(
 			cleanSymbols.map((sym) => yf.quote(sym, {}, { validateResult: false })),
 		);
 
 		settled.forEach((item, idx) => {
 			if (item.status === "fulfilled" && item.value) {
-				quotes.push(item.value);
-			} else {
-				failedSymbols.push(cleanSymbols[idx]);
+				const q = item.value as YahooQuoteItem;
+				if (q.symbol) {
+					quotesBySymbol.set(q.symbol.trim().toUpperCase(), q);
+					return;
+				}
 			}
+			failedSymbols.push(cleanSymbols[idx]);
 		});
 
-		return { quotes, failedSymbols };
+		return { quotesBySymbol, failedSymbols };
 	}
 }
 
@@ -72,6 +98,7 @@ async function runInChunks<T>(
 export async function GET(req: Request) {
 	try {
 		if (
+			!process.env.CRON_SECRET ||
 			req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`
 		) {
 			return new Response("Unauthorized", { status: 401 });
@@ -105,31 +132,34 @@ export async function GET(req: Request) {
 		});
 
 		const symbolsToFetch = new Set<string>([
-			...Object.values(YAHOO_SYMBOLS),
+			...Object.values(GLOBAL_INDICES).map((cfg) => cfg.yahooSymbol),
 			...Object.values(FX_SYMBOLS),
 		]);
 
-		premiumPortfolios.forEach((p) =>
-			p.assets.forEach((a) => {
-				const raw = a.ticker?.trim();
-				if (!raw || raw === "CASH" || raw === "UNKNOWN" || raw === "TEST_ETF") {
-					return;
-				}
-				const resolved = resolveYahooSymbol(raw);
+		for (const p of premiumPortfolios) {
+			for (const a of p.assets) {
+				const normalized = a.ticker?.trim().toUpperCase();
+				if (!normalized || EXCLUDED_TICKERS.has(normalized)) continue;
+				const resolved = resolveYahooSymbol(normalized);
 				if (resolved) symbolsToFetch.add(resolved);
-			}),
-		);
+			}
+		}
 
-		const { quotes: quotesArray, failedSymbols } = await fetchQuotesResilient(
+		const { quotesBySymbol, failedSymbols } = await fetchQuotesResilient(
 			Array.from(symbolsToFetch),
 		);
+		const allFailedSymbols = new Set<string>(failedSymbols);
 
-		if (failedSymbols.length > 0) {
-			console.warn("[CRON HOURLY] Pominięto błędne tickery:", failedSymbols);
+		if (allFailedSymbols.size > 0) {
+			console.warn(
+				"[CRON HOURLY] Pominięto błędne tickery:",
+				Array.from(allFailedSymbols),
+			);
 		}
 
 		let updatedCount = 0;
-		const today = new Date();
+		const now = new Date();
+		const today = new Date(now.getTime());
 		today.setUTCHours(0, 0, 0, 0);
 
 		// Separate parent MarketIndex upserts from child IndexHistory upserts to prevent FK race conditions
@@ -143,23 +173,29 @@ export async function GET(req: Request) {
 		>();
 
 		// A. Stage Yahoo Market Indices
-		for (const [appSymbol, yahooSymbol] of Object.entries(YAHOO_SYMBOLS)) {
-			const quote = quotesArray.find((q) => q && q.symbol === yahooSymbol);
-			if (!quote || !quote.regularMarketPrice) continue;
+		for (const [appSymbol, config] of Object.entries(GLOBAL_INDICES)) {
+			const quote = quotesBySymbol.get(config.yahooSymbol.toUpperCase());
+			const price = Number(quote?.regularMarketPrice);
+			if (!quote || !Number.isFinite(price) || price <= 0) {
+				allFailedSymbols.add(config.yahooSymbol);
+				continue;
+			}
+
+			const dailyChange = Number(quote.regularMarketChangePercent || 0);
 
 			marketIndexTasks.set(appSymbol, () =>
 				db.marketIndex.upsert({
 					where: { symbol: appSymbol },
 					update: {
-						price: quote.regularMarketPrice,
-						dailyChange: quote.regularMarketChangePercent || 0,
-						updatedAt: new Date(),
+						price,
+						dailyChange,
+						updatedAt: now,
 					},
 					create: {
 						symbol: appSymbol,
-						name: quote.shortName || appSymbol,
-						price: quote.regularMarketPrice,
-						dailyChange: quote.regularMarketChangePercent || 0,
+						name: quote.shortName || config.name,
+						price,
+						dailyChange,
 					},
 				}),
 			);
@@ -167,93 +203,159 @@ export async function GET(req: Request) {
 			indexHistoryTasks.set(appSymbol, () =>
 				db.indexHistory.upsert({
 					where: { symbol_date: { symbol: appSymbol, date: today } },
-					update: { closePrice: quote.regularMarketPrice },
+					update: { closePrice: price },
 					create: {
 						symbol: appSymbol,
-						closePrice: quote.regularMarketPrice,
+						closePrice: price,
 						date: today,
 					},
 				}),
 			);
 		}
 
-		// B. Extract real-time Forex rates safely (never crash route if FX fallback fails)
-		const getFxRate = async (
-			symbol: string,
-			code: "USD" | "EUR" | "GBP",
-			staticFallback: number,
-		) => {
-			const q = quotesArray.find((item) => item && item.symbol === symbol);
-			if (q?.regularMarketPrice && q.regularMarketPrice > 0) {
-				return Number(q.regularMarketPrice);
+		// B. Resolve base Forex rates without polluting ExchangeRate/history with fake constants
+		const fxRates = new Map<string, number>([["PLN", 1]]);
+
+		await Promise.all(
+			(
+				Object.entries(FX_SYMBOLS) as Array<["USD" | "EUR" | "GBP", string]>
+			).map(async ([code, fxSymbol]) => {
+				const q = quotesBySymbol.get(fxSymbol.toUpperCase());
+				let freshRate = Number(q?.regularMarketPrice);
+
+				if (!Number.isFinite(freshRate) || freshRate <= 0) {
+					try {
+						const live = await getLiveExchangeRate(code);
+						freshRate = Number(live?.value);
+					} catch (fxErr) {
+						console.warn(
+							`[CRON HOURLY] FX fallback failed for ${code}:`,
+							fxErr,
+						);
+						freshRate = NaN;
+					}
+				}
+
+				if (Number.isFinite(freshRate) && freshRate > 0) {
+					fxRates.set(code, freshRate);
+					const rateCode = `${code}PLN`;
+
+					otherDbTasks.push(() =>
+						db.exchangeRate.upsert({
+							where: { code: rateCode },
+							update: { value: freshRate, updatedAt: now },
+							create: { code: rateCode, value: freshRate, change: 0 },
+						}),
+					);
+
+					assetHistoryBatch.set(fxSymbol, {
+						symbol: fxSymbol,
+						date: today,
+						closePrice: freshRate,
+						currency: "PLN",
+					});
+					return;
+				}
+
+				// Keep last stored rate in memory solely for asset valuation; never overwrite history
+				const stored = await db.exchangeRate.findUnique({
+					where: { code: `${code}PLN` },
+					select: { value: true },
+				});
+				if (stored?.value && stored.value > 0) {
+					fxRates.set(code, stored.value);
+				} else {
+					allFailedSymbols.add(fxSymbol);
+				}
+			}),
+		);
+
+		// Fetch any non-USD/EUR/GBP currencies present in portfolios in one extra batch
+		const missingFxCodes = new Set<string>();
+		for (const portfolio of premiumPortfolios) {
+			for (const asset of portfolio.assets) {
+				const normalized = asset.ticker?.trim().toUpperCase();
+				if (!normalized || EXCLUDED_TICKERS.has(normalized)) continue;
+				const searchSymbol = resolveYahooSymbol(normalized);
+				const quote = quotesBySymbol.get(searchSymbol.toUpperCase());
+				if (!quote || quote.regularMarketPrice == null) continue;
+				const { fxCode } = parseCurrencyMultiplier(quote.currency);
+				if (fxCode !== "PLN" && !fxRates.has(fxCode)) {
+					missingFxCodes.add(fxCode);
+				}
 			}
-			try {
-				const live = await getLiveExchangeRate(code);
-				if (live?.value && live.value > 0) return Number(live.value);
-			} catch (fxErr) {
-				console.warn(`[CRON HOURLY] FX fallback failed for ${code}:`, fxErr);
-			}
-			return staticFallback;
-		};
+		}
 
-		const [gbpRate, usdRate, eurRate] = await Promise.all([
-			getFxRate(FX_SYMBOLS.GBP, "GBP", 5.0),
-			getFxRate(FX_SYMBOLS.USD, "USD", 4.0),
-			getFxRate(FX_SYMBOLS.EUR, "EUR", 4.3),
-		]);
-
-		const ratesToUpdate = [
-			{ code: "USDPLN", yahooSymbol: FX_SYMBOLS.USD, value: usdRate },
-			{ code: "EURPLN", yahooSymbol: FX_SYMBOLS.EUR, value: eurRate },
-			{ code: "GBPPLN", yahooSymbol: FX_SYMBOLS.GBP, value: gbpRate },
-		];
-
-		for (const rate of ratesToUpdate) {
-			otherDbTasks.push(() =>
-				db.exchangeRate.upsert({
-					where: { code: rate.code },
-					update: { value: rate.value, updatedAt: new Date() },
-					create: { code: rate.code, value: rate.value, change: 0 },
-				}),
+		if (missingFxCodes.size > 0) {
+			const extraEntries = Array.from(missingFxCodes).map((code) => ({
+				code,
+				symbol: `${code}PLN=X`,
+			}));
+			const extraFx = await fetchQuotesResilient(
+				extraEntries.map((item) => item.symbol),
 			);
+			for (const { code, symbol } of extraEntries) {
+				const fxQuote = extraFx.quotesBySymbol.get(symbol.toUpperCase());
+				const fxVal = Number(fxQuote?.regularMarketPrice);
+				if (Number.isFinite(fxVal) && fxVal > 0) {
+					fxRates.set(code, fxVal);
+				}
+			}
 
-			assetHistoryBatch.set(rate.yahooSymbol, {
-				symbol: rate.yahooSymbol,
-				date: today,
-				closePrice: rate.value,
-				currency: "PLN",
-			});
+			const stillMissing = Array.from(missingFxCodes).filter(
+				(code) => !fxRates.has(code),
+			);
+			if (stillMissing.length > 0) {
+				const settled = await Promise.allSettled(
+					stillMissing.map((code) => getLiveExchangeRate(code)),
+				);
+				settled.forEach((res, idx) => {
+					if (
+						res.status === "fulfilled" &&
+						res.value?.value &&
+						Number(res.value.value) > 0
+					) {
+						fxRates.set(stillMissing[idx], Number(res.value.value));
+					}
+				});
+			}
 		}
 
 		// C. Update Premium Portfolios and stage daily prices for TWR replay
 		for (const portfolio of premiumPortfolios) {
 			for (const asset of portfolio.assets) {
-				const rawTicker = asset.ticker?.trim();
-				if (!rawTicker) continue;
-
-				const searchSymbol = resolveYahooSymbol(rawTicker);
-				const quote = quotesArray.find((q) => q && q.symbol === searchSymbol);
-
-				if (!quote || quote.regularMarketPrice == null) continue;
-
-				const rawPrice = Number(quote.regularMarketPrice);
-				if (!Number.isFinite(rawPrice) || rawPrice <= 0) continue;
-
-				const currency = quote.currency || "PLN";
-				let priceInPLN = rawPrice;
-
-				if (currency !== "PLN") {
-					if (currency === "GBp" || currency === "GBP")
-						priceInPLN = rawPrice * (currency === "GBp" ? 0.01 : 1) * gbpRate;
-					else if (currency === "USD") priceInPLN = rawPrice * usdRate;
-					else if (currency === "EUR") priceInPLN = rawPrice * eurRate;
+				const normalizedTicker = asset.ticker?.trim().toUpperCase();
+				if (!normalizedTicker || EXCLUDED_TICKERS.has(normalizedTicker)) {
+					continue;
 				}
+
+				const searchSymbol = resolveYahooSymbol(normalizedTicker);
+				const quote = quotesBySymbol.get(searchSymbol.toUpperCase());
+				const rawPrice = Number(quote?.regularMarketPrice);
+				if (!quote || !Number.isFinite(rawPrice) || rawPrice <= 0) {
+					allFailedSymbols.add(searchSymbol);
+					continue;
+				}
+
+				const rawCurrency = (quote.currency || "PLN").trim();
+				const { fxCode, multiplier } = parseCurrencyMultiplier(rawCurrency);
+				const fxRate = fxRates.get(fxCode);
+				if (!fxRate || fxRate <= 0) {
+					console.warn(
+						`[CRON HOURLY] Brak kursu ${fxCode}PLN — pominięto ${searchSymbol}`,
+					);
+					allFailedSymbols.add(`${fxCode}PLN=X`);
+					continue;
+				}
+
+				const priceInPLN = rawPrice * multiplier * fxRate;
+				const dailyChange = Number(quote.regularMarketChangePercent || 0);
 
 				assetHistoryBatch.set(searchSymbol, {
 					symbol: searchSymbol,
 					date: today,
 					closePrice: rawPrice,
-					currency,
+					currency: rawCurrency,
 				});
 
 				otherDbTasks.push(() =>
@@ -261,41 +363,43 @@ export async function GET(req: Request) {
 						where: { id: asset.id },
 						data: {
 							currentValue: Number((priceInPLN * asset.quantity).toFixed(2)),
-							dailyChange: quote.regularMarketChangePercent || 0,
-							updatedAt: new Date(),
+							dailyChange,
+							updatedAt: now,
 						},
 					}),
 				);
 
 				const isMacroSymbol = Object.prototype.hasOwnProperty.call(
-					YAHOO_SYMBOLS,
-					rawTicker,
+					GLOBAL_INDICES,
+					normalizedTicker,
 				);
 
 				if (asset.isObserved && !isMacroSymbol) {
-					marketIndexTasks.set(rawTicker, () =>
+					marketIndexTasks.set(normalizedTicker, () =>
 						db.marketIndex.upsert({
-							where: { symbol: rawTicker },
+							where: { symbol: normalizedTicker },
 							update: {
 								price: rawPrice,
-								dailyChange: quote.regularMarketChangePercent || 0,
-								updatedAt: new Date(),
+								dailyChange,
+								updatedAt: now,
 							},
 							create: {
-								symbol: rawTicker,
+								symbol: normalizedTicker,
 								name: asset.name,
 								price: rawPrice,
-								dailyChange: quote.regularMarketChangePercent || 0,
+								dailyChange,
 							},
 						}),
 					);
 
-					indexHistoryTasks.set(rawTicker, () =>
+					indexHistoryTasks.set(normalizedTicker, () =>
 						db.indexHistory.upsert({
-							where: { symbol_date: { symbol: rawTicker, date: today } },
+							where: {
+								symbol_date: { symbol: normalizedTicker, date: today },
+							},
 							update: { closePrice: rawPrice },
 							create: {
-								symbol: rawTicker,
+								symbol: normalizedTicker,
 								closePrice: rawPrice,
 								date: today,
 							},
@@ -309,7 +413,7 @@ export async function GET(req: Request) {
 			otherDbTasks.push(() =>
 				db.portfolio.update({
 					where: { id: portfolio.id },
-					data: { lastRefreshedAt: new Date() },
+					data: { lastRefreshedAt: now },
 				}),
 			);
 		}
@@ -343,11 +447,15 @@ export async function GET(req: Request) {
 		revalidateTag("indices", "max");
 		revalidateTag("market-history", "max");
 
+		const usdInfo = fxRates.has("USD")
+			? `${fxRates.get("USD")!.toFixed(4)} PLN`
+			: "brak";
+
 		return NextResponse.json({
 			success: true,
 			updatedCount,
-			failedSymbols,
-			message: `Pobrano dane dla indeksów i ${updatedCount} aktywów Premium (Kurs USD: ${usdRate.toFixed(4)} PLN).`,
+			failedSymbols: Array.from(allFailedSymbols),
+			message: `Pobrano dane dla indeksów i ${updatedCount} aktywów Premium (Kurs USD: ${usdInfo}).`,
 		});
 	} catch (error) {
 		const errMsg = error instanceof Error ? error.message : "Błąd serwera";

@@ -1,8 +1,7 @@
-"use server";
-
 import { GLOBAL_INDICES, resolveYahooSymbol } from "@/lib/market-symbols";
 
 import YahooFinance from "yahoo-finance2";
+import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { revalidateTag } from "next/cache";
 
@@ -11,6 +10,7 @@ const yf = new YahooFinance({
 });
 
 const EXCLUDED_TICKERS = new Set(["CASH", "UNKNOWN", "TEST_ETF"]);
+const VALID_TICKER_REGEX = /^[A-Z0-9.^=_-]{1,24}$/;
 
 interface YahooChartResult {
 	quotes?: Array<{
@@ -30,9 +30,49 @@ export async function backfillObservedAssetHistory(
 	assetName?: string,
 	force = false,
 ) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+
 	const symbolKey = rawTicker?.trim().toUpperCase();
 	if (!symbolKey || EXCLUDED_TICKERS.has(symbolKey)) {
 		return { skipped: true };
+	}
+
+	if (!VALID_TICKER_REGEX.test(symbolKey)) {
+		return { success: false, error: `Nieprawidłowy ticker: ${symbolKey}` };
+	}
+
+	const isAdmin = session.user.role === "ADMIN";
+	// Restrict forced re-fetches to admins to prevent bypassing the DB coverage guard
+	const canForce = Boolean(force) && isAdmin;
+
+	// Allow non-admins to backfill only global indices, tracked indices, or their own assets
+	if (
+		!isAdmin &&
+		!Object.prototype.hasOwnProperty.call(GLOBAL_INDICES, symbolKey)
+	) {
+		const [trackedIndex, ownedAsset] = await Promise.all([
+			db.marketIndex.findUnique({
+				where: { symbol: symbolKey },
+				select: { symbol: true },
+			}),
+			db.asset.findFirst({
+				where: {
+					ticker: { equals: symbolKey, mode: "insensitive" },
+					portfolio: { userId: session.user.id },
+				},
+				select: { id: true },
+			}),
+		]);
+
+		if (!trackedIndex && !ownedAsset) {
+			return {
+				success: false,
+				error: "Brak uprawnień do pobrania historii dla tego tickera.",
+			};
+		}
 	}
 
 	const endDate = new Date();
@@ -49,7 +89,7 @@ export async function backfillObservedAssetHistory(
 	});
 
 	const minCheckDate = shiftUtcDays(startDate, 14);
-	if (!force && existing._min.date && existing._min.date <= minCheckDate) {
+	if (!canForce && existing._min.date && existing._min.date <= minCheckDate) {
 		return { skipped: true, count: existing._count._all };
 	}
 
@@ -88,7 +128,9 @@ export async function backfillObservedAssetHistory(
 			byDay.set(isoDay, q.close as number);
 		}
 
-		const sortedDays = Array.from(byDay.keys()).sort();
+		const sortedDays = Array.from(byDay.keys()).sort((a, b) =>
+			a.localeCompare(b),
+		);
 		const latestClose = byDay.get(sortedDays[sortedDays.length - 1])!;
 		const prevClose =
 			sortedDays.length > 1
@@ -99,8 +141,9 @@ export async function backfillObservedAssetHistory(
 				? Number((((latestClose - prevClose) / prevClose) * 100).toFixed(2))
 				: 0;
 
+		const safeAssetName = assetName?.trim().slice(0, 120);
 		const defaultName =
-			assetName || GLOBAL_INDICES[symbolKey]?.name || symbolKey;
+			safeAssetName || GLOBAL_INDICES[symbolKey]?.name || symbolKey;
 
 		// Ensure parent MarketIndex row exists without overwriting live hourly cron values
 		await db.marketIndex.upsert({

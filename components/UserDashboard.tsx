@@ -6,30 +6,22 @@ import {
 	Briefcase,
 	ChevronDown,
 	Globe,
-	Info,
 	Layers,
 	LineChart,
 	Plus,
 	RefreshCw,
 	Settings,
-	TrendingDown,
-	TrendingUp,
 	WalletCards,
 } from "lucide-react";
 import { SimulatedSnapshot, useDashboardData } from "./ui/useDashboardData";
 import { cn, getStockLogo } from "@/lib/utils";
 import { differenceInMinutes, format } from "date-fns";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
-import {
-	refreshAllUserPortfolios,
-	refreshPortfolioPrices,
-} from "@/lib/actions/refresh-prices";
 import { useEffect, useMemo, useState } from "react";
 
 import { AbsoluteDailyPnLChart } from "./dashboard/AbsoluteDailyPnLChart";
 import AccordionInfo from "./shared/AccordionInfo";
 import { DashboardHelpAndPlans } from "./dashboard/DashboardHelpAndPlans";
-import Footer from "./shared/Footer";
 import { GLOBAL_INDICES } from "@/lib/market-symbols";
 import { GlobalDashboardHeader } from "./dashboard/GlobalDashboardHeader";
 import Link from "next/link";
@@ -43,6 +35,7 @@ import { PremiumMarketCard } from "./home/PremiumMarketCard";
 import { SafeActionButton } from "./ui/SafeActionButton";
 import { SectionLayout } from "./shared/SectionLayout";
 import { pl } from "date-fns/locale";
+import { refreshAllUserPortfolios } from "@/lib/actions/refresh-prices";
 import { toast } from "sonner";
 import { useChartContext } from "./providers/ChartProvider";
 

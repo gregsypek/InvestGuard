@@ -1,29 +1,12 @@
+import { GLOBAL_INDICES, resolveYahooSymbol } from "@/lib/market-symbols";
+
 // scripts/backfill-index-history.ts
 import YahooFinance from "yahoo-finance2";
 import { db } from "@/lib/db";
-import { formatYahooTicker } from "@/lib/market-api";
 
 const yf = new YahooFinance({
 	suppressNotices: ["yahooSurvey", "ripHistorical"],
 });
-
-// Keep macro index mappings identical to app/api/cron/hourly-prices/route.ts
-const YAHOO_SYMBOLS: Record<string, string> = {
-	SP500: "^GSPC",
-	NASDAQ: "^IXIC",
-	WIG20: "EPOL",
-	DAX: "^GDAXI",
-	GOLD: "GC=F",
-	BTC: "BTC-USD",
-};
-
-const TICKER_MAP: Record<string, string> = {
-	...YAHOO_SYMBOLS,
-	"SP20.NL": "IS20.DE",
-	"EIMI.UK": "EIMI.L",
-	"ALAG.UK": "ALAG.L",
-	"OWL.US": "OWL",
-};
 
 const EXCLUDED = new Set(["CASH", "UNKNOWN", "TEST_ETF"]);
 
@@ -38,11 +21,6 @@ function shiftUtcDays(date: Date, days: number): Date {
 	const d = new Date(date.getTime());
 	d.setUTCDate(d.getUTCDate() + days);
 	return d;
-}
-
-function resolveSymbol(rawTicker: string): string {
-	const base = rawTicker.split("_")[0].trim().toUpperCase();
-	return formatYahooTicker(TICKER_MAP[base] || base);
 }
 
 async function main() {
@@ -70,21 +48,23 @@ async function main() {
 	]);
 
 	const namesBySymbol = new Map<string, string>();
-	for (const sym of Object.keys(YAHOO_SYMBOLS)) {
-		namesBySymbol.set(sym, sym);
+	for (const [key, cfg] of Object.entries(GLOBAL_INDICES)) {
+		namesBySymbol.set(key, cfg.name);
 	}
 	for (const row of marketIndices) {
-		namesBySymbol.set(row.symbol, row.name || row.symbol);
+		const sym = row.symbol.trim().toUpperCase();
+		namesBySymbol.set(sym, row.name || GLOBAL_INDICES[sym]?.name || sym);
 	}
 	for (const row of existingHistory) {
-		if (!namesBySymbol.has(row.symbol)) {
-			namesBySymbol.set(row.symbol, row.symbol);
+		const sym = row.symbol.trim().toUpperCase();
+		if (!namesBySymbol.has(sym)) {
+			namesBySymbol.set(sym, GLOBAL_INDICES[sym]?.name || sym);
 		}
 	}
 	for (const asset of observedAssets) {
-		const ticker = asset.ticker?.trim();
-		if (ticker && !namesBySymbol.has(ticker)) {
-			namesBySymbol.set(ticker, asset.name || ticker);
+		const sym = asset.ticker?.trim().toUpperCase();
+		if (sym && !namesBySymbol.has(sym)) {
+			namesBySymbol.set(sym, asset.name || sym);
 		}
 	}
 
@@ -107,7 +87,20 @@ async function main() {
 	}> = [];
 
 	for (const symbol of symbols) {
-		const yahooSymbol = resolveSymbol(symbol);
+		const yahooSymbol = resolveYahooSymbol(symbol);
+		if (!yahooSymbol) {
+			summary.push({
+				symbol,
+				yahoo: "-",
+				fetched: 0,
+				inserted: 0,
+				minDate: "-",
+				maxDate: "-",
+				status: "SKIPPED",
+			});
+			continue;
+		}
+
 		try {
 			const rawResult = await yf.chart(
 				yahooSymbol,
@@ -140,7 +133,9 @@ async function main() {
 				byDay.set(isoDay, q.close as number);
 			}
 
-			const sortedDays = Array.from(byDay.keys()).sort();
+			const sortedDays = Array.from(byDay.keys()).sort((a, b) =>
+				a.localeCompare(b),
+			);
 			const latestClose = byDay.get(sortedDays[sortedDays.length - 1])!;
 			const prevClose =
 				sortedDays.length > 1

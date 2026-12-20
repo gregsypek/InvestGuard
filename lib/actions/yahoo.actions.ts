@@ -1,55 +1,101 @@
 "use server";
 
 import YahooFinance from "yahoo-finance2";
-import { formatYahooTicker } from "@/lib/market-api";
+import { resolveYahooSymbol } from "@/lib/market-symbols";
 import { unstable_cache } from "next/cache";
 
-// Inicjalizacja z wyciszeniem starych, niepotrzebnych ostrzeżeń z konsoli
-const yahooFinance = new YahooFinance({ suppressNotices: ["ripHistorical"] });
+const yahooFinance = new YahooFinance({
+	suppressNotices: ["yahooSurvey", "ripHistorical"],
+});
 
-const TICKER_MAP: Record<string, string> = {
-	"SP20.NL": "IS20.DE",
-	"EIMI.UK": "EIMI.L",
-	"ALAG.UK": "ALAG.L",
-};
+const EXCLUDED_TICKERS = new Set(["CASH", "UNKNOWN", "TEST_ETF"]);
+
+interface YahooChartResult {
+	quotes?: Array<{
+		date?: Date | string | null;
+		close?: number | null;
+	}>;
+}
+
+export interface HistoricalPricePoint {
+	date: string;
+	price: number;
+}
 
 async function fetchHistoricalData(
-	originalTicker: string,
+	mappedTicker: string,
 	startDateStr: string,
-) {
-	let mappedTicker = formatYahooTicker(originalTicker);
+): Promise<HistoricalPricePoint[]> {
+	// Add 1 day because Yahoo Finance chart endpoint treats period2 as exclusive
+	const exclusiveEnd = new Date();
+	exclusiveEnd.setUTCHours(0, 0, 0, 0);
+	exclusiveEnd.setUTCDate(exclusiveEnd.getUTCDate() + 1);
+	const period2 = exclusiveEnd.toISOString().slice(0, 10);
 
-	if (TICKER_MAP[originalTicker]) mappedTicker = TICKER_MAP[originalTicker];
-	else if (TICKER_MAP[mappedTicker]) mappedTicker = TICKER_MAP[mappedTicker];
+	console.log(`[YAHOO API] Pobieranie wykresu dla: ${mappedTicker}`);
+
+	const rawResult = await yahooFinance.chart(
+		mappedTicker,
+		{
+			period1: startDateStr,
+			period2,
+			interval: "1d",
+		},
+		{ validateResult: false },
+	);
+
+	const result = rawResult as YahooChartResult | null | undefined;
+	const quotes = (result?.quotes ?? []).filter(
+		(r) => r.date && typeof r.close === "number" && r.close > 0,
+	);
+
+	// Deduplicate candles by UTC calendar day (keep latest valid close)
+	const byDay = new Map<string, number>();
+	for (const q of quotes) {
+		const isoDay = new Date(q.date!).toISOString().slice(0, 10);
+		byDay.set(isoDay, q.close as number);
+	}
+
+	return Array.from(byDay.keys())
+		.sort((a, b) => a.localeCompare(b))
+		.map((date) => ({
+			date,
+			price: byDay.get(date)!,
+		}));
+}
+
+const cachedFetchHistoricalData = unstable_cache(
+	async (mappedTicker: string, startDateStr: string) => {
+		return await fetchHistoricalData(mappedTicker, startDateStr);
+	},
+	["yahoo-chart-prices-v2"],
+	{ revalidate: 86400 },
+);
+
+export async function getCachedHistoricalPrices(
+	ticker: string,
+	startDateStr: string,
+): Promise<HistoricalPricePoint[]> {
+	const rawClean = ticker?.trim().toUpperCase();
+	if (!rawClean || EXCLUDED_TICKERS.has(rawClean)) return [];
+
+	const normalizedStart = startDateStr?.trim().slice(0, 10);
+	if (
+		!normalizedStart ||
+		!/^\d{4}-\d{2}-\d{2}$/.test(normalizedStart) ||
+		!Number.isFinite(Date.parse(`${normalizedStart}T00:00:00.000Z`))
+	) {
+		return [];
+	}
+
+	// Normalize before cache lookup so aliases (e.g. EIMI.UK / EIMI.L) share one entry
+	const mappedTicker = resolveYahooSymbol(rawClean);
+	if (!mappedTicker) return [];
 
 	try {
-		console.log(`[YAHOO API] Pobieranie wykresu dla: ${mappedTicker}`);
-
-		// ZMIANA: Używamy nowej metody .chart() i podajemy period2 (dzisiaj)
-		const result = await yahooFinance.chart(mappedTicker, {
-			period1: new Date(startDateStr),
-			period2: new Date(), // Wymagane przez nowe API Yahoo!
-			interval: "1d",
-		});
-
-		// ZMIANA: .chart() zwraca obiekt z polem 'quotes'
-		return result.quotes
-			.filter((r: any) => r.close !== null && r.close !== undefined) // Pomiń dni wolne od giełdy
-			.map((r: any) => ({
-				date: new Date(r.date).toISOString().split("T")[0],
-				price: Number(r.close),
-			}));
+		return await cachedFetchHistoricalData(mappedTicker, normalizedStart);
 	} catch (error) {
 		console.error(`[YAHOO ERROR] Błąd dla ${mappedTicker}:`, error);
 		return [];
 	}
 }
-
-export const getCachedHistoricalPrices = unstable_cache(
-	async (ticker: string, startDateStr: string) => {
-		return await fetchHistoricalData(ticker, startDateStr);
-	},
-	// ZMIANA KLUCZA CACHE: Wymusza pobranie nowych danych, zamiast brania błędów z pamięci
-	["yahoo-chart-prices-v1"],
-	{ revalidate: 86400 },
-);

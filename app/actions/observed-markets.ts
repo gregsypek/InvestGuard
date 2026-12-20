@@ -6,11 +6,13 @@ import { auth } from "@/auth";
 import { backfillObservedAssetHistory } from "@/lib/actions/backfill-asset-history";
 import { db } from "@/lib/db";
 
-const ROLE_LIMITS = {
+const ROLE_LIMITS: Record<string, number> = {
 	REGULAR: 3,
 	SUBSCRIBER: 10,
 	ADMIN: 99,
 };
+
+const BACKFILL_CHUNK_SIZE = 5;
 
 export async function saveObservedMarkets(
 	selectedAssetNames: string[],
@@ -22,9 +24,17 @@ export async function saveObservedMarkets(
 	}
 
 	const userRole = session.user.role || "REGULAR";
-	const maxLimit = ROLE_LIMITS[userRole as keyof typeof ROLE_LIMITS];
+	const maxLimit = ROLE_LIMITS[userRole] ?? ROLE_LIMITS.REGULAR;
 
-	if (selectedAssetNames.length > maxLimit) {
+	// Deduplicate while keeping exact asset names for DB matching
+	const uniqueAssetNames = Array.from(
+		new Set(selectedAssetNames.filter((name) => name.trim().length > 0)),
+	);
+	const uniqueIndices = Array.from(
+		new Set(selectedIndices.map((idx) => idx.trim()).filter(Boolean)),
+	);
+
+	if (uniqueAssetNames.length > maxLimit) {
 		return {
 			success: false,
 			error: `Twój plan pozwala na obserwowanie maksymalnie ${maxLimit} rynków z Twojego portfela.`,
@@ -32,49 +42,70 @@ export async function saveObservedMarkets(
 	}
 
 	try {
-		// 1. Reset and update observed portfolio assets
-		await db.asset.updateMany({
-			where: { portfolio: { userId: session.user.id } },
-			data: { isObserved: false },
-		});
+		// 1. Atomically update observed portfolio assets and global indices
+		await db.$transaction([
+			db.asset.updateMany({
+				where: { portfolio: { userId: session.user.id } },
+				data: { isObserved: false },
+			}),
+			...(uniqueAssetNames.length > 0
+				? [
+						db.asset.updateMany({
+							where: {
+								portfolio: { userId: session.user.id },
+								name: { in: uniqueAssetNames },
+							},
+							data: { isObserved: true },
+						}),
+					]
+				: []),
+			db.user.update({
+				where: { id: session.user.id },
+				data: { observedIndices: uniqueIndices },
+			}),
+		]);
 
-		if (selectedAssetNames.length > 0) {
-			await db.asset.updateMany({
+		// 2. Backfill 5-year history in IndexHistory for paid tiers (SUBSCRIBER / ADMIN)
+		if (
+			uniqueAssetNames.length > 0 &&
+			(userRole === "ADMIN" || userRole === "SUBSCRIBER")
+		) {
+			const observedAssets = await db.asset.findMany({
 				where: {
 					portfolio: { userId: session.user.id },
-					name: { in: selectedAssetNames },
+					name: { in: uniqueAssetNames },
+					ticker: { not: null },
+					category: { notIn: ["BONDS", "CASH"] },
 				},
-				data: { isObserved: true },
+				select: { ticker: true, name: true },
 			});
 
-			// 2. Backfill 2-year history in IndexHistory for paid tiers (SUBSCRIBER / ADMIN)
-			if (userRole === "ADMIN" || userRole === "SUBSCRIBER") {
-				const observedAssets = await db.asset.findMany({
-					where: {
-						portfolio: { userId: session.user.id },
-						name: { in: selectedAssetNames },
-						ticker: { not: null },
-						category: { notIn: ["BONDS", "CASH"] },
-					},
-					select: { ticker: true, name: true },
-				});
+			// Deduplicate tickers (e.g. same ETF held across multiple portfolios)
+			const uniqueByTicker = new Map<string, string>();
+			for (const asset of observedAssets) {
+				const key = asset.ticker?.trim().toUpperCase();
+				if (key && !uniqueByTicker.has(key)) {
+					uniqueByTicker.set(key, asset.name);
+				}
+			}
 
-				await Promise.all(
-					observedAssets.map((asset) =>
-						backfillObservedAssetHistory(asset.ticker!, asset.name),
+			const entries = Array.from(uniqueByTicker.entries());
+			for (let i = 0; i < entries.length; i += BACKFILL_CHUNK_SIZE) {
+				const chunk = entries.slice(i, i + BACKFILL_CHUNK_SIZE);
+				const settled = await Promise.allSettled(
+					chunk.map(([ticker, name]) =>
+						backfillObservedAssetHistory(ticker, name),
 					),
 				);
+				for (const item of settled) {
+					if (item.status === "rejected") {
+						console.error("Observed asset backfill failed:", item.reason);
+					}
+				}
 			}
 		}
 
-		// 3. Save global indices in user profile
-		await db.user.update({
-			where: { id: session.user.id },
-			data: { observedIndices: selectedIndices },
-		});
-
 		revalidateTag("indices", { expire: 0 });
-
 		revalidatePath("/dashboard");
 		revalidatePath("/");
 		revalidatePath("/settings");

@@ -11,6 +11,9 @@ const yahooFinance = new YahooFinance({
 const EXCLUDED_TICKERS = new Set(["CASH", "UNKNOWN", "TEST_ETF"]);
 
 interface YahooChartResult {
+	meta?: {
+		currency?: string | null;
+	};
 	quotes?: Array<{
 		date?: Date | string | null;
 		close?: number | null;
@@ -20,6 +23,7 @@ interface YahooChartResult {
 export interface HistoricalPricePoint {
 	date: string;
 	price: number;
+	currency: string;
 }
 
 async function fetchHistoricalData(
@@ -45,6 +49,12 @@ async function fetchHistoricalData(
 	);
 
 	const result = rawResult as YahooChartResult | null | undefined;
+	const rawCurrency = (result?.meta?.currency || "").trim();
+	// London quotes are commonly returned in pence (GBp / GBX)
+	const isPence = rawCurrency === "GBp" || rawCurrency === "GBX";
+	const multiplier = isPence ? 0.01 : 1;
+	const currency = isPence ? "GBP" : rawCurrency.toUpperCase();
+
 	const quotes = (result?.quotes ?? []).filter(
 		(r) => r.date && typeof r.close === "number" && r.close > 0,
 	);
@@ -53,7 +63,7 @@ async function fetchHistoricalData(
 	const byDay = new Map<string, number>();
 	for (const q of quotes) {
 		const isoDay = new Date(q.date!).toISOString().slice(0, 10);
-		byDay.set(isoDay, q.close as number);
+		byDay.set(isoDay, (q.close as number) * multiplier);
 	}
 
 	return Array.from(byDay.keys())
@@ -61,6 +71,7 @@ async function fetchHistoricalData(
 		.map((date) => ({
 			date,
 			price: byDay.get(date)!,
+			currency,
 		}));
 }
 
@@ -68,7 +79,7 @@ const cachedFetchHistoricalData = unstable_cache(
 	async (mappedTicker: string, startDateStr: string) => {
 		return await fetchHistoricalData(mappedTicker, startDateStr);
 	},
-	["yahoo-chart-prices-v2"],
+	["yahoo-chart-prices-v3"],
 	{ revalidate: 86400 },
 );
 

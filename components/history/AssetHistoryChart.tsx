@@ -16,7 +16,10 @@ import { useEffect, useState } from "react";
 
 import { ChartContainer } from "../shared/ChartContainer";
 import { format } from "date-fns";
-import { getCachedHistoricalPrices } from "@/lib/actions/yahoo.actions";
+import {
+	getCachedHistoricalPrices,
+	type HistoricalPricePoint,
+} from "@/lib/actions/yahoo.actions";
 import { pl } from "date-fns/locale";
 import { useChartContext } from "../providers/ChartProvider";
 
@@ -24,6 +27,15 @@ export interface TransactionPoint {
 	date: string;
 	type: "BUY" | "SELL";
 	price: number;
+}
+
+interface ChartPoint {
+	date: string;
+	price: number;
+	currency: string;
+	buyPoint: number | null;
+	sellPoint: number | null;
+	txs: TransactionPoint[];
 }
 
 interface AssetHistoryChartProps {
@@ -35,13 +47,19 @@ export function AssetHistoryChart({
 	ticker,
 	transactions,
 }: AssetHistoryChartProps) {
-	const [chartData, setChartData] = useState<any[]>([]);
+	const [chartData, setChartData] = useState<ChartPoint[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
 	const [isFullscreen, setIsFullscreen] = useState(false);
 
 	useEffect(() => {
+		let cancelled = false;
+
 		async function loadData() {
-			if (!ticker) return;
+			if (!ticker) {
+				setChartData([]);
+				setIsLoading(false);
+				return;
+			}
 			setIsLoading(true);
 
 			const sortedTxs = [...transactions].sort(
@@ -55,20 +73,32 @@ export function AssetHistoryChart({
 						)
 					: new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
 
-			const rawYahooData = await getCachedHistoricalPrices(
-				ticker,
-				startDate.toISOString(),
-			);
+			const rawYahooData: HistoricalPricePoint[] =
+				await getCachedHistoricalPrices(ticker, startDate.toISOString());
 
-			const mergedData = rawYahooData.map((day: any) => {
-				const txOnThisDay = transactions.find((t) => t.date === day.date);
+			if (cancelled) return;
+
+			// Index transactions by YYYY-MM-DD so multiple same-day orders or ISO timestamps match
+			const txByDate = new Map<string, TransactionPoint[]>();
+			for (const tx of transactions) {
+				const dayKey = tx.date.slice(0, 10);
+				const bucket = txByDate.get(dayKey) ?? [];
+				bucket.push(tx);
+				txByDate.set(dayKey, bucket);
+			}
+
+			const mergedData: ChartPoint[] = rawYahooData.map((day) => {
+				const dayTxs = txByDate.get(day.date) ?? [];
+				const hasBuy = dayTxs.some((t) => t.type === "BUY");
+				const hasSell = dayTxs.some((t) => t.type === "SELL");
 
 				return {
 					date: day.date,
 					price: day.price,
-					buyPoint: txOnThisDay?.type === "BUY" ? day.price : null,
-					sellPoint: txOnThisDay?.type === "SELL" ? day.price : null,
-					actualTxPricePln: txOnThisDay ? txOnThisDay.price : null,
+					currency: day.currency || "",
+					buyPoint: hasBuy ? day.price : null,
+					sellPoint: hasSell ? day.price : null,
+					txs: dayTxs,
 				};
 			});
 
@@ -77,6 +107,10 @@ export function AssetHistoryChart({
 		}
 
 		loadData();
+
+		return () => {
+			cancelled = true;
+		};
 	}, [ticker, transactions]);
 
 	if (isLoading) {
@@ -112,8 +146,8 @@ export function AssetHistoryChart({
 					/>
 					<XAxis
 						dataKey="date"
-						tickFormatter={(val) =>
-							format(new Date(val), "dd MMM", { locale: pl })
+						tickFormatter={(val: string) =>
+							format(new Date(`${val}T00:00:00.000Z`), "dd MMM", { locale: pl })
 						}
 						tick={{ fontSize: 10, fill: "#64748b" }}
 						tickLine={false}
@@ -123,8 +157,8 @@ export function AssetHistoryChart({
 
 					<YAxis
 						domain={["auto", "auto"]}
-						tickFormatter={(val) =>
-							val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val
+						tickFormatter={(val: number) =>
+							val >= 1000 ? `${(val / 1000).toFixed(0)}k` : String(val)
 						}
 						tick={{ fontSize: 10, fill: "#64748b" }}
 						tickLine={false}
@@ -194,7 +228,7 @@ export function AssetHistoryChart({
 
 interface CustomTooltipProps {
 	active?: boolean;
-	payload?: any[];
+	payload?: Array<{ payload: ChartPoint }>;
 	label?: string;
 }
 
@@ -202,9 +236,9 @@ function CustomTxTooltip({ active, payload, label }: CustomTooltipProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	if (active && payload && payload.length) {
+	if (active && payload && payload.length > 0 && label) {
 		const data = payload[0].payload;
-		const dateStr = format(new Date(label as string), "dd MMMM yyyy", {
+		const dateStr = format(new Date(`${label}T00:00:00.000Z`), "dd MMMM yyyy", {
 			locale: pl,
 		});
 
@@ -215,27 +249,30 @@ function CustomTxTooltip({ active, payload, label }: CustomTooltipProps) {
 				</p>
 				<p className="text-sm font-bold text-blue-400">
 					Wycena rynkowa: {data.price.toFixed(2)}
+					{data.currency ? ` ${data.currency}` : ""}
 				</p>
 
-				{data.actualTxPricePln && (
-					<div className="mt-2 pt-2 border-t border-slate-800 border-dashed">
-						<p className="text-xs font-bold text-slate-300">
-							Twój kurs (baza):{" "}
-							<span className="text-white">
-								{formatCurrency(convertPLN(data.actualTxPricePln))}{" "}
-								{currencySymbol}
-							</span>
-						</p>
-						{data.buyPoint && (
-							<p className="text-[11px] font-black text-emerald-500 uppercase tracking-widest mt-1">
-								🎯 Dokonano zakupu
-							</p>
-						)}
-						{data.sellPoint && (
-							<p className="text-[11px] font-black text-rose-500 uppercase tracking-widest mt-1">
-								🤝 Sprzedaż waloru
-							</p>
-						)}
+				{data.txs.length > 0 && (
+					<div className="mt-2 pt-2 border-t border-slate-800 border-dashed space-y-2">
+						{data.txs.map((tx, idx) => (
+							<div key={`${tx.date}-${tx.type}-${idx}`}>
+								<p className="text-xs font-bold text-slate-300">
+									Twój kurs (baza):{" "}
+									<span className="text-white">
+										{formatCurrency(convertPLN(tx.price))} {currencySymbol}
+									</span>
+								</p>
+								{tx.type === "BUY" ? (
+									<p className="text-[11px] font-black text-emerald-500 uppercase tracking-widest mt-0.5">
+										🎯 Dokonano zakupu
+									</p>
+								) : (
+									<p className="text-[11px] font-black text-rose-500 uppercase tracking-widest mt-0.5">
+										🤝 Sprzedaż waloru
+									</p>
+								)}
+							</div>
+						))}
 					</div>
 				)}
 			</div>

@@ -1,5 +1,3 @@
-// lib/market-api.ts
-
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { BOND_TEMPLATES } from "./constants";

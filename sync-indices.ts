@@ -1,106 +1,55 @@
 import "dotenv/config";
 
+import { GLOBAL_INDICES, resolveYahooSymbol } from "./lib/market-symbols";
+
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import YahooFinance from "yahoo-finance2";
-import { formatYahooTicker } from "./lib/market-api";
 
 const yahooFinance = new YahooFinance({
-	suppressNotices: ["ripHistorical"],
+	suppressNotices: ["yahooSurvey", "ripHistorical"],
 });
-const GLOBAL_INDICES = [
-	{ id: "SP500", name: "S&P 500", tickers: ["^GSPC"] },
-	{ id: "NASDAQ", name: "NASDAQ 100", tickers: ["^IXIC"] },
-	{ id: "WIG20", name: "WIG20", tickers: ["STOOQ:wig20", "EPOL"] },
-	{ id: "DAX", name: "DAX", tickers: ["^GDAXI"] },
-	{ id: "GOLD", name: "Złoto (GC=F)", tickers: ["GC=F", "GLD"] },
-	{ id: "BTC", name: "Bitcoin", tickers: ["BTC-USD"] },
-];
+
+const EXCLUDED_TICKERS = new Set(["CASH", "UNKNOWN", "TEST_ETF"]);
+
+// Single source of truth from market-symbols.ts prevents scale mismatches with hourly cron
+const INDICES_TO_SYNC = Object.entries(GLOBAL_INDICES).map(([id, cfg]) => ({
+	id,
+	name: cfg.name,
+	yahooSymbol: cfg.yahooSymbol,
+}));
 
 const prisma = new PrismaClient({
 	adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
 });
 
+interface YahooChartResult {
+	quotes?: Array<{
+		date?: Date | string | null;
+		close?: number | null;
+	}>;
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Fetch full daily history from Stooq CSV with browser headers (used for Polish indices like WIG20)
-async function fetchFromStooq(
-	stooqSymbol: string,
-	indexId: string,
-	startDate: string,
-	endDate: string,
-) {
-	const urls = [
-		`https://stooq.pl/q/d/l/?s=${stooqSymbol}&i=d`,
-		`https://stooq.com/q/d/l/?s=${stooqSymbol}&i=d`,
-	];
-
-	for (const url of urls) {
-		try {
-			const res = await fetch(url, {
-				headers: {
-					"User-Agent":
-						"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-					Accept: "text/csv,text/plain,*/*",
-					Referer: "https://stooq.pl/",
-				},
-			});
-
-			if (!res.ok) continue;
-
-			const csvText = await res.text();
-			const lines = csvText.trim().split("\n");
-
-			// Guard against Stooq rate-limit message or HTML response
-			if (
-				lines.length <= 2 ||
-				(!lines[0].toLowerCase().includes("data") &&
-					!lines[0].toLowerCase().includes("date"))
-			) {
-				console.warn(
-					`⚠️ Stooq zwrócił nieoczekiwaną odpowiedź (${url}): ${lines[0]?.slice(0, 80)}`,
-				);
-				continue;
-			}
-
-			const records: { symbol: string; date: Date; closePrice: number }[] = [];
-			for (let i = 1; i < lines.length; i++) {
-				const cols = lines[i].split(",");
-				if (cols.length < 5) continue;
-				const dateStr = cols[0].trim();
-				if (dateStr < startDate || dateStr > endDate) continue;
-
-				const close = parseFloat(cols[4]);
-				if (!isNaN(close) && close > 0) {
-					records.push({
-						symbol: indexId,
-						date: new Date(`${dateStr}T00:00:00.000Z`),
-						closePrice: close,
-					});
-				}
-			}
-
-			if (records.length > 10) {
-				return records;
-			}
-		} catch {
-			// Try next Stooq mirror
-		}
-	}
-
-	return [];
+function shiftUtcDays(date: Date, days: number): Date {
+	const d = new Date(date.getTime());
+	d.setUTCDate(d.getUTCDate() + days);
+	return d;
 }
 
 async function main() {
 	const defaultStartDate = "2020-01-01";
 	const today = new Date();
-	const endDate = today.toISOString().split("T")[0];
-	const todayStr = endDate;
+	today.setUTCHours(0, 0, 0, 0);
 
-	console.log(`🌐 Sprawdzanie i aktualizacja indeksów (do ${endDate})...`);
+	const todayStr = today.toISOString().slice(0, 10);
+	// Add 1 day because Yahoo Finance treats period2 as exclusive
+	const exclusiveEndDate = shiftUtcDays(today, 1).toISOString().slice(0, 10);
 
-	for (const index of GLOBAL_INDICES) {
-		// Check existing records in DB to avoid redundant fetches and writes
+	console.log(`🌐 Sprawdzanie i aktualizacja indeksów (do ${todayStr})...`);
+
+	for (const index of INDICES_TO_SYNC) {
 		const [existingCount, latestDbRecord] = await Promise.all([
 			prisma.indexHistory.count({ where: { symbol: index.id } }),
 			prisma.indexHistory.findFirst({
@@ -120,180 +69,159 @@ async function main() {
 			// Skip completely if index already has fresh data (within last 2 days / weekend)
 			if (diffDays <= 2) {
 				console.log(
-					`⏭️ ${index.id} jest już aktualny (${existingCount} dni, ostatni: ${latestDbRecord.date.toISOString().split("T")[0]}). Pomijam.`,
+					`⏭️ ${index.id} jest już aktualny (${existingCount} dni, ostatni: ${latestDbRecord.date.toISOString().slice(0, 10)}). Pomijam.`,
 				);
 				continue;
 			}
 
-			// Incremental sync starting from the last recorded date
-			fetchStartDate = latestDbRecord.date.toISOString().split("T")[0];
+			fetchStartDate = latestDbRecord.date.toISOString().slice(0, 10);
 			console.log(
 				`🔄 Przyrostowa aktualizacja ${index.id} od ${fetchStartDate}...`,
 			);
 		} else if (existingCount > 0) {
-			// Wipe incomplete history only for this specific broken symbol (e.g., WIG20 with 1 row)
 			console.log(
 				`🧹 Czyszczenie niepełnej historii dla ${index.id} (${existingCount} rekordów)...`,
 			);
 			await prisma.indexHistory.deleteMany({ where: { symbol: index.id } });
 		}
 
-		let fetchedRecords: { symbol: string; date: Date; closePrice: number }[] =
-			[];
 		const minRequiredRecords = isFullBackfill ? 10 : 1;
 
-		for (const ticker of index.tickers) {
-			try {
-				console.log(
-					`Próba pobierania: ${index.id} (źródło: ${ticker}, od ${fetchStartDate})...`,
-				);
+		try {
+			console.log(
+				`Próba pobierania: ${index.id} (źródło: ${index.yahooSymbol}, od ${fetchStartDate})...`,
+			);
 
-				// Handle Stooq CSV source
-				if (ticker.startsWith("STOOQ:")) {
-					const stooqCode = ticker.replace("STOOQ:", "");
-					const stooqRecords = await fetchFromStooq(
-						stooqCode,
-						index.id,
-						fetchStartDate,
-						endDate,
-					);
-					if (stooqRecords.length >= minRequiredRecords) {
-						fetchedRecords = stooqRecords;
-						console.log(
-							`✅ Pobrano ${fetchedRecords.length} dni dla ${index.id} ze Stooq.`,
-						);
-						break;
-					}
-					continue;
-				}
-
-				const result = await yahooFinance.chart(ticker, {
+			const rawResult = await yahooFinance.chart(
+				index.yahooSymbol,
+				{
 					period1: fetchStartDate,
-					period2: endDate,
+					period2: exclusiveEndDate,
 					interval: "1d",
-				});
+				},
+				{ validateResult: false },
+			);
 
-				if (result && result.quotes && result.quotes.length > 0) {
-					const rawQuotes = result.quotes.filter(
-						(q) => q.close != null && q.close > 0,
-					);
+			const result = rawResult as YahooChartResult | null | undefined;
+			const rawQuotes = (result?.quotes ?? []).filter(
+				(q) => q.date && typeof q.close === "number" && q.close > 0,
+			);
 
-					let lastValidPrice = 0;
-					const cleanedQuotes: {
-						symbol: string;
-						date: Date;
-						closePrice: number;
-					}[] = [];
+			// Deduplicate candles by UTC calendar day (keep latest valid close)
+			const byDay = new Map<string, number>();
+			for (const q of rawQuotes) {
+				const isoDay = new Date(q.date!).toISOString().slice(0, 10);
+				byDay.set(isoDay, q.close as number);
+			}
 
-					for (const quote of rawQuotes) {
-						const currentPrice = quote.close!;
-						const quoteDate = new Date(quote.date);
-						const quoteDateStr = quoteDate.toISOString().split("T")[0];
+			const sortedDays = Array.from(byDay.keys()).sort((a, b) =>
+				a.localeCompare(b),
+			);
 
-						// Guard against anomalous bad ticks on GOLD (>30% single-day jump)
-						if (index.id === "GOLD" && lastValidPrice > 0) {
-							const changeRatio =
-								Math.abs(currentPrice - lastValidPrice) / lastValidPrice;
-							if (changeRatio > 0.3) {
-								console.warn(
-									`⚠️ Odrzucono anomalny punkt cenowy dla ${index.id} (${quoteDateStr}): ${currentPrice}`,
-								);
-								continue;
-							}
+			let lastValidPrice = 0;
+			const cleanedQuotes: {
+				symbol: string;
+				date: Date;
+				closePrice: number;
+			}[] = [];
 
-							if (
-								quoteDateStr === todayStr &&
-								currentPrice < lastValidPrice * 0.7
-							) {
-								console.warn(
-									`⚠️ Pominięto niepełną dzisiejszą świecę dla ${index.id}.`,
-								);
-								continue;
-							}
-						}
+			for (const quoteDateStr of sortedDays) {
+				const currentPrice = byDay.get(quoteDateStr)!;
 
-						lastValidPrice = currentPrice;
-						cleanedQuotes.push({
-							symbol: index.id,
-							date: quoteDate,
-							closePrice: currentPrice,
-						});
+				// Guard against anomalous bad ticks on GOLD (>30% single-day jump)
+				if (index.id === "GOLD" && lastValidPrice > 0) {
+					const changeRatio =
+						Math.abs(currentPrice - lastValidPrice) / lastValidPrice;
+					if (changeRatio > 0.3) {
+						console.warn(
+							`⚠️ Odrzucono anomalny punkt cenowy dla ${index.id} (${quoteDateStr}): ${currentPrice}`,
+						);
+						continue;
 					}
 
-					if (cleanedQuotes.length >= minRequiredRecords) {
-						fetchedRecords = cleanedQuotes;
-						console.log(
-							`✅ Pobrano i oczyszczono ${fetchedRecords.length} dni dla ${index.id} (${ticker}).`,
+					if (
+						quoteDateStr === todayStr &&
+						currentPrice < lastValidPrice * 0.7
+					) {
+						console.warn(
+							`⚠️ Pominięto niepełną dzisiejszą świecę dla ${index.id}.`,
 						);
-						break;
+						continue;
 					}
 				}
-			} catch (error) {
-				console.warn(
-					`⚠️ Źródło ${ticker} nie zwróciło danych dla ${index.id}, próbuję kolejny...`,
-				);
+
+				lastValidPrice = currentPrice;
+				cleanedQuotes.push({
+					symbol: index.id,
+					date: new Date(`${quoteDateStr}T00:00:00.000Z`),
+					closePrice: currentPrice,
+				});
 			}
-			await sleep(500);
-		}
 
-		if (fetchedRecords.length > 0) {
-			await prisma.indexHistory.createMany({
-				data: fetchedRecords,
-				skipDuplicates: true,
-			});
-
-			// Fetch the 2 latest candles from DB to compute accurate dailyChange
-			const recentCandles = await prisma.indexHistory.findMany({
-				where: { symbol: index.id },
-				orderBy: { date: "desc" },
-				take: 2,
-				select: { closePrice: true },
-			});
-
-			const latestCandle = recentCandles[0];
-			const prevCandle = recentCandles[1];
-
-			if (latestCandle) {
-				const dailyChange =
-					prevCandle && prevCandle.closePrice > 0
-						? Number(
-								(
-									((latestCandle.closePrice - prevCandle.closePrice) /
-										prevCandle.closePrice) *
-									100
-								).toFixed(2),
-							)
-						: 0;
-
-				await prisma.marketIndex.upsert({
-					where: { symbol: index.id },
-					update: {
-						name: index.name,
-						price: latestCandle.closePrice,
-						dailyChange,
-						updatedAt: new Date(),
-					},
-					create: {
-						symbol: index.id,
-						name: index.name,
-						price: latestCandle.closePrice,
-						dailyChange,
-						updatedAt: new Date(),
-					},
+			if (cleanedQuotes.length >= minRequiredRecords) {
+				await prisma.indexHistory.createMany({
+					data: cleanedQuotes,
+					skipDuplicates: true,
 				});
 
-				console.log(
-					`💾 Zapisano ${fetchedRecords.length} rekordów w IndexHistory oraz zaktualizowano MarketIndex dla ${index.id} (${latestCandle.closePrice}, ${dailyChange}%).`,
-				);
+				// Fetch the 2 latest candles from DB to compute accurate dailyChange
+				const recentCandles = await prisma.indexHistory.findMany({
+					where: { symbol: index.id },
+					orderBy: { date: "desc" },
+					take: 2,
+					select: { closePrice: true },
+				});
+
+				const latestCandle = recentCandles[0];
+				const prevCandle = recentCandles[1];
+
+				if (latestCandle) {
+					const dailyChange =
+						prevCandle && prevCandle.closePrice > 0
+							? Number(
+									(
+										((latestCandle.closePrice - prevCandle.closePrice) /
+											prevCandle.closePrice) *
+										100
+									).toFixed(2),
+								)
+							: 0;
+
+					await prisma.marketIndex.upsert({
+						where: { symbol: index.id },
+						update: {
+							name: index.name,
+							price: latestCandle.closePrice,
+							dailyChange,
+							updatedAt: new Date(),
+						},
+						create: {
+							symbol: index.id,
+							name: index.name,
+							price: latestCandle.closePrice,
+							dailyChange,
+							updatedAt: new Date(),
+						},
+					});
+
+					console.log(
+						`💾 Zapisano ${cleanedQuotes.length} rekordów w IndexHistory oraz zaktualizowano MarketIndex dla ${index.id} (${latestCandle.closePrice}, ${dailyChange}%).`,
+					);
+				}
+			} else {
+				console.error(`❌ Brak wystarczających danych dla ${index.id}.`);
 			}
-		} else {
-			console.error(`❌ Nie udało się pobrać danych dla ${index.id}.`);
+		} catch (err) {
+			console.error(
+				`❌ Nie udało się pobrać danych dla ${index.id} (${index.yahooSymbol}):`,
+				err,
+			);
 		}
 
 		await sleep(500);
 	}
 
-	// Backfill 2-year history only for real ADMIN/SUBSCRIBER users' observed market assets
+	// Backfill 5-year history only for real ADMIN/SUBSCRIBER users' observed market assets
 	const observedAssets = await prisma.asset.findMany({
 		where: {
 			isObserved: true,
@@ -307,76 +235,110 @@ async function main() {
 			},
 		},
 		select: { ticker: true, name: true },
-		distinct: ["ticker"],
 	});
 
+	const seenObserved = new Set<string>();
+	const fiveYearsAgo = new Date(today.getTime());
+	fiveYearsAgo.setUTCFullYear(fiveYearsAgo.getUTCFullYear() - 5);
+	const observedStartStr = fiveYearsAgo.toISOString().slice(0, 10);
+	const minCheckDate = shiftUtcDays(fiveYearsAgo, 14);
+
 	for (const asset of observedAssets) {
-		const rawTicker = asset.ticker!;
-		const count = await prisma.indexHistory.count({
-			where: { symbol: rawTicker },
+		const symbolKey = asset.ticker?.trim().toUpperCase();
+		if (
+			!symbolKey ||
+			EXCLUDED_TICKERS.has(symbolKey) ||
+			seenObserved.has(symbolKey)
+		) {
+			continue;
+		}
+		seenObserved.add(symbolKey);
+
+		const existing = await prisma.indexHistory.aggregate({
+			where: { symbol: symbolKey },
+			_min: { date: true },
+			_count: { _all: true },
 		});
-		if (count > 10) {
+
+		if (existing._min.date && existing._min.date <= minCheckDate) {
 			console.log(
-				`⏭️ Walor ${rawTicker} ma już historię (${count} dni). Pomijam.`,
+				`⏭️ Walor ${symbolKey} ma już pełną 5-letnią historię (${existing._count._all} dni). Pomijam.`,
 			);
 			continue;
 		}
 
-		const tickerMap: Record<string, string> = {
-			"SP20.NL": "IS20.DE",
-			"EIMI.UK": "EIMI.L",
-			"ALAG.UK": "ALAG.L",
-			BTC: "BTC-USD",
-			"OWL.US": "OWL",
-		};
-		const baseTicker = rawTicker.split("_")[0];
-		const yahooSymbol = formatYahooTicker(tickerMap[baseTicker] || baseTicker);
+		const yahooSymbol = resolveYahooSymbol(symbolKey);
+		if (!yahooSymbol) continue;
 
 		try {
-			const res = await yahooFinance.chart(yahooSymbol, {
-				period1: "2024-01-01",
-				period2: endDate,
-				interval: "1d",
-			});
-			const quotes = (res?.quotes || []).filter(
-				(q) => q.close != null && q.close > 0,
+			const rawRes = await yahooFinance.chart(
+				yahooSymbol,
+				{
+					period1: observedStartStr,
+					period2: exclusiveEndDate,
+					interval: "1d",
+				},
+				{ validateResult: false },
 			);
+
+			const res = rawRes as YahooChartResult | null | undefined;
+			const quotes = (res?.quotes ?? []).filter(
+				(q) => q.date && typeof q.close === "number" && q.close > 0,
+			);
+
 			if (quotes.length > 0) {
-				const latest = quotes[quotes.length - 1];
-				const prev = quotes[quotes.length - 2];
+				const byDay = new Map<string, number>();
+				for (const q of quotes) {
+					const isoDay = new Date(q.date!).toISOString().slice(0, 10);
+					byDay.set(isoDay, q.close as number);
+				}
+
+				const sortedDays = Array.from(byDay.keys()).sort((a, b) =>
+					a.localeCompare(b),
+				);
+				const latestClose = byDay.get(sortedDays[sortedDays.length - 1])!;
+				const prevClose =
+					sortedDays.length > 1
+						? byDay.get(sortedDays[sortedDays.length - 2])!
+						: null;
 				const dailyChange =
-					prev && prev.close
-						? Number(
-								(((latest.close! - prev.close) / prev.close) * 100).toFixed(2),
-							)
+					prevClose && prevClose > 0
+						? Number((((latestClose - prevClose) / prevClose) * 100).toFixed(2))
 						: 0;
 
+				// Do not overwrite live hourly cron data for already tracked MarketIndex rows
 				await prisma.marketIndex.upsert({
-					where: { symbol: rawTicker },
-					update: { price: latest.close!, dailyChange, updatedAt: new Date() },
+					where: { symbol: symbolKey },
+					update: {},
 					create: {
-						symbol: rawTicker,
-						name: asset.name,
-						price: latest.close!,
+						symbol: symbolKey,
+						name: asset.name || symbolKey,
+						price: latestClose,
 						dailyChange,
 					},
 				});
 
-				await prisma.indexHistory.createMany({
-					data: quotes.map((q) => {
-						const d = new Date(q.date);
-						d.setUTCHours(0, 0, 0, 0);
-						return { symbol: rawTicker, date: d, closePrice: q.close! };
-					}),
-					skipDuplicates: true,
-				});
+				const records = sortedDays.map((isoDay) => ({
+					symbol: symbolKey,
+					date: new Date(`${isoDay}T00:00:00.000Z`),
+					closePrice: byDay.get(isoDay)!,
+				}));
+
+				const CHUNK_SIZE = 500;
+				for (let i = 0; i < records.length; i += CHUNK_SIZE) {
+					await prisma.indexHistory.createMany({
+						data: records.slice(i, i + CHUNK_SIZE),
+						skipDuplicates: true,
+					});
+				}
+
 				console.log(
-					`✅ Dociągnięto ${quotes.length} dni dla ${rawTicker} (${yahooSymbol}).`,
+					`✅ Dociągnięto ${records.length} dni dla ${symbolKey} (${yahooSymbol}).`,
 				);
 			}
 		} catch {
 			console.warn(
-				`⚠️ Nie udało się pobrać historii dla ${rawTicker} (${yahooSymbol}).`,
+				`⚠️ Nie udało się pobrać historii dla ${symbolKey} (${yahooSymbol}).`,
 			);
 		}
 		await sleep(400);
@@ -388,7 +350,7 @@ async function main() {
 main()
 	.catch((e) => {
 		console.error("Krytyczny Błąd Skryptu:", e);
-		process.exit(1);
+		process.exitCode = 1;
 	})
 	.finally(async () => {
 		await prisma.$disconnect();

@@ -1,10 +1,65 @@
+const FALLBACK_RATES_TO_PLN: Record<string, number> = {
+	PLN: 1,
+	USD: 4.0,
+	EUR: 4.3,
+	GBP: 5.0,
+};
+
+function getRateToPLN(
+	currencyCode: string,
+	exchangeRates: Record<string, number>,
+): number {
+	const code = currencyCode.toUpperCase();
+	if (code === "PLN") return 1;
+
+	// Support both "USDPLN" and stripped "USD" keys (RootLayout strips "PLN")
+	const directPairRate = exchangeRates[`${code}PLN`];
+	if (
+		typeof directPairRate === "number" &&
+		Number.isFinite(directPairRate) &&
+		directPairRate > 0
+	) {
+		return directPairRate;
+	}
+
+	const shortKeyRate = exchangeRates[code];
+	if (
+		typeof shortKeyRate === "number" &&
+		Number.isFinite(shortKeyRate) &&
+		shortKeyRate > 0
+	) {
+		return shortKeyRate;
+	}
+
+	return FALLBACK_RATES_TO_PLN[code] ?? 1;
+}
+
+// Convert numeric amount between supported currencies using PLN as pivot
+export const convertCurrency = (
+	amount: number,
+	sourceCurrency: string = "PLN",
+	targetCurrency: string = "PLN",
+	exchangeRates: Record<string, number> = {},
+): number => {
+	const src = sourceCurrency.toUpperCase();
+	const tgt = targetCurrency.toUpperCase();
+
+	if (src === tgt || !Number.isFinite(amount)) {
+		return amount;
+	}
+
+	const rateToPLN = getRateToPLN(src, exchangeRates);
+	const plnToTarget = 1 / getRateToPLN(tgt, exchangeRates);
+	return amount * rateToPLN * plnToTarget;
+};
+
 // Helper function to handle robust multi-currency formatting and automatic conversion
 export const formatCurrency = (
 	val: string | number | null | undefined,
 	decimals: number = 2,
-	currency: string = "PLN", // Waluta docelowa (wybrana przez użytkownika w UI)
-	sourceCurrency: string = "PLN", // Waluta źródłowa danych (np. "USD" dla BTC/Złota, "PLN" dla portfela)
-	exchangeRates: Record<string, number> = {}, // Słownik kursów, np. { USDPLN: 4.0, EURPLN: 4.3 }
+	currency: string = "PLN",
+	sourceCurrency: string = "PLN",
+	exchangeRates: Record<string, number> = {},
 ) => {
 	if (val === null || val === undefined) return "0,00";
 
@@ -23,37 +78,8 @@ export const formatCurrency = (
 	let num = parseFloat(normalized);
 	if (isNaN(num)) return val.toString();
 
-	// --- 🚀 INTELIGENTNA KONWERSJA WALUT ZABIEGAJĄCA PODWÓJNEMU PRZELICZANIU ---
-	const src = sourceCurrency.toUpperCase();
 	const tgt = currency.toUpperCase();
-
-	if (src !== tgt) {
-		// Szukamy kursu w bazie (np. USDPLN lub EURPLN)
-		const rateKeyUSDPLN = "USDPLN";
-		const rateKeyEURPLN = "EURPLN";
-
-		let rateToPLN = 1;
-		if (src === "USD") rateToPLN = exchangeRates[rateKeyUSDPLN] || 4.0; // Fallback 4.0 jeśli brak w bazie
-		if (src === "EUR") rateToPLN = exchangeRates[rateKeyEURPLN] || 4.3;
-
-		// 1. Najpierw przeliczamy źródło do PLN
-		let valueInPLN = num;
-		if (src === "USD" || src === "EUR") {
-			valueInPLN = num * rateToPLN;
-		}
-
-		// 2. Następnie z PLN przeliczamy na walutę docelową (tgt)
-		if (tgt === "PLN") {
-			num = valueInPLN;
-		} else if (tgt === "USD") {
-			const targetRate = exchangeRates[rateKeyUSDPLN] || 4.0;
-			num = valueInPLN / targetRate;
-		} else if (tgt === "EUR") {
-			const targetRate = exchangeRates[rateKeyEURPLN] || 4.3;
-			num = valueInPLN / targetRate;
-		}
-	}
-	// --------------------------------------------------------------------------
+	num = convertCurrency(num, sourceCurrency, tgt, exchangeRates);
 
 	const localeMap: Record<string, string> = {
 		PLN: "pl-PL",
@@ -70,7 +96,7 @@ export const formatCurrency = (
 	});
 };
 
-// EN: Helper to get symbol for dynamic UI labels ($ / € / zł)
+// Helper to get symbol for dynamic UI labels ($ / € / £ / PLN)
 export const getCurrencySymbol = (currency: string = "PLN"): string => {
 	switch (currency.toUpperCase()) {
 		case "USD":

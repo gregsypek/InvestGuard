@@ -18,7 +18,11 @@ import {
 	TrendingUp,
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
-import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import {
+	convertCurrency,
+	formatCurrency,
+	getCurrencySymbol,
+} from "@/lib/utils/format-currency";
 
 import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
@@ -30,6 +34,16 @@ import { useChartContext } from "../providers/ChartProvider";
 export interface MarketHistoryPoint {
 	date: string;
 	value: number;
+}
+
+interface MarketTooltipProps {
+	active?: boolean;
+	payload?: Array<{ value?: number }>;
+	label?: string | number;
+	color: string;
+	currency: string;
+	currencySymbol: string;
+	exchangeRates: Record<string, number>;
 }
 
 interface MarketDetailChartProps {
@@ -180,33 +194,11 @@ export function MarketDetailChart({
 		return filtered.length >= 2 ? filtered : sortedData.slice(-2);
 	}, [sortedData, effectiveRange, hasEnoughHistory]);
 
-	// Convert prices into the currently selected UI currency
+	// Convert prices into the currently selected UI currency using shared FX helper
 	const chartDataWithCurrency = useMemo(() => {
-		let rate = 1;
-		const src = srcCurrency.toUpperCase();
-		const tgt = currency.toUpperCase();
-
-		if (src !== tgt) {
-			const usdpln = exchangeRates["USDPLN"] || 4.0;
-			const eurpln = exchangeRates["EURPLN"] || 4.3;
-			const gbppln = exchangeRates["GBPPLN"] || 5.0;
-
-			let rateToPLN = 1;
-			if (src === "USD") rateToPLN = usdpln;
-			else if (src === "EUR") rateToPLN = eurpln;
-			else if (src === "GBP") rateToPLN = gbppln;
-
-			let plnToTgt = 1;
-			if (tgt === "USD") plnToTgt = 1 / usdpln;
-			else if (tgt === "EUR") plnToTgt = 1 / eurpln;
-			else if (tgt === "GBP") plnToTgt = 1 / gbppln;
-
-			rate = rateToPLN * plnToTgt;
-		}
-
 		return filteredData.map((d) => ({
 			date: d.date,
-			value: d.value * rate,
+			value: convertCurrency(d.value, srcCurrency, currency, exchangeRates),
 		}));
 	}, [filteredData, srcCurrency, currency, exchangeRates]);
 
@@ -462,7 +454,7 @@ function MarketTooltip({
 	currency,
 	currencySymbol,
 	exchangeRates,
-}: any) {
+}: MarketTooltipProps) {
 	if (!active || !payload || payload.length === 0) return null;
 	const val = payload[0].value;
 	const labelMs = parseDateToUtcMs(String(label));

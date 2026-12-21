@@ -19,6 +19,15 @@ const getUtcDate = (daysAgo: number): Date => {
 };
 
 async function main() {
+	if (
+		process.env.NODE_ENV === "production" ||
+		process.env.ALLOW_DESTRUCTIVE_SEED !== "true"
+	) {
+		throw new Error(
+			"Refusing to run destructive seed (deletes MarketIndex and IndexHistory). Set ALLOW_DESTRUCTIVE_SEED=true on a local test database to proceed.",
+		);
+	}
+
 	console.log("🧹 Czyszczenie środowiska testowego (demo@example.com)...");
 	await prisma.user.deleteMany({ where: { email: "demo@example.com" } });
 	await prisma.marketIndex.deleteMany();

@@ -1,12 +1,6 @@
 "use client";
 
-import {
-	differenceInDays,
-	endOfMonth,
-	endOfWeek,
-	format,
-	startOfYear,
-} from "date-fns";
+import { differenceInDays, format } from "date-fns";
 import { useMemo, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
@@ -178,11 +172,13 @@ export function useDashboardData({
 		switch (range) {
 			case "3M":
 				return daysAvailable < 30;
-			case "YTD":
+			case "YTD": {
+				const now = new Date();
+				const utcYearStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
 				return (
-					daysAvailable <
-					Math.min(30, differenceInDays(new Date(), startOfYear(new Date())))
+					daysAvailable < Math.min(30, differenceInDays(now, utcYearStart))
 				);
+			}
 			case "1Y":
 				return daysAvailable < 90;
 			case "3Y":
@@ -199,28 +195,28 @@ export function useDashboardData({
 		return `${dateObj.getUTCFullYear()}-${String(dateObj.getUTCMonth() + 1).padStart(2, "0")}-${String(dateObj.getUTCDate()).padStart(2, "0")}`;
 	};
 
-	// Compute cutoff date for the selected range
+	// Compute cutoff date for the selected range strictly in UTC
 	const rangeCutoffDate = useMemo(() => {
 		const now = new Date();
 		now.setUTCHours(0, 0, 0, 0);
 
 		switch (activeRange) {
 			case "1W":
-				return new Date(now.setDate(now.getDate() - 7));
+				return new Date(now.setUTCDate(now.getUTCDate() - 7));
 			case "1M":
-				return new Date(now.setMonth(now.getMonth() - 1));
+				return new Date(now.setUTCMonth(now.getUTCMonth() - 1));
 			case "3M":
-				return new Date(now.setMonth(now.getMonth() - 3));
+				return new Date(now.setUTCMonth(now.getUTCMonth() - 3));
 			case "6M":
-				return new Date(now.setMonth(now.getMonth() - 6));
+				return new Date(now.setUTCMonth(now.getUTCMonth() - 6));
 			case "YTD":
-				return startOfYear(new Date());
+				return new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
 			case "1Y":
-				return new Date(now.setFullYear(now.getFullYear() - 1));
+				return new Date(now.setUTCFullYear(now.getUTCFullYear() - 1));
 			case "3Y":
-				return new Date(now.setFullYear(now.getFullYear() - 3));
+				return new Date(now.setUTCFullYear(now.getUTCFullYear() - 3));
 			case "5Y":
-				return new Date(now.setFullYear(now.getFullYear() - 5));
+				return new Date(now.setUTCFullYear(now.getUTCFullYear() - 5));
 			case "CUSTOM":
 				return fromDate ? new Date(fromDate) : new Date(0);
 			case "MAX":
@@ -238,33 +234,78 @@ export function useDashboardData({
 			(s) => new Date(s.date).getTime() >= cutoffTime,
 		);
 		if (activeRange === "CUSTOM" && toDate) {
-			const toTime = new Date(toDate).getTime();
+			const toEnd = new Date(toDate);
+			toEnd.setUTCHours(23, 59, 59, 999);
+			const toTime = toEnd.getTime();
 			filtered = filtered.filter((s) => new Date(s.date).getTime() <= toTime);
 		}
 		return filtered;
 	}, [activeSourceSnapshots, rangeCutoffDate, activeRange, toDate]);
 
-	// STEP 2: Downsampling Compressor (preserves end-of-period twrIndex & sums externalCashFlow)
+	// STEP 2: Deduplicate same-day DB/LIVE rows and downsample long ranges in UTC
 	const compressedSnapshots = useMemo(() => {
 		if (timeFilteredSnapshots.length === 0) return [];
 
-		const dates = timeFilteredSnapshots.map((s) => new Date(s.date).getTime());
+		// Merge duplicate (portfolioId, YYYY-MM-DD) entries so cash flow/dailyChange are never double-counted
+		const dedupMap = new Map<string, SimulatedSnapshot>();
+		timeFilteredSnapshots.forEach((snap) => {
+			const dayKey = `${snap.portfolioId}|${getDateStr(snap.date)}`;
+			const isLiveSnap = snap.id === "LIVE" || Boolean(snap.isLive);
+			const existing = dedupMap.get(dayKey);
+
+			if (!existing) {
+				dedupMap.set(dayKey, snap);
+				return;
+			}
+
+			const existingIsLive = existing.id === "LIVE" || Boolean(existing.isLive);
+			if (isLiveSnap && !existingIsLive) {
+				dedupMap.set(dayKey, {
+					...existing,
+					totalValue: snap.totalValue,
+					externalCashFlow: existing.externalCashFlow ?? snap.externalCashFlow,
+					isLive: true,
+				});
+			} else if (!isLiveSnap && existingIsLive) {
+				dedupMap.set(dayKey, {
+					...snap,
+					totalValue: existing.totalValue,
+					externalCashFlow: snap.externalCashFlow ?? existing.externalCashFlow,
+					isLive: true,
+				});
+			}
+		});
+
+		const dedupedSnapshots = Array.from(dedupMap.values());
+		const dates = dedupedSnapshots.map((s) => new Date(s.date).getTime());
 		const minDate = Math.min(...dates);
 		const maxDate = Math.max(...dates);
 		const daysDiff = differenceInDays(new Date(maxDate), new Date(minDate));
 
-		if (daysDiff < 90) return timeFilteredSnapshots;
+		// Keep full 3M windows (90-92 days) at daily resolution
+		if (daysDiff <= 95) return dedupedSnapshots;
 
-		// Clamp period end dates to today so the current week/month never gets a future Sunday/month-end date
+		const getUtcPeriodEnd = (d: Date, mode: "WEEK" | "MONTH"): string => {
+			const u = new Date(
+				Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+			);
+			if (mode === "WEEK") {
+				const dow = u.getUTCDay(); // 0=Sun .. 6=Sat
+				const diffToSunday = dow === 0 ? 0 : 7 - dow;
+				u.setUTCDate(u.getUTCDate() + diffToSunday);
+			} else {
+				u.setUTCMonth(u.getUTCMonth() + 1, 0);
+			}
+			return u.toISOString().slice(0, 10);
+		};
+
+		// Clamp period end dates to today so the current week/month never gets a future date
 		const todayIso = new Date().toISOString().slice(0, 10);
+		const periodMode: "WEEK" | "MONTH" = daysDiff <= 730 ? "WEEK" : "MONTH";
 		const groupedByPeriod: Record<string, SimulatedSnapshot[]> = {};
 
-		timeFilteredSnapshots.forEach((snap) => {
-			const dateObj = new Date(snap.date);
-			const rawKey =
-				daysDiff <= 730
-					? format(endOfWeek(dateObj, { weekStartsOn: 1 }), "yyyy-MM-dd")
-					: format(endOfMonth(dateObj), "yyyy-MM-dd");
+		dedupedSnapshots.forEach((snap) => {
+			const rawKey = getUtcPeriodEnd(new Date(snap.date), periodMode);
 			const periodKey = rawKey > todayIso ? todayIso : rawKey;
 
 			if (!groupedByPeriod[periodKey]) groupedByPeriod[periodKey] = [];
@@ -364,10 +405,11 @@ export function useDashboardData({
 			const finalAbsoluteData: any[] = [];
 
 			// Track aggregated TWR index across selected portfolios
-			let prevAggVal = Object.values(preWindowState).reduce(
+			const initialAggVal = Object.values(preWindowState).reduce(
 				(s, x) => s + x.value,
 				0,
 			);
+			let prevAggVal = initialAggVal;
 			let aggTwrIndex = 1.0;
 
 			portfolioDates.forEach((dateStr) => {
@@ -476,12 +518,15 @@ export function useDashboardData({
 					const prevVal =
 						lastIdx > 0
 							? finalAbsoluteData[lastIdx - 1].totalPortfolioValue
-							: 0;
+							: initialAggVal;
+					const prevTwr = lastIdx > 0 ? baseData[lastIdx - 1].twrIndex : 1.0;
 					const todayCashFlow = finalAbsoluteData[lastIdx].netCashFlow;
-					const liveChange =
-						lastIdx > 0
-							? liveTotalVal - prevVal - todayCashFlow
-							: liveTotalVal - todayCashFlow;
+					const liveChange = liveTotalVal - prevVal - todayCashFlow;
+					const liveCapitalAtRisk = prevVal + todayCashFlow;
+					const liveDailyR =
+						liveCapitalAtRisk > 0.01
+							? (liveTotalVal - liveCapitalAtRisk) / liveCapitalAtRisk
+							: 0;
 
 					finalAbsoluteData[lastIdx] = {
 						...finalAbsoluteData[lastIdx],
@@ -494,6 +539,7 @@ export function useDashboardData({
 						value: Number(liveTotalVal.toFixed(2)),
 						change: Number(liveChange.toFixed(2)),
 						isPositive: liveChange >= 0,
+						twrIndex: prevTwr * (1 + liveDailyR),
 					};
 				}
 			}

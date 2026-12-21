@@ -1,5 +1,4 @@
 import { SimulatedSnapshot } from "@/components/ui/useDashboardData";
-import { startOfYear } from "date-fns";
 import { useChartContext } from "@/components/providers/ChartProvider";
 import { useMemo } from "react";
 
@@ -7,8 +6,7 @@ export function useAbsoluteDailyPnL(
 	snapshots: SimulatedSnapshot[] = [],
 	realSnapshots: SimulatedSnapshot[] = [],
 ) {
-	const { dataMode, activeRange, fromDate, toDate, convertPLN } =
-		useChartContext();
+	const { dataMode, activeRange, fromDate, toDate } = useChartContext();
 
 	const absoluteChartData = useMemo(() => {
 		const activeData =
@@ -30,7 +28,7 @@ export function useAbsoluteDailyPnL(
 				date: string;
 				totalValue: number;
 				investedValue: number;
-				externalCashFlow: number;
+				externalCashFlow?: number;
 				dailyChange: number;
 				hasLive: boolean;
 			}
@@ -50,7 +48,7 @@ export function useAbsoluteDailyPnL(
 					date: dayStr,
 					totalValue: snap.totalValue,
 					investedValue: snap.investedValue,
-					externalCashFlow: snap.externalCashFlow ?? 0,
+					externalCashFlow: snap.externalCashFlow,
 					dailyChange: snap.dailyChange ?? 0,
 					hasLive: isLiveSnap,
 				});
@@ -59,7 +57,16 @@ export function useAbsoluteDailyPnL(
 				byDay.set(dayStr, {
 					...existing,
 					totalValue: snap.totalValue,
+					externalCashFlow: existing.externalCashFlow ?? snap.externalCashFlow,
 					hasLive: true,
+				});
+			} else if (existing.hasLive) {
+				// If LIVE arrived before the DB row, keep live totalValue and adopt DB cash flow/investedValue
+				byDay.set(dayStr, {
+					...existing,
+					investedValue: snap.investedValue,
+					externalCashFlow: snap.externalCashFlow ?? existing.externalCashFlow,
+					dailyChange: snap.dailyChange ?? existing.dailyChange,
 				});
 			}
 		}
@@ -77,54 +84,63 @@ export function useAbsoluteDailyPnL(
 		}> = [];
 
 		let prevTotalValue = 0;
+		let prevInvestedValue = 0;
 
 		orderedDays.forEach((entry, idx) => {
-			const netCashFlow = entry.externalCashFlow;
+			const netCashFlow =
+				entry.externalCashFlow !== undefined
+					? entry.externalCashFlow
+					: idx === 0
+						? entry.investedValue
+						: entry.investedValue - prevInvestedValue;
+
 			const exactChangePLN =
 				idx === 0
 					? entry.totalValue - netCashFlow
 					: entry.totalValue - prevTotalValue - netCashFlow;
 
 			prevTotalValue = entry.totalValue;
+			prevInvestedValue = entry.investedValue;
 
+			// Keep values in raw PLN to match useDashboardData contract (AbsoluteDailyPnLChart converts on display)
 			fullSeries.push({
 				date: entry.date,
-				exactChangePLN: Number(convertPLN(exactChangePLN).toFixed(2)),
-				totalPortfolioValue: Number(convertPLN(entry.totalValue).toFixed(2)),
-				netCashFlow: Number(convertPLN(netCashFlow).toFixed(2)),
+				exactChangePLN: Number(exactChangePLN.toFixed(2)),
+				totalPortfolioValue: Number(entry.totalValue.toFixed(2)),
+				netCashFlow: Number(netCashFlow.toFixed(2)),
 				isLive: entry.hasLive,
 			});
 		});
 
-		// Apply activeRange / custom date filter
+		// Apply activeRange / custom date filter strictly in UTC
 		const now = new Date();
 		now.setUTCHours(0, 0, 0, 0);
 		let cutoff = new Date(0);
 
 		switch (activeRange) {
 			case "1W":
-				cutoff = new Date(now.setDate(now.getDate() - 7));
+				cutoff = new Date(now.setUTCDate(now.getUTCDate() - 7));
 				break;
 			case "1M":
-				cutoff = new Date(now.setMonth(now.getMonth() - 1));
+				cutoff = new Date(now.setUTCMonth(now.getUTCMonth() - 1));
 				break;
 			case "3M":
-				cutoff = new Date(now.setMonth(now.getMonth() - 3));
+				cutoff = new Date(now.setUTCMonth(now.getUTCMonth() - 3));
 				break;
 			case "6M":
-				cutoff = new Date(now.setMonth(now.getMonth() - 6));
+				cutoff = new Date(now.setUTCMonth(now.getUTCMonth() - 6));
 				break;
 			case "YTD":
-				cutoff = startOfYear(new Date());
+				cutoff = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
 				break;
 			case "1Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 1));
+				cutoff = new Date(now.setUTCFullYear(now.getUTCFullYear() - 1));
 				break;
 			case "3Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 3));
+				cutoff = new Date(now.setUTCFullYear(now.getUTCFullYear() - 3));
 				break;
 			case "5Y":
-				cutoff = new Date(now.setFullYear(now.getFullYear() - 5));
+				cutoff = new Date(now.setUTCFullYear(now.getUTCFullYear() - 5));
 				break;
 			case "CUSTOM":
 				cutoff = fromDate ? new Date(fromDate) : new Date(0);
@@ -146,15 +162,7 @@ export function useAbsoluteDailyPnL(
 			if (toStr && point.date > toStr) return false;
 			return true;
 		});
-	}, [
-		snapshots,
-		realSnapshots,
-		dataMode,
-		activeRange,
-		fromDate,
-		toDate,
-		convertPLN,
-	]);
+	}, [snapshots, realSnapshots, dataMode, activeRange, fromDate, toDate]);
 
 	return { absoluteChartData };
 }

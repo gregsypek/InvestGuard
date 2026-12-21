@@ -2,11 +2,11 @@
 
 import { Loader2, X } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import { useEffect, useState } from "react";
 
 import { Asset } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useChartContext } from "./providers/ChartProvider";
-import { useState } from "react";
 
 interface SellAssetModalProps {
 	asset: Asset;
@@ -35,28 +35,53 @@ export function SellAssetModal({
 
 	const isCash = asset.category === "CASH";
 
+	// Exchange rate factor: 1 PLN -> active display currency (e.g., ~0.24 for USD, 1 for PLN)
+	const plnToActiveRate = convertPLN(1) || 1;
+	const toPLN = (displayAmount: number) => displayAmount / plnToActiveRate;
+
+	const baseUnitPricePLN = isCash
+		? 1
+		: asset.currentValue / asset.quantity || 0;
+
+	// For cash: `quantity` represents the withdrawal amount in active display currency.
+	// For assets: `quantity` represents the number of shares (SZT), never currency-converted.
 	const [quantity, setQuantity] = useState<number>(0);
-	const [unitPrice, setUnitPrice] = useState<number>(
-		isCash ? 1 : asset.currentValue / asset.quantity || 0,
+	const [unitPriceDisplay, setUnitPriceDisplay] = useState<number>(() =>
+		isCash ? 1 : Number(convertPLN(baseUnitPricePLN).toFixed(2)),
 	);
 
-	// 🚀 ZMIANA 1: Inteligentny domyślny wybór portfela
-	// Jeśli wypłacamy gotówkę -> Domyślnie "Zewnętrzne konto" (none)
-	// Jeśli sprzedajemy aktywo -> Domyślnie "Ten portfel" (zostawiamy kasę na kolejne zakupy)
+	// Only react to actual currency or base asset price changes
+	useEffect(() => {
+		if (!isCash) {
+			setUnitPriceDisplay(Number(convertPLN(baseUnitPricePLN).toFixed(2)));
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [currency, baseUnitPricePLN, isCash]);
+
+	// Smart default target portfolio:
+	// Cash withdrawal -> External account ("none")
+	// Asset sale -> Keep cash in current portfolio for future purchases
 	const [targetId, setTargetId] = useState<string>(
 		isCash ? "none" : currentPortfolioId,
 	);
 	const [note, setNote] = useState("");
 
-	const totalValue = isCash ? quantity : quantity * unitPrice;
-	const avgPurchasePrice = isCash ? 1 : asset.investedCapital / asset.quantity;
-	const estimatedProfit = (unitPrice - avgPurchasePrice) * quantity;
-	const isLoss = estimatedProfit < 0;
+	// Convert inputs back to base PLN for validation, profit calculation, and DB persistence
+	const maxCashDisplay = Number(convertPLN(asset.quantity).toFixed(2));
+	const quantityPLN = isCash ? toPLN(quantity) : quantity;
+	const unitPricePLN = isCash ? 1 : toPLN(unitPriceDisplay);
+	const totalValuePLN = isCash ? quantityPLN : quantity * unitPricePLN;
+
+	const avgPurchasePricePLN = isCash
+		? 1
+		: asset.investedCapital / asset.quantity;
+	const estimatedProfitPLN = (unitPricePLN - avgPurchasePricePLN) * quantity;
+	const isLoss = estimatedProfitPLN < 0;
 
 	const isValid =
 		quantity > 0 &&
-		quantity <= asset.quantity &&
-		unitPrice > 0 &&
+		quantityPLN <= asset.quantity + 0.01 &&
+		unitPricePLN > 0 &&
 		targetId !== "";
 
 	const inputStyles =
@@ -85,7 +110,7 @@ export function SellAssetModal({
 			{/* ================= BODY ================= */}
 			<div className="p-6 space-y-6">
 				{isCash ? (
-					// WIDOK DLA GOTÓWKI (Tylko Kwota)
+					// Cash view (input and MAX button operate in active display currency, converted to PLN on submit)
 					<div className="space-y-2">
 						<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
 							Kwota do wypłaty / przelewu
@@ -104,7 +129,7 @@ export function SellAssetModal({
 						</div>
 						<button
 							type="button"
-							onClick={() => setQuantity(Number(asset.quantity.toFixed(2)))}
+							onClick={() => setQuantity(maxCashDisplay)}
 							className="text-[9px] font-bold text-blue-500 hover:text-blue-400 uppercase tracking-widest text-left w-full transition-colors mt-1"
 						>
 							Wstaw MAX: {formatCurrency(convertPLN(asset.quantity))}{" "}
@@ -112,7 +137,7 @@ export function SellAssetModal({
 						</button>
 					</div>
 				) : (
-					// WIDOK DLA STANDARDOWYCH AKTYWÓW (Ilość + Cena)
+					// Standard asset view (share count in SZT + unit price in active display currency)
 					<div className="grid grid-cols-2 gap-4">
 						<div className="space-y-2">
 							<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
@@ -135,8 +160,7 @@ export function SellAssetModal({
 								onClick={() => setQuantity(Number(asset.quantity.toFixed(4)))}
 								className="text-[9px] font-bold text-blue-500 hover:text-blue-400 uppercase tracking-widest text-left w-full transition-colors mt-1"
 							>
-								Wstaw MAX: {formatCurrency(convertPLN(asset.quantity), 4)}{" "}
-								{currencySymbol}
+								Wstaw MAX: {asset.quantity.toFixed(4)} SZT
 							</button>
 						</div>
 
@@ -147,9 +171,9 @@ export function SellAssetModal({
 							<div className="relative">
 								<input
 									type="number"
-									defaultValue={unitPrice}
+									value={unitPriceDisplay || ""}
 									className={cn(inputStyles, "pr-12 font-mono")}
-									onChange={(e) => setUnitPrice(Number(e.target.value))}
+									onChange={(e) => setUnitPriceDisplay(Number(e.target.value))}
 								/>
 								<span className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
 									{currencySymbol}
@@ -159,7 +183,7 @@ export function SellAssetModal({
 					</div>
 				)}
 
-				{/* 🚀 ZMIANA 2: 3 Precyzyjne opcje księgowania gotówki */}
+				{/* Cash settlement target options */}
 				<div className="space-y-2">
 					<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
 						{isCash
@@ -171,21 +195,18 @@ export function SellAssetModal({
 						onChange={(e) => setTargetId(e.target.value)}
 						className={cn(inputStyles, "cursor-pointer appearance-none")}
 					>
-						{/* OPCJA 1: Konto Zewnętrzne */}
 						<option value="none">
 							{isCash
 								? "-- Wypłać na zewnętrzne konto (Nie księguj) --"
 								: "-- Zewnętrzne konto (Nie księguj w aplikacji) --"}
 						</option>
 
-						{/* OPCJA 2: Obecny portfel (Pokazujemy TYLKO gdy sprzedajemy aktywo) */}
 						{!isCash && (
 							<option value={currentPortfolioId}>
 								{`🏦 Zostaw w tym portfelu (Wolna Gotówka ${currencySymbol})`}
 							</option>
 						)}
 
-						{/* OPCJA 3: Inne portfele bazodanowe (Wykluczamy obecny portfel z tej listy, żeby się nie dublował!) */}
 						{portfoliosWithCash
 							.filter((p) => p.id !== currentPortfolioId)
 							.map((p) => (
@@ -196,7 +217,7 @@ export function SellAssetModal({
 					</select>
 				</div>
 
-				{/* Notatka */}
+				{/* Optional note */}
 				<div className="space-y-2">
 					<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
 						Notatka (Opcjonalnie)
@@ -213,8 +234,8 @@ export function SellAssetModal({
 					/>
 				</div>
 
-				{/* Podsumowanie zysków pokazuje się TYLKO dla zwykłych aktywów */}
-				{!isCash && quantity > 0 && unitPrice > 0 && (
+				{/* Profit/loss summary for non-cash assets (displayed in active currency) */}
+				{!isCash && quantity > 0 && unitPriceDisplay > 0 && (
 					<div
 						className={cn(
 							"p-4 rounded-xl border animate-in slide-in-from-bottom-2 duration-300",
@@ -228,7 +249,7 @@ export function SellAssetModal({
 								Otrzymasz łącznie:
 							</span>
 							<span className="font-mono text-sm font-black text-t-text-primary">
-								{formatCurrency(convertPLN(totalValue), 2)} {currencySymbol}
+								{formatCurrency(convertPLN(totalValuePLN), 2)} {currencySymbol}
 							</span>
 						</div>
 						<div className="flex justify-between items-center">
@@ -244,7 +265,7 @@ export function SellAssetModal({
 								)}
 							>
 								{isLoss ? "" : "+"}
-								{convertPLN(Number(estimatedProfit)).toFixed(2)}{" "}
+								{convertPLN(Number(estimatedProfitPLN)).toFixed(2)}{" "}
 								{currencySymbol}
 							</span>
 						</div>
@@ -257,7 +278,12 @@ export function SellAssetModal({
 				<button
 					disabled={!isValid || isLoading}
 					onClick={() =>
-						onConfirm({ quantity, price: totalValue, targetId, note })
+						onConfirm({
+							quantity: isCash ? Number(quantityPLN.toFixed(2)) : quantity,
+							price: Number(totalValuePLN.toFixed(2)),
+							targetId,
+							note,
+						})
 					}
 					className={cn(
 						"w-full h-12 rounded-xl font-bold uppercase tracking-widest text-[11px] flex justify-center items-center gap-2 shadow-md transition-all",

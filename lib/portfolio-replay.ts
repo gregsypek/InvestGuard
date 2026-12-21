@@ -68,6 +68,19 @@ export interface PortfolioAnalyticsResult {
 	};
 }
 
+const BOND_SYMBOL_REGEX = /\b(EDO|TOS|COI|ROS|ROD|DOR|ROR|OTS)\d*/i;
+
+function isBondTransaction(tx: {
+	category?: string | null;
+	ticker?: string | null;
+	assetName?: string | null;
+}): boolean {
+	return (
+		tx.category === "BONDS" ||
+		BOND_SYMBOL_REGEX.test(`${tx.ticker ?? ""} ${tx.assetName ?? ""}`)
+	);
+}
+
 const activeRebuilds = new Map<string, Promise<{ count: number }>>();
 
 /**
@@ -165,7 +178,7 @@ async function runRebuildPortfolioHistory(
 						tx.ticker &&
 						tx.ticker !== "CASH" &&
 						tx.ticker !== "UNKNOWN" &&
-						tx.category !== "BONDS",
+						!isBondTransaction(tx),
 				)
 				.map((tx) => tx.ticker!),
 		),
@@ -177,15 +190,19 @@ async function runRebuildPortfolioHistory(
 		todayStr,
 	);
 
-	// Map each normalized Yahoo symbol to its quote currency from AssetPriceHistory
+	// Map each normalized Yahoo symbol to its latest recorded quote currency
 	const yahooSymbols = Array.from(
 		new Set(marketTickers.map((t) => resolveYahooSymbol(t)).filter(Boolean)),
 	);
-	const currencyRows = await db.assetPriceHistory.findMany({
-		where: { symbol: { in: yahooSymbols } },
-		distinct: ["symbol"],
-		select: { symbol: true, currency: true },
-	});
+	const currencyRows =
+		yahooSymbols.length > 0
+			? await db.assetPriceHistory.findMany({
+					where: { symbol: { in: yahooSymbols } },
+					distinct: ["symbol"],
+					orderBy: { date: "desc" },
+					select: { symbol: true, currency: true },
+				})
+			: [];
 	const symbolCurrencyMap = new Map(
 		currencyRows.map((r) => [r.symbol, r.currency]),
 	);
@@ -226,7 +243,7 @@ async function runRebuildPortfolioHistory(
 		};
 	};
 
-	// Same-day order: DEPOSIT/CASH BUY -> INTEREST -> asset SELL -> asset BUY -> planner transfer -> WITHDRAWAL/CASH SELL -> UPDATE
+	// Base same-day order: DEPOSIT/CASH BUY -> INTEREST -> asset SELL -> asset BUY -> planner transfer -> WITHDRAWAL/CASH SELL -> UPDATE
 	const getTxPriority = (tx: (typeof transactions)[number]): number => {
 		const {
 			txType,
@@ -251,9 +268,6 @@ async function runRebuildPortfolioHistory(
 		list.push(tx);
 		txByDate.set(dStr, list);
 	}
-	for (const list of txByDate.values()) {
-		list.sort((a, b) => getTxPriority(a) - getTxPriority(b));
-	}
 
 	const calendarDays = generateCalendarDates(startDateStr, todayStr);
 	const holdings = new Map<string, { qty: number; costPln: number }>();
@@ -268,7 +282,77 @@ async function runRebuildPortfolioHistory(
 	const snapshots: ReplayedSnapshot[] = [];
 
 	for (const dayStr of calendarDays) {
-		const dayTxs = txByDate.get(dayStr) ?? [];
+		const dayTxs = [...(txByDate.get(dayStr) ?? [])];
+
+		if (dayTxs.length > 1) {
+			const sameDayBuySymbols = new Set<string>();
+			const sameDaySellQty = new Map<string, number>();
+
+			for (const tx of dayTxs) {
+				const { txType, isCashRow } = classifyTx(tx);
+				if (
+					isCashRow ||
+					isBondTransaction(tx) ||
+					!tx.ticker ||
+					tx.ticker === "UNKNOWN"
+				) {
+					continue;
+				}
+				const sym = resolveYahooSymbol(tx.ticker);
+				if (!sym) continue;
+
+				if (txType === "BUY") {
+					sameDayBuySymbols.add(sym);
+				} else if (txType === "SELL") {
+					sameDaySellQty.set(
+						sym,
+						(sameDaySellQty.get(sym) ?? 0) + Math.abs(tx.quantity),
+					);
+				}
+			}
+
+			// Keep SELL before BUY for already-owned positions (frees cash for other buys),
+			// but run intraday buy-then-sell tickers chronologically so SELL never beats BUY
+			const getEffectivePriority = (tx: (typeof dayTxs)[number]): number => {
+				const base = getTxPriority(tx);
+				if (
+					base === 3 &&
+					!isBondTransaction(tx) &&
+					tx.ticker &&
+					tx.ticker !== "CASH" &&
+					tx.ticker !== "UNKNOWN"
+				) {
+					const sym = resolveYahooSymbol(tx.ticker);
+					if (sym && sameDayBuySymbols.has(sym)) {
+						const heldQty = holdings.get(sym)?.qty ?? 0;
+						const sellQty = sameDaySellQty.get(sym) ?? 0;
+						if (heldQty < sellQty - 1e-8) {
+							return 4;
+						}
+					}
+				}
+				return base;
+			};
+
+			dayTxs.sort((a, b) => {
+				const pDiff = getEffectivePriority(a) - getEffectivePriority(b);
+				if (pDiff !== 0) return pDiff;
+
+				const tDiff = a.executedAt.getTime() - b.executedAt.getTime();
+				if (tDiff !== 0) return tDiff;
+
+				// Tie-breaker for identical timestamps: execute BUY before SELL
+				const aType = String(a.type).toUpperCase();
+				const bType = String(b.type).toUpperCase();
+				if (aType !== bType) {
+					if (aType === "BUY") return -1;
+					if (bType === "BUY") return 1;
+				}
+
+				return a.id.localeCompare(b.id);
+			});
+		}
+
 		let externalCashFlowPln = 0;
 
 		for (const tx of dayTxs) {
@@ -296,12 +380,7 @@ async function runRebuildPortfolioHistory(
 				netInvestedPln += directContribution;
 				externalCashFlowPln += directContribution;
 
-				if (
-					tx.category === "BONDS" ||
-					/\b(EDO|TOS|COI|ROS|ROD|DOR|ROR|OTS)\d*/i.test(
-						`${tx.ticker ?? ""} ${tx.assetName ?? ""}`,
-					)
-				) {
+				if (isBondTransaction(tx)) {
 					const rawTickerPrefix = (tx.ticker || "")
 						.split("_")[0]
 						.trim()
@@ -356,7 +435,7 @@ async function runRebuildPortfolioHistory(
 					externalCashFlowPln -= absVal;
 				}
 
-				if (tx.category === "BONDS") {
+				if (isBondTransaction(tx)) {
 					let remainingToRedeem = absVal;
 					for (const lot of bondLots) {
 						if (remainingToRedeem <= 0) break;
@@ -409,9 +488,11 @@ async function runRebuildPortfolioHistory(
 			const closePrice = prices[yahooSym]?.[dayStr] ?? 0;
 
 			if (closePrice > 0) {
-				const rawCurrency = symbolCurrencyMap.get(yahooSym) || "PLN";
+				const rawCurrency = (symbolCurrencyMap.get(yahooSym) || "PLN").trim();
+				const priceMultiplier =
+					rawCurrency === "GBp" || rawCurrency === "GBX" ? 0.01 : 1;
 				const fxToPln = getFxRateToPln(rawCurrency, dayStr, prices);
-				marketAssetsPln += pos.qty * closePrice * fxToPln;
+				marketAssetsPln += pos.qty * closePrice * priceMultiplier * fxToPln;
 			} else {
 				// Fallback to cost basis (or live unit price) so unquoted tickers never crash to 0 PLN
 				const fallbackUnitPln = fallbackUnitPricePlnBySymbol.get(yahooSym);
@@ -804,16 +885,31 @@ function getFxRateToPln(
 	dateStr: string,
 	prices: ForwardFilledPriceMap,
 ): number {
-	const normalized = rawCurrency === "GBp" ? "GBP" : rawCurrency.toUpperCase();
+	const trimmed = rawCurrency.trim();
+	const normalized =
+		trimmed === "GBp" || trimmed === "GBX" ? "GBP" : trimmed.toUpperCase();
 	if (normalized === "PLN") return 1;
 
 	const pairSeries = prices[`${normalized}PLN=X`];
-	if (pairSeries?.[dateStr]) return pairSeries[dateStr];
+	if (pairSeries?.[dateStr] && pairSeries[dateStr] > 0) {
+		return pairSeries[dateStr];
+	}
 
-	// Fallback to earliest recorded rate in window instead of 1.0
+	// Prefer the most recent rate on or before dateStr instead of the earliest in window
 	if (pairSeries) {
-		const firstAvailable = Object.values(pairSeries).find((v) => v > 0);
-		if (firstAvailable) return firstAvailable;
+		const validEntries = Object.entries(pairSeries)
+			.filter(([, v]) => Number.isFinite(v) && v > 0)
+			.sort(([a], [b]) => a.localeCompare(b));
+
+		for (let i = validEntries.length - 1; i >= 0; i--) {
+			if (validEntries[i][0] <= dateStr) {
+				return validEntries[i][1];
+			}
+		}
+
+		if (validEntries.length > 0) {
+			return validEntries[0][1];
+		}
 	}
 
 	const staticFallback: Record<string, number> = {

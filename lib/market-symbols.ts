@@ -16,6 +16,33 @@ export const GLOBAL_INDICES: Record<string, GlobalIndexConfig> = {
 	BTC: { yahooSymbol: "BTC-USD", name: "Bitcoin", currency: "USD" },
 };
 
+// Explicit quote currency overrides for listings whose exchange suffix does not match trading currency
+const TICKER_CURRENCY_OVERRIDES: Record<string, string> = {
+	"IGLN.UK": "USD",
+	"IGLN.L": "USD",
+	"EIMI.UK": "USD",
+	"EIMI.L": "USD",
+};
+
+export const inferCurrencyFromTicker = (ticker?: string | null): string => {
+	if (!ticker) return "PLN";
+	const t = ticker.trim().toUpperCase();
+
+	// Resolve configured global indices first (SP500, NASDAQ, DAX, WIG20, GOLD, BTC)
+	const globalCurrency = GLOBAL_INDICES[t]?.currency;
+	if (globalCurrency) return globalCurrency;
+
+	// Handle tickers whose trading currency differs from their exchange suffix
+	const override = TICKER_CURRENCY_OVERRIDES[t];
+	if (override) return override;
+
+	if (t.endsWith(".US")) return "USD";
+	if (t.endsWith(".DE") || t.endsWith(".FR") || t.endsWith(".NL")) return "EUR";
+	if (t.endsWith(".UK") || t.endsWith(".L")) return "GBP";
+
+	return "PLN"; // Default to GPW (.PL / .WA)
+};
+
 // Only keep genuine broker/shorthand exceptions not covered by suffix rules
 export const TICKER_ALIASES: Record<string, string> = {
 	"SP20.NL": "IS20.DE",

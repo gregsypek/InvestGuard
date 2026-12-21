@@ -1,3 +1,4 @@
+import { GLOBAL_INDICES, inferCurrencyFromTicker } from "@/lib/market-symbols";
 import {
 	getCachedSession,
 	getCachedUser,
@@ -149,9 +150,14 @@ export default async function RootLayout({
 				}),
 				...tickerIndices.map((idx) => {
 					const isPositive = idx.dailyChange >= 0;
+					// Resolve native currency for both global indices and observed assets stored in MarketIndex
+					const tickerCurrency =
+						GLOBAL_INDICES[idx.symbol]?.currency ||
+						inferCurrencyFromTicker(idx.symbol);
+
 					return {
 						label: idx.symbol === "GOLD" ? "ZŁOTO" : idx.symbol,
-						value: formatCurrency(idx.price),
+						value: `${formatCurrency(idx.price)} ${tickerCurrency}`,
 						change: (isPositive ? "+" : "") + idx.dailyChange.toFixed(2) + "%",
 						logo: `https://www.google.com/s2/favicons?domain=${
 							idx.symbol === "SP500"

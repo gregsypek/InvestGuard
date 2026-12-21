@@ -3,7 +3,10 @@ import { GLOBAL_INDICES, resolveYahooSymbol } from "@/lib/market-symbols";
 import { NextResponse } from "next/server";
 import YahooFinance from "yahoo-finance2";
 import { db } from "@/lib/db";
+// import { getLiveExchangeRate } from "@/lib/exchange-rates";
+// import { revalidateTag } from "next/cache";
 import { getLiveExchangeRate } from "@/lib/exchange-rates";
+import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 import { revalidateTag } from "next/cache";
 
 const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
@@ -322,7 +325,9 @@ export async function GET(req: Request) {
 		}
 
 		// C. Update Premium Portfolios and stage daily prices for TWR replay
+		const updatedPortfolioIds = new Set<string>();
 		for (const portfolio of premiumPortfolios) {
+			let portfolioUpdated = false;
 			for (const asset of portfolio.assets) {
 				const normalizedTicker = asset.ticker?.trim().toUpperCase();
 				if (!normalizedTicker || EXCLUDED_TICKERS.has(normalizedTicker)) {
@@ -408,6 +413,11 @@ export async function GET(req: Request) {
 				}
 
 				updatedCount++;
+				portfolioUpdated = true;
+			}
+
+			if (portfolioUpdated) {
+				updatedPortfolioIds.add(portfolio.id);
 			}
 
 			otherDbTasks.push(() =>
@@ -444,8 +454,26 @@ export async function GET(req: Request) {
 			}
 		}
 
+		// Rebuild today's PortfolioSnapshot rows so charts match updated Asset values
+		if (updatedPortfolioIds.size > 0) {
+			const rebuildTasks = Array.from(updatedPortfolioIds).map(
+				(portfolioId) => async () => {
+					try {
+						await rebuildPortfolioHistory(portfolioId);
+					} catch (rebuildErr) {
+						console.warn(
+							`[CRON HOURLY] Snapshot rebuild skipped for ${portfolioId}:`,
+							rebuildErr,
+						);
+					}
+				},
+			);
+			await runInChunks(rebuildTasks, 2);
+		}
+
 		revalidateTag("indices", "max");
 		revalidateTag("market-history", "max");
+		revalidateTag("snapshots", "max");
 
 		const usdInfo = fxRates.has("USD")
 			? `${fxRates.get("USD")!.toFixed(4)} PLN`

@@ -13,6 +13,7 @@ import {
 	Settings,
 	WalletCards,
 } from "lucide-react";
+import { GLOBAL_INDICES, inferCurrencyFromTicker } from "@/lib/market-symbols";
 import { SimulatedSnapshot, useDashboardData } from "./ui/useDashboardData";
 import { cn, getStockLogo } from "@/lib/utils";
 import { differenceInMinutes, format } from "date-fns";
@@ -22,7 +23,6 @@ import { useEffect, useMemo, useState } from "react";
 import { AbsoluteDailyPnLChart } from "./dashboard/AbsoluteDailyPnLChart";
 import AccordionInfo from "./shared/AccordionInfo";
 import { DashboardHelpAndPlans } from "./dashboard/DashboardHelpAndPlans";
-import { GLOBAL_INDICES } from "@/lib/market-symbols";
 import { GlobalDashboardHeader } from "./dashboard/GlobalDashboardHeader";
 import Link from "next/link";
 import { MarketDetailChart } from "./dashboard/MarketDetailChart";
@@ -68,15 +68,6 @@ function getHistorySpanLabel(sortedDates: string[]): string | undefined {
 	if (days >= 5) return "1T";
 	return `${Math.max(1, days)}D`;
 }
-
-const inferCurrencyFromTicker = (ticker?: string | null) => {
-	if (!ticker) return "PLN";
-	const t = ticker.toUpperCase();
-	if (t.endsWith(".US")) return "USD";
-	if (t.endsWith(".DE") || t.endsWith(".FR") || t.endsWith(".NL")) return "EUR";
-	if (t.endsWith(".UK") || t.endsWith(".L")) return "GBP";
-	return "PLN"; // Domyślnie dla GPW (.PL / .WA)
-};
 
 interface UserDashboardProps {
 	portfolios: PortfolioWithAssets[];

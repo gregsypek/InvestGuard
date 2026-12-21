@@ -7,6 +7,7 @@ import YahooFinance from "yahoo-finance2";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getLiveExchangeRate } from "../exchange-rates";
+import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 
 const yahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 
@@ -177,6 +178,7 @@ async function refreshPortfoliosInternal(
 
 	// 2. Collect updatable open market positions across all eligible portfolios
 	const updatableEntries: Array<{
+		portfolioId: string;
 		asset: PortfolioForRefresh["assets"][number];
 		searchSymbol: string;
 	}> = [];
@@ -196,8 +198,11 @@ async function refreshPortfoliosInternal(
 			}
 			const searchSymbol = resolveYahooSymbol(rawTicker);
 			if (!searchSymbol) continue;
-
-			updatableEntries.push({ asset, searchSymbol });
+			updatableEntries.push({
+				portfolioId: portfolio.id,
+				asset,
+				searchSymbol,
+			});
 			symbolsToFetch.add(searchSymbol);
 		}
 	}
@@ -233,8 +238,14 @@ async function refreshPortfoliosInternal(
 	const allFailedSymbols = new Set<string>(failedSymbols);
 
 	// 4. Build FX rate lookup from the batch response and fetch any unexpected foreign currencies once
+	const today = new Date(now.getTime());
+	today.setUTCHours(0, 0, 0, 0);
 	const fxRates = new Map<string, number>([["PLN", 1]]);
 	const dbTasks: Array<() => Promise<unknown>> = [];
+	const assetHistoryBatch = new Map<
+		string,
+		{ symbol: string; date: Date; closePrice: number; currency: string }
+	>();
 
 	for (const [code, fxSymbol] of Object.entries(BASE_FX_SYMBOLS)) {
 		const fxQuote = quotesBySymbol.get(fxSymbol.toUpperCase());
@@ -249,6 +260,12 @@ async function refreshPortfoliosInternal(
 					create: { code: rateCode, value: fxVal, change: 0 },
 				}),
 			);
+			assetHistoryBatch.set(fxSymbol, {
+				symbol: fxSymbol,
+				date: today,
+				closePrice: fxVal,
+				currency: "PLN",
+			});
 		}
 	}
 
@@ -301,7 +318,8 @@ async function refreshPortfoliosInternal(
 
 	// 5. Stage asset valuation updates (skip any asset whose FX rate could not be resolved)
 	let updatedAssets = 0;
-	for (const { asset, searchSymbol } of updatableEntries) {
+	const updatedPortfolioIds = new Set<string>();
+	for (const { portfolioId, asset, searchSymbol } of updatableEntries) {
 		const quote = quotesBySymbol.get(searchSymbol.toUpperCase());
 		const rawPrice = Number(quote?.regularMarketPrice);
 		if (!quote || !Number.isFinite(rawPrice) || rawPrice <= 0) {
@@ -319,10 +337,18 @@ async function refreshPortfoliosInternal(
 			continue;
 		}
 
+		const rawCurrency = (quote.currency || "PLN").trim();
 		const priceInPLN = rawPrice * multiplier * fxRate;
 		const nextValue = Number((priceInPLN * asset.quantity).toFixed(2));
 		const dailyChange = Number(quote.regularMarketChangePercent || 0);
 		const nextName = quote.longName || quote.shortName || asset.name;
+
+		assetHistoryBatch.set(searchSymbol, {
+			symbol: searchSymbol,
+			date: today,
+			closePrice: rawPrice,
+			currency: rawCurrency,
+		});
 
 		dbTasks.push(() =>
 			db.asset.update({
@@ -335,6 +361,7 @@ async function refreshPortfoliosInternal(
 				},
 			}),
 		);
+		updatedPortfolioIds.add(portfolioId);
 		updatedAssets++;
 	}
 
@@ -387,6 +414,44 @@ async function refreshPortfoliosInternal(
 
 	if (dbTasks.length > 0) {
 		await runInChunks(dbTasks, 10);
+	}
+
+	// Persist today's native quotes so replay snapshots stay aligned with live Asset values
+	const historyRecords = Array.from(assetHistoryBatch.values());
+	if (updatedAssets > 0 && historyRecords.length > 0) {
+		try {
+			await db.assetPriceHistory.deleteMany({
+				where: {
+					date: today,
+					symbol: { in: historyRecords.map((r) => r.symbol) },
+				},
+			});
+			await db.assetPriceHistory.createMany({
+				data: historyRecords,
+				skipDuplicates: true,
+			});
+		} catch (histErr) {
+			console.warn("[refreshPrices] AssetPriceHistory write skipped:", histErr);
+		}
+	}
+
+	// Rebuild snapshots for refreshed portfolios so the chart's live bar never lags behind
+	if (updatedPortfolioIds.size > 0) {
+		const rebuildTasks = Array.from(updatedPortfolioIds).map(
+			(portfolioId) => async () => {
+				try {
+					await rebuildPortfolioHistory(portfolioId);
+				} catch (rebuildErr) {
+					console.warn(
+						`[refreshPrices] Snapshot rebuild skipped for ${portfolioId}:`,
+						rebuildErr,
+					);
+				}
+			},
+		);
+		await runInChunks(rebuildTasks, 2);
+		revalidateTag("market-history", "max");
+		revalidateTag("snapshots", "max");
 	}
 
 	// Revalidate shared indices cache only when MarketIndex rows actually changed

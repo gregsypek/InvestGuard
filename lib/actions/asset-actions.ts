@@ -520,28 +520,24 @@ export async function syncPortfolioAssets(
 		const isCashTx = tx.ticker === "CASH" || tx.category === "CASH";
 
 		if (isCashTx) {
+			const txType = String(tx.type).toUpperCase();
 			// Deposit
-			if (tx.type === "DEPOSIT") {
-				cashAsset.totalQuantity += tx.executedValue;
-				cashAsset.totalInvested += tx.executedValue;
+			if (txType === "DEPOSIT") {
+				cashAsset.totalQuantity += Math.abs(tx.executedValue);
+				cashAsset.totalInvested += Math.abs(tx.executedValue);
 			}
 			// Account withdrawal
-			else if (tx.type === "SELL") {
-				cashAsset.totalQuantity -= tx.executedValue;
-				cashAsset.totalInvested -= tx.executedValue;
+			else if (txType === "SELL" || txType === "WITHDRAWAL") {
+				cashAsset.totalQuantity -= Math.abs(tx.executedValue);
+				cashAsset.totalInvested -= Math.abs(tx.executedValue);
 			}
-			// Dividend / Interest (Cash inflow)
-			else if (tx.type === "INTEREST" && tx.executedValue > 0) {
+			// Dividend / Interest or tax withholding (keeps original sign)
+			else if (txType === "INTEREST") {
 				cashAsset.totalQuantity += tx.executedValue;
 				cashAsset.totalInvested += tx.executedValue;
 			}
-			// Tax withholding (Cash outflow; negative sign already included in amount)
-			else if (tx.type === "INTEREST" && tx.executedValue < 0) {
-				cashAsset.totalQuantity += tx.executedValue;
-				cashAsset.totalInvested += tx.executedValue;
-			}
-			// Safeguard for manual operations (e.g. BUY / SELL recorded as CASH)
-			else if (tx.type === "BUY" && tx.category === "CASH") {
+			// Safeguard for manual operations (e.g. BUY recorded as CASH)
+			else if (txType === "BUY" && tx.category === "CASH") {
 				cashAsset.totalQuantity += tx.executedValue;
 				cashAsset.totalInvested += tx.executedValue;
 			}
@@ -570,10 +566,15 @@ export async function syncPortfolioAssets(
 				cashAsset.totalQuantity -= tx.executedValue;
 				cashAsset.totalInvested -= tx.executedValue;
 			} else if (tx.type === "SELL") {
+				// Normalize negative quantities stored by sellAssetAction / adjustAssetAction
+				const soldQty = Math.abs(tx.quantity);
+				const soldVal = Math.abs(tx.executedValue);
 				const ratio =
-					asset.totalQuantity > 0 ? tx.quantity / asset.totalQuantity : 1;
+					asset.totalQuantity > 0
+						? Math.min(1, soldQty / asset.totalQuantity)
+						: 1;
 
-				asset.totalQuantity -= tx.quantity;
+				asset.totalQuantity -= soldQty;
 				asset.totalInvested -= asset.totalInvested * ratio;
 
 				if (asset.totalQuantity <= 0.0001) {
@@ -581,8 +582,8 @@ export async function syncPortfolioAssets(
 					asset.totalInvested = 0;
 				}
 
-				cashAsset.totalQuantity += tx.executedValue;
-				cashAsset.totalInvested += tx.executedValue;
+				cashAsset.totalQuantity += soldVal;
+				cashAsset.totalInvested += soldVal;
 			}
 		}
 	}

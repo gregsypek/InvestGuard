@@ -107,7 +107,7 @@ export function UserDashboard(props: UserDashboardProps) {
 		portfoliosComparisonData,
 		performanceMetrics,
 		// portfolios: activeTestPortfolios,
-		portfolios,
+		// portfolios,
 	} = useDashboardData(props);
 	// } = useDashboardData({
 	// 	...props,
@@ -120,15 +120,6 @@ export function UserDashboard(props: UserDashboardProps) {
 	const isPremium = props.role === "ADMIN" || props.role === "SUBSCRIBER";
 	const [visibleAssetsCount, setVisibleAssetsCount] = useState(6);
 	const [selectedMarketId, setSelectedMarketId] = useState<string | null>(null);
-
-	const INDEX_COLORS: Record<string, string> = {
-		SP500: "#8b5cf6",
-		NASDAQ: "#ec4899",
-		WIG20: "#3b82f6",
-		DAX: "#06b6d4",
-		BTC: "#f59e0b",
-		GOLD: "#fbbf24",
-	};
 
 	// Taby analityczne
 	const [activeChartTab, setActiveChartTab] = useState<
@@ -884,7 +875,7 @@ export function UserDashboard(props: UserDashboardProps) {
 					<div className="mt-8 transition-all duration-300 animate-in fade-in zoom-in-95">
 						{activeChartTab === "PORTFOLIO" && (
 							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
-								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
+								<div className="relative h-[680px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
 									<PortfolioChart
 										data={portfolioChartData}
 										transactions={filteredTransactions}
@@ -900,6 +891,7 @@ export function UserDashboard(props: UserDashboardProps) {
 										portfolios={props.portfolios}
 										onPortfolioToggle={togglePortfolio}
 										activeIds={selectedIds}
+										isRangeDisabled={isRangeDisabled}
 									/>
 								</div>
 								{/* 🚀 BANER INFORMACYJNY - PORTFOLIO */}
@@ -1002,7 +994,6 @@ export function UserDashboard(props: UserDashboardProps) {
 								</div>
 								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
 									<AbsoluteDailyPnLChart
-										key={chartMode}
 										data={absoluteChartData}
 										// portfolios={activeTestPortfolios} // FOR TEST ONLY
 										portfolios={props.portfolios} //activeTestPortfolios (lub SEED_PORTFOLIOS)

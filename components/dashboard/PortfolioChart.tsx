@@ -51,6 +51,13 @@ export interface MergedDataPoint extends ChartDataPoint {
 	drawdown: number;
 }
 
+export interface ChartDataPoint {
+	date: string;
+	value: number;
+	invested: number;
+	twrIndex?: number;
+}
+
 interface PortfolioChartProps {
 	data: ChartDataPoint[];
 	transactions?: TransactionData[];
@@ -137,8 +144,15 @@ export function PortfolioChart({
 				parsedTime: txDateStr ? new Date(txDateStr).getTime() : 0,
 			};
 		});
+		// Compute drawdown on TWR equity curve so cash deposits/withdrawals never mask real losses.
+		// Fallback to value/invested ratio only when twrIndex is not supplied.
+		const getDrawdownSeriesValue = (p: ChartDataPoint) => {
+			if (typeof p.twrIndex === "number" && p.twrIndex > 0) return p.twrIndex;
+			if (mode === "PERCENTAGE") return 1 + p.value / 100;
+			return p.invested > 0 ? p.value / p.invested : p.value;
+		};
 
-		let maxPeak = 0;
+		let maxPeak = -Infinity;
 		return data.map((point, index) => {
 			const currentPointTime = getEndOfDayTime(point.date);
 			const prevPointTime =
@@ -165,9 +179,9 @@ export function PortfolioChart({
 				!isMulti &&
 				periodTxs.some((t) => t.type === "SELL" || t.type === "WITHDRAWAL");
 
-			if (point.value > maxPeak) maxPeak = point.value;
-			const drawdown =
-				maxPeak > 0 ? ((point.value - maxPeak) / maxPeak) * 100 : 0;
+			const ddValue = getDrawdownSeriesValue(point);
+			if (ddValue > maxPeak) maxPeak = ddValue;
+			const drawdown = maxPeak > 0 ? ((ddValue - maxPeak) / maxPeak) * 100 : 0;
 
 			return {
 				...point,
@@ -178,7 +192,7 @@ export function PortfolioChart({
 				drawdown,
 			};
 		});
-	}, [data, transactions]);
+	}, [data, transactions, mode]);
 
 	if (!mergedData || mergedData.length === 0) {
 		return (
@@ -191,6 +205,11 @@ export function PortfolioChart({
 	}
 
 	const lastPoint = mergedData[mergedData.length - 1];
+	const maxDrawdown = mergedData.reduce(
+		(min, p) => (p.drawdown < min ? p.drawdown : min),
+		0,
+	);
+	const currentDrawdown = lastPoint.drawdown;
 	let isPositive = true;
 	let trendValue = "";
 	if (mode === "PERCENTAGE") {
@@ -626,137 +645,206 @@ export function PortfolioChart({
 				)}
 			</div>
 
-			<div className="w-full h-[120px] shrink-0 pt-2">
-				<ResponsiveContainer width="100%" height="100%">
-					<AreaChart
-						data={mergedData}
-						syncId="portfolioSync"
-						margin={{
-							top: 10,
-							right: isMobile ? 15 : 20,
-							left: 20,
-							bottom: 35,
-						}}
-					>
-						<CartesianGrid
-							strokeDasharray="4 4"
-							vertical={false}
-							stroke="var(--t-border)"
-						/>
-						<XAxis
-							dataKey="date"
-							axisLine={false}
-							tickLine={false}
-							tick={{
-								fontSize: 10,
-								fill: "var(--t-text-tertiary)",
-								fontWeight: 500,
-							}}
-							tickMargin={12}
-							tickFormatter={(val) => {
-								const date = new Date(val);
-								const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
-									activeRange || "",
-								);
-								if (isShortRange) {
-									return format(date, "d MMM", { locale: pl });
+			<div className="relative flex flex-col w-full h-[190px] sm:h-[210px] shrink-0 pt-2">
+				{/* Inline drawdown header matching TUW reference */}
+				<div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-1">
+					<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+						Drawdown portfela (%)
+					</span>
+					<div className="flex items-center gap-3 text-[10px] font-mono font-bold tabular-nums">
+						<span className="text-t-text-tertiary">
+							Obecny:{" "}
+							<span
+								className={
+									currentDrawdown < -0.01 ? "text-rose-500" : "text-emerald-500"
 								}
-								return format(date, "MMM yy", { locale: pl });
+							>
+								{currentDrawdown.toFixed(2)}%
+							</span>
+						</span>
+						<span className="text-t-text-tertiary">
+							Max DD:{" "}
+							<span className="text-rose-500">{maxDrawdown.toFixed(2)}%</span>
+						</span>
+					</div>
+				</div>
+				<div className="w-full flex-1 min-h-0">
+					<ResponsiveContainer width="100%" height="100%">
+						<AreaChart
+							data={mergedData}
+							syncId="portfolioSync"
+							margin={{
+								top: 10,
+								right: isMobile ? 15 : 20,
+								left: 20,
+								bottom: 8,
 							}}
-							minTickGap={20}
-							padding={{ left: 10, right: 10 }}
-						/>
-						<YAxis
-							orientation="right"
-							axisLine={false}
-							tickLine={false}
-							tick={{
-								fontSize: 9,
-								fill: "var(--t-text-tertiary)",
-								fontWeight: 500,
-							}}
-							width={isMobile ? 35 : 40}
-							domain={["dataMin", 0]}
-							tickFormatter={(val) => `${val.toFixed(0)}%`}
-						/>
-						<Tooltip
-							content={<CustomTooltip mode="DRAWDOWN" />}
-							cursor={{ stroke: "var(--t-border-subtle)", strokeWidth: 2 }}
-							wrapperStyle={{ zIndex: 1000, outline: "none" }}
-						/>
-						<Area
-							type="monotone"
-							dataKey="drawdown"
-							stroke="#ef4444"
-							strokeWidth={1.5}
-							fill="#ef4444"
-							fillOpacity={0.1}
-						/>
-						{showBrush && (
-							<Brush
+						>
+							<defs>
+								<linearGradient id="drawdownFill" x1="0" y1="0" x2="0" y2="1">
+									<stop offset="0%" stopColor="#ef4444" stopOpacity={0.04} />
+									<stop offset="100%" stopColor="#ef4444" stopOpacity={0.28} />
+								</linearGradient>
+							</defs>
+							<CartesianGrid
+								strokeDasharray="3 3"
+								vertical={false}
+								stroke="var(--t-border)"
+								opacity={0.7}
+							/>
+							<XAxis
 								dataKey="date"
-								height={24}
-								stroke="var(--t-text-tertiary)"
-								fill="transparent"
-								onChange={(e) => {
-									if (
-										e &&
-										typeof e.startIndex === "number" &&
-										typeof e.endIndex === "number"
-									) {
-										setBrushIndex({ start: e.startIndex, end: e.endIndex });
-									}
+								axisLine={false}
+								tickLine={false}
+								tick={{
+									fontSize: 10,
+									fill: "var(--t-text-tertiary)",
+									fontWeight: 500,
 								}}
+								tickMargin={8}
 								tickFormatter={(val) => {
 									const date = new Date(val);
 									const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
 										activeRange || "",
 									);
 									if (isShortRange) {
-										return date.toLocaleDateString("pl-PL", {
-											day: "numeric",
-											month: "short",
-										});
+										return format(date, "d MMM", { locale: pl });
 									}
-									return date.toLocaleDateString("pl-PL", {
-										month: "short",
-										year: "2-digit",
-									});
+									return format(date, "MMM yy", { locale: pl });
 								}}
-								traveller={(props: any) => {
-									const { x, y, width, height } = props;
-									return (
-										<g
-											transform={`translate(${x}, ${y})`}
-											className="cursor-ew-resize"
-										>
-											<rect
-												x={0}
-												y={0}
-												width={width}
-												height={height}
-												rx={4}
-												fill="var(--t-text-tertiary)"
-												strokeLinecap="round"
-											/>
-											<line
-												x1={width / 2}
-												y1={height * 0.25}
-												x2={width / 2}
-												y2={height * 0.75}
-												stroke="var(--t-bg-base)"
-												strokeWidth={2}
-												strokeLinecap="round"
-											/>
-										</g>
-									);
+								minTickGap={20}
+								padding={{ left: 10, right: 10 }}
+							/>
+							<YAxis
+								orientation="right"
+								axisLine={false}
+								tickLine={false}
+								tick={{
+									fontSize: 10,
+									fill: "var(--t-text-tertiary)",
+									fontWeight: 600,
+								}}
+								width={isMobile ? 38 : 44}
+								allowDecimals={false}
+								domain={[
+									(dataMin: number) =>
+										Math.floor(Math.min(dataMin, -1) / 2) * 2,
+									0,
+								]}
+								tickFormatter={(val) => `${val.toFixed(0)}%`}
+							/>
+							{/* In Recharts, insideTopRight places the horizontal ReferenceLine label BELOW the line */}
+							<ReferenceLine
+								y={0}
+								stroke="#ef4444"
+								strokeDasharray="4 4"
+								strokeOpacity={0.65}
+								label={{
+									value: "Próg TUW: 0%",
+									position: "insideTopRight",
+									offset: 8,
+									fill: "#ef4444",
+									fontSize: 9,
+									fontWeight: 700,
 								}}
 							/>
-						)}
-					</AreaChart>
-				</ResponsiveContainer>
-				<div className="absolute bottom-[22%] left-8 text-[9px] font-bold uppercase tracking-widest text-t-text-tertiary opacity-70">
-					Obsunięcie kapitału (%)
+							<Tooltip
+								content={<CustomTooltip mode="DRAWDOWN" />}
+								cursor={{ stroke: "var(--t-border-subtle)", strokeWidth: 2 }}
+								wrapperStyle={{ zIndex: 1000, outline: "none" }}
+							/>
+							<Area
+								type="linear"
+								dataKey="drawdown"
+								stroke="#ef4444"
+								strokeWidth={2}
+								fill="url(#drawdownFill)"
+								isAnimationActive={false}
+								dot={(dotProps: any) => {
+									const { cx, cy, payload, index } = dotProps;
+									if (!cx || !cy || !payload || payload.drawdown < -0.001) {
+										return <g key={`dd-empty-${index}`} />;
+									}
+									return (
+										<circle
+											key={`dd-ath-${index}`}
+											cx={cx}
+											cy={cy}
+											r={2}
+											fill="#10b981"
+										/>
+									);
+								}}
+								activeDot={{
+									r: 4,
+									fill: "#ef4444",
+									stroke: "var(--t-bg-panel)",
+									strokeWidth: 2,
+								}}
+							/>
+							{showBrush && (
+								<Brush
+									dataKey="date"
+									height={24}
+									stroke="var(--t-text-tertiary)"
+									fill="transparent"
+									onChange={(e) => {
+										if (
+											e &&
+											typeof e.startIndex === "number" &&
+											typeof e.endIndex === "number"
+										) {
+											setBrushIndex({ start: e.startIndex, end: e.endIndex });
+										}
+									}}
+									tickFormatter={(val) => {
+										const date = new Date(val);
+										const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
+											activeRange || "",
+										);
+										if (isShortRange) {
+											return date.toLocaleDateString("pl-PL", {
+												day: "numeric",
+												month: "short",
+											});
+										}
+										return date.toLocaleDateString("pl-PL", {
+											month: "short",
+											year: "2-digit",
+										});
+									}}
+									traveller={(props: any) => {
+										const { x, y, width, height } = props;
+										return (
+											<g
+												transform={`translate(${x}, ${y})`}
+												className="cursor-ew-resize"
+											>
+												<rect
+													x={0}
+													y={0}
+													width={width}
+													height={height}
+													rx={4}
+													fill="var(--t-text-tertiary)"
+													strokeLinecap="round"
+												/>
+												<line
+													x1={width / 2}
+													y1={height * 0.25}
+													x2={width / 2}
+													y2={height * 0.75}
+													stroke="var(--t-bg-base)"
+													strokeWidth={2}
+													strokeLinecap="round"
+												/>
+											</g>
+										);
+									}}
+								/>
+							)}
+						</AreaChart>
+					</ResponsiveContainer>
 				</div>
 			</div>
 		</ChartCardLayout>

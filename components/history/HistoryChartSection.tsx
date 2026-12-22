@@ -1,10 +1,10 @@
 "use client";
 
+import { ChartDataPoint, PortfolioChart } from "../dashboard/PortfolioChart";
 import { PortfolioWithAssets, Transaction } from "@/lib/types";
 
 import AccordionInfo from "../shared/AccordionInfo";
 import { Loader2 } from "lucide-react";
-import { PortfolioChart } from "../dashboard/PortfolioChart";
 import { SimulatedSnapshot } from "@/components/ui/useDashboardData";
 import { prepareChartAnalytics } from "@/lib/chart-helpers";
 import { useChartContext } from "@/components/providers/ChartProvider";
@@ -16,6 +16,22 @@ interface HistoryChartSectionProps {
 	simulatedSnapshots: SimulatedSnapshot[];
 	realSnapshots: SimulatedSnapshot[];
 	oldestRealSnapshotDate?: Date;
+}
+
+interface AggregatedPoint {
+	date: string;
+	totalValue: number;
+	investedValue: number;
+	twrIndex: number;
+}
+
+// Normalize ISO strings, YYYY-MM-DD strings, and Date objects strictly in UTC
+function getDateStr(d: string | Date): string {
+	if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}/.test(d)) {
+		return d.slice(0, 10);
+	}
+	const dateObj = typeof d === "string" ? new Date(d) : d;
+	return `${dateObj.getUTCFullYear()}-${String(dateObj.getUTCMonth() + 1).padStart(2, "0")}-${String(dateObj.getUTCDate()).padStart(2, "0")}`;
 }
 
 // Compute inclusive UTC cutoff date (YYYY-MM-DD) relative to the latest data point
@@ -71,6 +87,110 @@ function getRangeCutoffDate(
 	return cutoff.toISOString().slice(0, 10);
 }
 
+// Build daily-compounded TWR series across the selected portfolios using full history
+function buildAggregatedTwrSeries(
+	snapshots: SimulatedSnapshot[],
+): AggregatedPoint[] {
+	if (snapshots.length === 0) return [];
+
+	// Deduplicate by (portfolioId, YYYY-MM-DD), preferring live valuations while preserving cash flow
+	const dedupMap = new Map<string, SimulatedSnapshot>();
+	for (const snap of snapshots) {
+		const dayKey = `${snap.portfolioId}|${getDateStr(snap.date)}`;
+		const isLiveSnap = snap.id === "LIVE" || Boolean(snap.isLive);
+		const existing = dedupMap.get(dayKey);
+
+		if (!existing) {
+			dedupMap.set(dayKey, snap);
+			continue;
+		}
+
+		const existingIsLive = existing.id === "LIVE" || Boolean(existing.isLive);
+		if (isLiveSnap && !existingIsLive) {
+			dedupMap.set(dayKey, {
+				...existing,
+				totalValue: snap.totalValue,
+				externalCashFlow: existing.externalCashFlow ?? snap.externalCashFlow,
+				isLive: true,
+			});
+		} else if (!isLiveSnap && existingIsLive) {
+			dedupMap.set(dayKey, {
+				...snap,
+				totalValue: existing.totalValue,
+				externalCashFlow: snap.externalCashFlow ?? existing.externalCashFlow,
+				isLive: true,
+			});
+		} else if (
+			new Date(snap.date).getTime() >= new Date(existing.date).getTime()
+		) {
+			dedupMap.set(dayKey, snap);
+		}
+	}
+
+	const deduped = Array.from(dedupMap.values());
+	const portfolioIds = Array.from(new Set(deduped.map((s) => s.portfolioId)));
+
+	const snapsByDate = new Map<string, SimulatedSnapshot[]>();
+	for (const snap of deduped) {
+		const d = getDateStr(snap.date);
+		const list = snapsByDate.get(d);
+		if (list) list.push(snap);
+		else snapsByDate.set(d, [snap]);
+	}
+
+	const allDates = Array.from(snapsByDate.keys()).sort();
+	const lastKnownState: Record<string, { value: number; invested: number }> =
+		{};
+	let prevAggVal = 0;
+	let aggTwrIndex = 1.0;
+
+	return allDates.map((dateStr) => {
+		const snapsToday = snapsByDate.get(dateStr) ?? [];
+		let dayNetCashFlow = 0;
+
+		for (const snap of snapsToday) {
+			const prevState = lastKnownState[snap.portfolioId];
+			const cashFlow =
+				snap.externalCashFlow != null
+					? snap.externalCashFlow
+					: prevState
+						? snap.investedValue - prevState.invested
+						: snap.investedValue;
+
+			dayNetCashFlow += cashFlow;
+			lastKnownState[snap.portfolioId] = {
+				value: Number(snap.totalValue),
+				invested: Number(snap.investedValue),
+			};
+		}
+
+		let dayTotalValue = 0;
+		let dayInvestedValue = 0;
+		for (const pId of portfolioIds) {
+			const st = lastKnownState[pId];
+			if (st) {
+				dayTotalValue += st.value;
+				dayInvestedValue += st.invested;
+			}
+		}
+
+		const capitalAtRisk = prevAggVal + dayNetCashFlow;
+		const dailyR =
+			capitalAtRisk > 0.01
+				? (dayTotalValue - capitalAtRisk) / capitalAtRisk
+				: 0;
+		aggTwrIndex = aggTwrIndex * (1 + dailyR);
+		prevAggVal = dayTotalValue;
+
+		return {
+			date: dateStr,
+			totalValue: Number(dayTotalValue.toFixed(2)),
+			investedValue: Number(dayInvestedValue.toFixed(2)),
+			twrIndex: aggTwrIndex,
+		};
+	});
+}
+
 export function HistoryChartSection({
 	portfolios,
 	transactions,
@@ -86,9 +206,18 @@ export function HistoryChartSection({
 		togglePortfolio,
 	} = useChartContext();
 
+	const filteredTransactions = useMemo(() => {
+		if (selectedIds.includes("ALL")) return transactions;
+		return transactions.filter((tx) => {
+			const portfolioId = (tx as { portfolioId?: string }).portfolioId;
+			return (
+				typeof portfolioId === "string" && selectedIds.includes(portfolioId)
+			);
+		});
+	}, [transactions, selectedIds]);
+
 	const { portfolioChartData, earliestDate, latestDate, hasRealData } =
 		useMemo(() => {
-			// Filter portfolios and snapshots by currently selected IDs from context
 			const activePortfolios = selectedIds.includes("ALL")
 				? portfolios
 				: portfolios.filter((p) => selectedIds.includes(p.id));
@@ -99,136 +228,144 @@ export function HistoryChartSection({
 						selectedIds.includes(snap.portfolioId),
 					);
 
-			let allPoints: Array<{ date: string; value: number; invested: number }> =
-				[];
-			const usingRealData = activeRealSnapshots.length > 0;
+			if (activeRealSnapshots.length > 0) {
+				const fullDailySeries = buildAggregatedTwrSeries(activeRealSnapshots);
+				if (fullDailySeries.length === 0) {
+					return {
+						portfolioChartData: [] as ChartDataPoint[],
+						earliestDate: null,
+						latestDate: null,
+						hasRealData: true,
+					};
+				}
 
-			if (usingRealData) {
-				// Aggregate snapshot values across all selected portfolios per calendar day
-				const groupedByDate = activeRealSnapshots.reduce<
-					Record<
-						string,
-						{ date: string; totalValue: number; investedValue: number }
-					>
-				>((acc, snap) => {
-					const dateStr = String(snap.date).slice(0, 10);
-					if (!acc[dateStr]) {
-						acc[dateStr] = { date: dateStr, totalValue: 0, investedValue: 0 };
+				const firstDate = fullDailySeries[0].date;
+				const lastDate = fullDailySeries[fullDailySeries.length - 1].date;
+				const cutoff = getRangeCutoffDate(activeRange, lastDate);
+
+				const preWindowEntry = cutoff
+					? [...fullDailySeries].reverse().find((p) => p.date < cutoff)
+					: undefined;
+				const baseWindowTwr =
+					preWindowEntry && preWindowEntry.twrIndex > 0
+						? preWindowEntry.twrIndex
+						: 1.0;
+
+				const filtered = cutoff
+					? fullDailySeries.filter((p) => p.date >= cutoff)
+					: fullDailySeries;
+				const windowSeries =
+					filtered.length > 0 ? filtered : fullDailySeries.slice(-1);
+
+				const chartData: ChartDataPoint[] = windowSeries.map((point) => {
+					const windowTwr = point.twrIndex / baseWindowTwr;
+					return {
+						date: point.date,
+						value:
+							chartMode === "PERCENTAGE"
+								? Number(((windowTwr - 1) * 100).toFixed(2))
+								: point.totalValue,
+						invested: point.investedValue,
+						// Supply rebased TWR in both modes so drawdown ignores deposits/withdrawals
+						twrIndex: windowTwr,
+					};
+				});
+
+				return {
+					portfolioChartData: chartData,
+					earliestDate: firstDate,
+					latestDate: lastDate,
+					hasRealData: true,
+				};
+			}
+
+			// Fallback to simulated analytics built from transactions when snapshots are unavailable
+			const allAssets = activePortfolios.flatMap((p) => p.assets);
+			const totalInvoiced = allAssets.reduce(
+				(sum, a) => sum + Number(a.investedCapital),
+				0,
+			);
+			const totalValue = allAssets.reduce(
+				(sum, a) => sum + Number(a.currentValue),
+				0,
+			);
+			const currentRoiFactor =
+				totalInvoiced > 0 ? totalValue / totalInvoiced : 1;
+
+			const activeTransactions = activePortfolios.flatMap(
+				(p) => p.transactionHistories || [],
+			) as any;
+
+			const { areaPoints } = prepareChartAnalytics(
+				activeTransactions,
+				currentRoiFactor,
+			);
+
+			const simulatedPoints: ChartDataPoint[] = areaPoints
+				.map((point) => {
+					let normalizedDate = new Date().toISOString().split("T")[0];
+					const [monthStr, yearStr] = point.name.split(".");
+
+					if (monthStr && yearStr) {
+						const pointMonth = parseInt(monthStr, 10);
+						const pointYear =
+							parseInt(yearStr, 10) > 50
+								? 1900 + parseInt(yearStr, 10)
+								: 2000 + parseInt(yearStr, 10);
+
+						const today = new Date();
+						const currentMonth = today.getMonth() + 1;
+						const currentYear = today.getFullYear();
+
+						// Clamp the current month to today so points never extend into the future
+						if (pointYear === currentYear && pointMonth === currentMonth) {
+							normalizedDate = today.toISOString().split("T")[0];
+						} else {
+							const padMonth = pointMonth.toString().padStart(2, "0");
+							normalizedDate = `${pointYear}-${padMonth}-28`;
+						}
 					}
-					acc[dateStr].totalValue += Number(snap.totalValue);
-					acc[dateStr].investedValue += Number(snap.investedValue);
-					return acc;
-				}, {});
 
-				const sortedAggregated = Object.values(groupedByDate).sort((a, b) =>
-					a.date.localeCompare(b.date),
-				);
-
-				allPoints = sortedAggregated.map((snap) => {
-					const totalVal = Number(snap.totalValue.toFixed(2));
-					const investedVal = Number(snap.investedValue.toFixed(2));
+					const investedVal = point.wkład;
+					const totalVal = point.wycena;
 					const percentageValue =
 						investedVal > 0
 							? ((totalVal - investedVal) / investedVal) * 100
 							: 0;
+
 					return {
-						date: snap.date,
+						date: normalizedDate,
 						value:
 							chartMode === "PERCENTAGE"
 								? Number(percentageValue.toFixed(2))
 								: totalVal,
 						invested: investedVal,
 					};
-				});
-			} else {
-				// Fallback to simulated analytics built from transactions
-				const allAssets = activePortfolios.flatMap((p) => p.assets);
-				const totalInvoiced = allAssets.reduce(
-					(sum, a) => sum + Number(a.investedCapital),
-					0,
-				);
-				const totalValue = allAssets.reduce(
-					(sum, a) => sum + Number(a.currentValue),
-					0,
-				);
-				const currentRoiFactor =
-					totalInvoiced > 0 ? totalValue / totalInvoiced : 1;
+				})
+				.sort((a, b) => a.date.localeCompare(b.date));
 
-				const activeTransactions = activePortfolios.flatMap(
-					(p) => p.transactionHistories || [],
-				) as any;
-
-				const { areaPoints } = prepareChartAnalytics(
-					activeTransactions,
-					currentRoiFactor,
-				);
-
-				allPoints = areaPoints
-					.map((point) => {
-						let normalizedDate = new Date().toISOString().split("T")[0];
-						const [monthStr, yearStr] = point.name.split(".");
-
-						if (monthStr && yearStr) {
-							const pointMonth = parseInt(monthStr, 10);
-							const pointYear =
-								parseInt(yearStr, 10) > 50
-									? 1900 + parseInt(yearStr, 10)
-									: 2000 + parseInt(yearStr, 10);
-
-							const today = new Date();
-							const currentMonth = today.getMonth() + 1;
-							const currentYear = today.getFullYear();
-
-							// Clamp the current month to today so points never extend into the future
-							if (pointYear === currentYear && pointMonth === currentMonth) {
-								normalizedDate = today.toISOString().split("T")[0];
-							} else {
-								const padMonth = pointMonth.toString().padStart(2, "0");
-								normalizedDate = `${pointYear}-${padMonth}-28`;
-							}
-						}
-
-						const investedVal = point.wkład;
-						const totalVal = point.wycena;
-						const percentageValue =
-							investedVal > 0
-								? ((totalVal - investedVal) / investedVal) * 100
-								: 0;
-
-						return {
-							date: normalizedDate,
-							value:
-								chartMode === "PERCENTAGE"
-									? Number(percentageValue.toFixed(2))
-									: totalVal,
-							invested: investedVal,
-						};
-					})
-					.sort((a, b) => a.date.localeCompare(b.date));
-			}
-
-			if (allPoints.length === 0) {
+			if (simulatedPoints.length === 0) {
 				return {
-					portfolioChartData: [],
+					portfolioChartData: [] as ChartDataPoint[],
 					earliestDate: null,
 					latestDate: null,
-					hasRealData: usingRealData,
+					hasRealData: false,
 				};
 			}
 
-			const firstDate = allPoints[0].date;
-			const lastDate = allPoints[allPoints.length - 1].date;
+			const firstDate = simulatedPoints[0].date;
+			const lastDate = simulatedPoints[simulatedPoints.length - 1].date;
 			const cutoff = getRangeCutoffDate(activeRange, lastDate);
 			const filtered = cutoff
-				? allPoints.filter((p) => p.date >= cutoff)
-				: allPoints;
+				? simulatedPoints.filter((p) => p.date >= cutoff)
+				: simulatedPoints;
 
 			return {
 				portfolioChartData:
-					filtered.length > 0 ? filtered : allPoints.slice(-1),
+					filtered.length > 0 ? filtered : simulatedPoints.slice(-1),
 				earliestDate: firstDate,
 				latestDate: lastDate,
-				hasRealData: usingRealData,
+				hasRealData: false,
 			};
 		}, [realSnapshots, chartMode, portfolios, selectedIds, activeRange]);
 
@@ -250,7 +387,7 @@ export function HistoryChartSection({
 				)}
 				<PortfolioChart
 					data={portfolioChartData}
-					transactions={transactions}
+					transactions={filteredTransactions}
 					mode={chartMode}
 					setMode={setChartMode}
 					dataMode={hasRealData ? "REAL" : "SIMULATED"}
@@ -268,7 +405,7 @@ export function HistoryChartSection({
 
 			<AccordionInfo
 				des={
-					"Wykres prezentuje historyczną wartość kapitału dla wybranych	portfeli. <strong>W trybie wyceny (PLN/EUR/USD)</strong> widoczne	są dwie główne linie: zsumowana, całkowita wartość aktywów (gruba, falista) oraz wkład własny (przerywana), a odstęp między nimi to	wygenerowany wynik. Zdarzenia inwestycyjne (np. wpłaty i wypłaty)	nanoszone są punktowo, by pomóc Ci powiązać nagłe skoki portfela z							Twoją faktyczną aktywnością na koncie."
+					"Wykres prezentuje historyczną wartość kapitału dla wybranych portfeli. <strong>W trybie wyceny (PLN/EUR/USD)</strong> widoczne są dwie główne linie: całkowita wartość aktywów (ciągła) oraz wkład własny (przerywana). <strong>W trybie procentowym (%)</strong> wykres pokazuje czystą stopę zwrotu <strong>TWR</strong> dla wybranego zakresu czasu (odporną na wpłaty i wypłaty). Dolny panel Drawdown korzysta z tej samej krzywej TWR."
 				}
 			/>
 		</div>

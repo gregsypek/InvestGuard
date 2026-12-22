@@ -37,6 +37,7 @@ export interface ChartDataPoint {
 	date: string;
 	value: number;
 	invested: number;
+	twrIndex?: number;
 }
 
 export interface TransactionData {
@@ -153,6 +154,10 @@ export function PortfolioChart({
 			: `empty-${activeRange}`;
 
 	const [prevDataKey, setPrevDataKey] = useState(currentDataKey);
+	const lastIdx = Math.max(0, (data?.length ?? 0) - 1);
+	const clampedStart = Math.min(Math.max(0, brushIndex.start), lastIdx);
+	const clampedEnd = Math.min(Math.max(clampedStart, brushIndex.end), lastIdx);
+	const safeBrush = { start: clampedStart, end: clampedEnd };
 
 	if (currentDataKey !== prevDataKey) {
 		setPrevDataKey(currentDataKey);
@@ -243,6 +248,10 @@ export function PortfolioChart({
 		0,
 	);
 	const currentDrawdown = lastPoint.drawdown;
+	const hasVisibleTxEvents = mergedData.some(
+		(p) => p.txDetails && p.txDetails.length > 0,
+	);
+	const hasTrueTwr = typeof lastPoint.twrIndex === "number";
 	let isPositive = true;
 	let trendValue = "";
 	if (mode === "PERCENTAGE") {
@@ -274,12 +283,12 @@ export function PortfolioChart({
 					)}
 				>
 					<span className="text-t-text-tertiary mr-1 font-medium">
-						{mode === "PERCENTAGE" ? "TWR:" : "ROI:"}
+						{mode === "PERCENTAGE" ? (hasTrueTwr ? "TWR:" : "ROI:") : "ROI:"}
 					</span>
 					{trendValue}
 				</span>
 			</div>
-			{transactions.length > 0 && (
+			{hasVisibleTxEvents && (
 				<div className="flex items-center gap-3 ml-2 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
 					<div className="flex items-center gap-1.5">
 						<span className="w-4 h-4 flex items-center justify-center rounded-full bg-[#10b981] border-white border-2 text-[9px] font-bold text-white">
@@ -316,7 +325,7 @@ export function PortfolioChart({
 						onToggle={() => setMode("VALUE")}
 					/>
 					<FilterBadge
-						id={currencySymbol}
+						id="%"
 						label="%"
 						isSelected={mode === "PERCENTAGE"}
 						onToggle={() => setMode("PERCENTAGE")}
@@ -423,15 +432,21 @@ export function PortfolioChart({
 	const renderBrush = () =>
 		showBrush && mergedData.length > 1 ? (
 			<Brush
+				key={currentDataKey}
 				dataKey="date"
 				height={24}
+				startIndex={safeBrush.start}
+				endIndex={safeBrush.end}
 				stroke="var(--t-text-tertiary)"
 				fill="transparent"
 				onChange={(e) => {
 					if (
 						e &&
 						typeof e.startIndex === "number" &&
-						typeof e.endIndex === "number"
+						typeof e.endIndex === "number" &&
+						e.startIndex >= 0 &&
+						e.endIndex <= lastIdx &&
+						(e.startIndex !== safeBrush.start || e.endIndex !== safeBrush.end)
 					) {
 						setBrushIndex({ start: e.startIndex, end: e.endIndex });
 					}
@@ -568,7 +583,7 @@ export function PortfolioChart({
 								<SingleValuePill
 									{...props}
 									customProps={{
-										brushEndIndex: brushIndex.end,
+										brushEndIndex: safeBrush.end,
 										mode: mode,
 										currencySymbol: currencySymbol,
 										convertPLN: convertPLN,

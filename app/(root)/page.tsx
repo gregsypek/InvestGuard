@@ -1,5 +1,10 @@
 // import { getCachedSession, getCachedUser } from "@/lib/data/session-cache";
 
+import {
+	GLOBAL_INDICES,
+	inferCurrencyFromTicker,
+	resolveYahooSymbol,
+} from "@/lib/market-symbols";
 import { getCachedSession, getCachedUser } from "../lib/data/session-cache";
 
 import GuestOnboarding from "@/components/GuestOnboarding";
@@ -13,7 +18,41 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<{ [key: string]: string | undefined }>;
 
-// Cache 5-year market index & observed asset history for 1 hour (drastically cuts Neon egress)
+type FxPoint = { date: string; rate: number };
+
+function parseCurrencyInfo(rawCurrency?: string | null): {
+	fxCode: string;
+	unitMultiplier: number;
+} {
+	const trimmed = (rawCurrency || "PLN").trim();
+	// London quotes returned in pence (GBp / GBX) must be scaled to GBP before FX conversion
+	if (trimmed === "GBp" || trimmed === "GBX") {
+		return { fxCode: "GBP", unitMultiplier: 0.01 };
+	}
+	return { fxCode: trimmed.toUpperCase(), unitMultiplier: 1 };
+}
+
+function getRateOnOrBefore(series: FxPoint[], targetDate: string): number {
+	// Binary search for the latest FX close on or before targetDate
+	let low = 0;
+	let high = series.length - 1;
+	let matchIdx = -1;
+
+	while (low <= high) {
+		const mid = (low + high) >> 1;
+		if (series[mid].date <= targetDate) {
+			matchIdx = mid;
+			low = mid + 1;
+		} else {
+			high = mid - 1;
+		}
+	}
+
+	// Fall back to the earliest stored FX rate if history starts later (keeps earlier ratios flat)
+	return matchIdx >= 0 ? series[matchIdx].rate : series[0].rate;
+}
+
+// Cache 5-year market index & observed asset history converted to PLN for 1 hour
 const getCachedMarketHistory = unstable_cache(
 	async (symbols: string[]) => {
 		if (symbols.length === 0) return {};
@@ -22,35 +61,142 @@ const getCachedMarketHistory = unstable_cache(
 		marketHistoryStartDate.setFullYear(
 			marketHistoryStartDate.getFullYear() - 5,
 		);
+		// Fetch FX 14 days earlier so the first index point has a prior FX close
+		const fxStartDate = new Date(marketHistoryStartDate);
+		fxStartDate.setDate(fxStartDate.getDate() - 14);
 
-		const rawIndexHistory = await db.indexHistory.findMany({
-			where: {
-				symbol: { in: symbols },
-				date: { gte: marketHistoryStartDate },
-			},
-			orderBy: { date: "asc" },
-			select: {
-				symbol: true,
-				date: true,
-				closePrice: true,
-			},
-		});
+		const yahooSymbolByAppSymbol = new Map<string, string>();
+		const nonMacroYahooSymbols = new Set<string>();
+
+		for (const symbol of symbols) {
+			const normalized = symbol.trim().toUpperCase();
+			if (GLOBAL_INDICES[normalized]) continue;
+			const yahooSym = resolveYahooSymbol(normalized);
+			if (yahooSym) {
+				yahooSymbolByAppSymbol.set(symbol, yahooSym);
+				nonMacroYahooSymbols.add(yahooSym);
+			}
+		}
+
+		const [rawIndexHistory, observedCurrencyRows] = await Promise.all([
+			db.indexHistory.findMany({
+				where: {
+					symbol: { in: symbols },
+					date: { gte: marketHistoryStartDate },
+				},
+				orderBy: { date: "asc" },
+				select: {
+					symbol: true,
+					date: true,
+					closePrice: true,
+				},
+			}),
+			nonMacroYahooSymbols.size > 0
+				? db.assetPriceHistory.findMany({
+						where: { symbol: { in: Array.from(nonMacroYahooSymbols) } },
+						distinct: ["symbol"],
+						orderBy: { date: "desc" },
+						select: { symbol: true, currency: true },
+					})
+				: Promise.resolve([]),
+		]);
+
+		const currencyByYahooSymbol = new Map(
+			observedCurrencyRows.map((row) => [row.symbol, row.currency]),
+		);
+
+		const metaBySymbol = new Map<
+			string,
+			{ fxCode: string; unitMultiplier: number }
+		>();
+		const fxSymbolsNeeded = new Set<string>();
+
+		for (const symbol of symbols) {
+			const normalized = symbol.trim().toUpperCase();
+			const globalCfg = GLOBAL_INDICES[normalized];
+			const yahooSym = yahooSymbolByAppSymbol.get(symbol);
+
+			const rawCurrency = globalCfg
+				? globalCfg.currency
+				: (yahooSym && currencyByYahooSymbol.get(yahooSym)) ||
+					inferCurrencyFromTicker(normalized);
+
+			const meta = parseCurrencyInfo(rawCurrency);
+			metaBySymbol.set(symbol, meta);
+
+			if (meta.fxCode !== "PLN") {
+				fxSymbolsNeeded.add(`${meta.fxCode}PLN=X`);
+			}
+		}
+
+		const fxSeriesByCode = new Map<string, FxPoint[]>();
+		if (fxSymbolsNeeded.size > 0) {
+			const rawFxRows = await db.assetPriceHistory.findMany({
+				where: {
+					symbol: { in: Array.from(fxSymbolsNeeded) },
+					date: { gte: fxStartDate },
+				},
+				orderBy: { date: "asc" },
+				select: {
+					symbol: true,
+					date: true,
+					closePrice: true,
+				},
+			});
+
+			for (const row of rawFxRows) {
+				if (!Number.isFinite(row.closePrice) || row.closePrice <= 0) continue;
+				const fxCode = row.symbol.replace(/PLN=X$/i, "").toUpperCase();
+				const list = fxSeriesByCode.get(fxCode) ?? [];
+				list.push({
+					date: row.date.toISOString().slice(0, 10),
+					rate: row.closePrice,
+				});
+				fxSeriesByCode.set(fxCode, list);
+			}
+		}
+
+		const missingFxCodes = Array.from(fxSymbolsNeeded)
+			.map((pair) => pair.replace(/PLN=X$/i, "").toUpperCase())
+			.filter((code) => !fxSeriesByCode.has(code));
+		if (missingFxCodes.length > 0) {
+			console.warn(
+				"[MARKET HISTORY] Missing FX series in AssetPriceHistory (leaving raw prices):",
+				missingFxCodes,
+			);
+		}
 
 		const indexQuotesHistory: Record<string, Record<string, number>> = {};
 		symbols.forEach((symbol) => {
 			indexQuotesHistory[symbol] = {};
 		});
 
-		rawIndexHistory.forEach((record) => {
-			const dateStr = record.date.toISOString().split("T")[0];
-			if (indexQuotesHistory[record.symbol]) {
+		for (const record of rawIndexHistory) {
+			if (!indexQuotesHistory[record.symbol]) continue;
+			const dateStr = record.date.toISOString().slice(0, 10);
+			const meta = metaBySymbol.get(record.symbol);
+
+			if (!meta || meta.fxCode === "PLN") {
 				indexQuotesHistory[record.symbol][dateStr] = record.closePrice;
+				continue;
 			}
-		});
+
+			const fxSeries = fxSeriesByCode.get(meta.fxCode);
+			if (!fxSeries || fxSeries.length === 0) {
+				// Leave raw price unscaled when FX series is missing (constant scale cancels in ratios)
+				indexQuotesHistory[record.symbol][dateStr] = record.closePrice;
+				continue;
+			}
+
+			const fxRate = getRateOnOrBefore(fxSeries, dateStr);
+			indexQuotesHistory[record.symbol][dateStr] = Number(
+				(record.closePrice * meta.unitMultiplier * fxRate).toFixed(4),
+			);
+		}
 
 		return indexQuotesHistory;
 	},
-	["dashboard-market-history-5y-v3"],
+	["dashboard-market-history-5y-v4"],
 	{
 		revalidate: 3600, // 1 hour
 		tags: ["market-history", "indices"],

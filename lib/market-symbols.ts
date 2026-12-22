@@ -36,9 +36,26 @@ export const inferCurrencyFromTicker = (ticker?: string | null): string => {
 	const override = TICKER_CURRENCY_OVERRIDES[t];
 	if (override) return override;
 
-	if (t.endsWith(".US")) return "USD";
-	if (t.endsWith(".DE") || t.endsWith(".FR") || t.endsWith(".NL")) return "EUR";
+	if (t === "S&P500" || t.endsWith(".US")) return "USD";
+	if (
+		t.endsWith(".DE") ||
+		t.endsWith(".FR") ||
+		t.endsWith(".NL") ||
+		t.endsWith(".IT") ||
+		t.endsWith(".ES") ||
+		t.endsWith(".FI") ||
+		t.endsWith(".BE") ||
+		t.endsWith(".AT") ||
+		t.endsWith(".PT")
+	) {
+		return "EUR";
+	}
 	if (t.endsWith(".UK") || t.endsWith(".L")) return "GBP";
+	if (t.endsWith(".CH") || t.endsWith(".SW")) return "CHF";
+	if (t.endsWith(".CA")) return "CAD";
+	if (t.endsWith(".DK")) return "DKK";
+	if (t.endsWith(".SE")) return "SEK";
+	if (t.endsWith(".NO")) return "NOK";
 
 	return "PLN"; // Default to GPW (.PL / .WA)
 };
@@ -56,6 +73,7 @@ const EXCHANGE_SUFFIX_MAP: Record<string, string> = {
 	".US": "", // NYSE / NASDAQ
 	".DE": ".DE", // Xetra
 	".FR": ".PA", // Euronext Paris
+
 	".NL": ".AS", // Euronext Amsterdam
 	".CH": ".SW", // SIX Swiss Exchange
 	".SW": ".SW",

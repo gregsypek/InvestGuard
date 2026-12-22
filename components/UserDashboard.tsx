@@ -106,14 +106,10 @@ export function UserDashboard(props: UserDashboardProps) {
 		portfoliosComparisonData,
 		performanceMetrics,
 		isPending,
-		// portfolios: activeTestPortfolios,
-		// portfolios,
+		benchmarkSumIds,
+		setBenchmarkSumIds,
+		effectiveBenchmarkSumIds,
 	} = useDashboardData(props);
-	// } = useDashboardData({
-	// 	...props,
-	// 	portfolios: SEED_PORTFOLIOS,
-	// 	realSnapshots: SEED_REAL_SNAPSHOTS,
-	// });
 
 	const [itemsPerPage, setItemsPerPage] = useState(3);
 	const [isRefreshing, setIsRefreshing] = useState(false);
@@ -1062,23 +1058,24 @@ export function UserDashboard(props: UserDashboardProps) {
 									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
 									{chartLoader}
 									<PortfolioBenchmarkChart
-										key={chartMode}
 										data={benchmarkChartData}
 										portfolios={props.portfolios}
 										activeIds={selectedIds}
 										chartMode={chartMode}
 										setChartMode={setChartMode}
-										dataMode="REAL"
 										userIndices={props.userIndices || []}
 										activeRange={activeRange}
 										onRangeChange={handleRangeChange}
 										subtitleInside={chartSubtitle}
+										sumPortfolioIds={effectiveBenchmarkSumIds}
+										isCustomSum={benchmarkSumIds !== null}
+										onSumPortfolioIdsChange={setBenchmarkSumIds}
 									/>
-								</div>{" "}
-								{/* 🚀 BANER INFORMACYJNY - BENCHMARK */}
+								</div>
+								{/* Info banner matching PME benchmark logic */}
 								<AccordionInfo
 									des={
-										'Wykres symuluje scenariusz, w którym Twój całkowity kapitał początkowy (wkład własny) został w całości	zainwestowany w wybrane rynki referencyjne (np. S&P 500, Bitcoin). Przerywane linie pokazują wariant "co by było,	gdyby", pozwalając łatwo ocenić, czy Twoja aktywna strategia przynosi lepsze efekty niż bierne podążanie za	rynkiem. <strong>Uwaga:</strong> W trybie kwotowym (PLN) linie rynków referencyjnych startują od wartości Twojego	początkowego wkładu własnego w zadanym oknie czasowym, podczas gdy linia portfela pokazuje jego pełną rynkową	wycenę wraz ze wszystkimi bieżącymi wpłatami i wypłatami.'
+										"Wykres porównuje wybraną sumę portfeli z wybranymi indeksami rynkowymi (np. S&P 500, Bitcoin). W trybie kwotowym (PLN) stosowana jest <strong>symulacja PME</strong>: indeksy startują z tej samej wyceny początkowej co Twój portfel, a każda kolejna wpłata i wypłata kupuje lub sprzedaje wirtualne jednostki indeksu po bieżącej cenie. W trybie <strong>%</strong> obie serie pokazują czystą stopę zwrotu w wybranym oknie czasowym, niezależną od wpłat. Możesz dowolnie zmieniać skład linii „Suma Portfeli” przyciskiem suwaków obok jej etykiety."
 									}
 								/>
 							</div>

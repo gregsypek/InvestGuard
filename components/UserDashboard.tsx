@@ -8,6 +8,7 @@ import {
 	Globe,
 	Layers,
 	LineChart,
+	Loader2,
 	Plus,
 	RefreshCw,
 	Settings,
@@ -86,8 +87,6 @@ export function UserDashboard(props: UserDashboardProps) {
 	const currencySymbol = getCurrencySymbol(currency);
 
 	const {
-		dataMode,
-		setDataMode,
 		chartMode,
 		setChartMode,
 		selectedIds,
@@ -106,6 +105,7 @@ export function UserDashboard(props: UserDashboardProps) {
 		benchmarkChartData,
 		portfoliosComparisonData,
 		performanceMetrics,
+		isPending,
 		// portfolios: activeTestPortfolios,
 		// portfolios,
 	} = useDashboardData(props);
@@ -132,6 +132,18 @@ export function UserDashboard(props: UserDashboardProps) {
 		{ id: "COMPARISON", icon: WalletCards, label: "Strategie" },
 		{ id: "BENCHMARK", icon: Globe, label: "Rynek" },
 	] as const;
+
+	// Reusable loading overlay matching the DashboardAnalytics pattern
+	const chartLoader = isPending ? (
+		<div className="absolute inset-0 z-40 flex items-center justify-center rounded-2xl bg-t-bg-base/50 backdrop-blur-[2px] transition-opacity duration-200">
+			<div className="flex flex-col items-center gap-2.5 rounded-2xl border border-t-border bg-t-bg-panel/95 px-5 py-4 shadow-xl">
+				<Loader2 className="h-7 w-7 animate-spin text-blue-500" />
+				<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
+					Przeliczanie...
+				</span>
+			</div>
+		</div>
+	) : null;
 
 	// 🚀 Sprawdzamy, czy giełda w USA (NYSE/NASDAQ) otworzyła się dzisiaj (start: 15:30 CET / 14:30 UTC)
 	const isUSMarketOpenToday = useMemo(() => {
@@ -876,13 +888,14 @@ export function UserDashboard(props: UserDashboardProps) {
 						{activeChartTab === "PORTFOLIO" && (
 							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
 								<div className="relative h-[680px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
+									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
+									{chartLoader}
 									<PortfolioChart
 										data={portfolioChartData}
 										transactions={filteredTransactions}
 										mode={chartMode}
 										setMode={setChartMode}
-										dataMode={dataMode}
-										setDataMode={setDataMode}
+										dataMode="REAL"
 										activeRange={activeRange}
 										onRangeChange={handleRangeChange}
 										showBrush={true}
@@ -993,6 +1006,8 @@ export function UserDashboard(props: UserDashboardProps) {
 									</div>
 								</div>
 								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
+									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
+									{chartLoader}
 									<AbsoluteDailyPnLChart
 										data={absoluteChartData}
 										// portfolios={activeTestPortfolios} // FOR TEST ONLY
@@ -1001,8 +1016,7 @@ export function UserDashboard(props: UserDashboardProps) {
 										onPortfolioToggle={togglePortfolio}
 										activeRange={activeRange}
 										onRangeChange={handleRangeChange}
-										dataMode={dataMode}
-										setDataMode={setDataMode}
+										dataMode="REAL"
 										isRangeDisabled={isRangeDisabled}
 									/>
 								</div>
@@ -1017,6 +1031,8 @@ export function UserDashboard(props: UserDashboardProps) {
 						{activeChartTab === "COMPARISON" && (
 							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
 								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
+									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
+									{chartLoader}
 									<PortfoliosComparisonChart
 										key={`compare-${chartMode}`}
 										data={portfoliosComparisonData}
@@ -1024,8 +1040,7 @@ export function UserDashboard(props: UserDashboardProps) {
 										activeIds={selectedIds}
 										chartMode={chartMode}
 										setChartMode={setChartMode}
-										dataMode={dataMode}
-										setDataMode={setDataMode}
+										dataMode="REAL"
 										activeRange={activeRange}
 										onRangeChange={handleRangeChange}
 										titleInside="Zbiorczy wykres portfeli"
@@ -1044,6 +1059,8 @@ export function UserDashboard(props: UserDashboardProps) {
 						{activeChartTab === "BENCHMARK" && (
 							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
 								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
+									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
+									{chartLoader}
 									<PortfolioBenchmarkChart
 										key={chartMode}
 										data={benchmarkChartData}
@@ -1051,8 +1068,7 @@ export function UserDashboard(props: UserDashboardProps) {
 										activeIds={selectedIds}
 										chartMode={chartMode}
 										setChartMode={setChartMode}
-										dataMode={dataMode}
-										setDataMode={setDataMode}
+										dataMode="REAL"
 										userIndices={props.userIndices || []}
 										activeRange={activeRange}
 										onRangeChange={handleRangeChange}

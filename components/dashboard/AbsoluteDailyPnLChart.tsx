@@ -14,7 +14,7 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
-import { Maximize2, Minimize2, TrendingUp } from "lucide-react";
+import { Minimize2, TrendingUp } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { useEffect, useState } from "react";
 
@@ -42,8 +42,8 @@ interface AbsoluteDailyPnLChartProps {
 	activeRange?: string;
 	onRangeChange?: (range: string) => void;
 	dataMode?: "REAL" | "SIMULATED";
-	setDataMode?: (mode: "REAL" | "SIMULATED") => void;
 	isRangeDisabled?: (range: string) => boolean;
+	// Kept for backwards compatibility with callers like DashboardAnalytics
 	tabLayout?: boolean;
 }
 
@@ -57,9 +57,7 @@ export function AbsoluteDailyPnLChart({
 	activeRange,
 	onRangeChange,
 	dataMode,
-	setDataMode,
 	isRangeDisabled,
-	tabLayout = true,
 }: AbsoluteDailyPnLChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -78,7 +76,7 @@ export function AbsoluteDailyPnLChart({
 
 	if (!data || data.length === 0) {
 		return (
-			<div className="flex items-center justify-center h-full min-h-[300px] opacity-60">
+			<div className="flex items-center justify-center h-full min-h-75 opacity-60">
 				<p className="text-xs font-bold uppercase tracking-widest text-t-text-tertiary">
 					Brak danych do wyliczenia dziennego wyniku
 				</p>
@@ -144,7 +142,7 @@ export function AbsoluteDailyPnLChart({
 				</span>
 			</div>
 
-			{/* 🚀 FIX: Używamy nazwanej grupy 'group/tooltip' zamiast ogólnego 'group' */}
+			{/* Named group scopes hover state strictly to the tooltip trigger */}
 			<div className="group/tooltip relative hidden sm:flex items-center justify-center w-5 h-5 cursor-help z-50">
 				<div className="w-full h-full rounded-full border border-t-text-tertiary flex items-center justify-center">
 					<span className="text-[10px] font-bold text-t-text-tertiary transition-colors">
@@ -152,8 +150,8 @@ export function AbsoluteDailyPnLChart({
 					</span>
 				</div>
 
-				{/* 🚀 FIX: Reaguje tylko na 'group-hover/tooltip' */}
-				<div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-56 p-3 bg-t-bg-panel border border-t-border rounded-xl shadow-xl opacity-0 invisible scale-95 group-hover/tooltip:opacity-100 group-hover/tooltip:visible group-hover/tooltip:scale-100 transition-all duration-200 pointer-events-none z-[1000]">
+				{/* Visible only when hovering the named tooltip group */}
+				<div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-56 p-3 bg-t-bg-panel border border-t-border rounded-xl shadow-xl opacity-0 invisible scale-95 group-hover/tooltip:opacity-100 group-hover/tooltip:visible group-hover/tooltip:scale-100 transition-all duration-200 pointer-events-none z-1000">
 					<p className="text-[10px] text-t-text-secondary leading-relaxed normal-case">
 						<strong className="text-t-text-primary block mb-1">
 							Stopa TWR (Time-Weighted Return)
@@ -166,7 +164,7 @@ export function AbsoluteDailyPnLChart({
 		</div>
 	);
 
-	// Odchudzona, ale kompletna legenda
+	// Compact chart legend
 	const renderLegend = () => {
 		const liveEntry = data.find((d) => d.isLive);
 		const isTodayPositive = (liveEntry?.exactChangePLN ?? 0) >= 0;
@@ -174,12 +172,12 @@ export function AbsoluteDailyPnLChart({
 		return (
 			<div className="flex flex-wrap items-center justify-center gap-x-4 sm:gap-x-6 gap-y-1.5 pt-0 mt-2">
 				<div className="flex items-center gap-1.5">
-					<span className="w-2.5 h-2.5 rounded-full bg-gradient-to-br from-emerald-400 to-emerald-600 shadow-[0_0_8px_rgba(16,185,129,0.5)] shrink-0" />
+					<span className="w-2.5 h-2.5 rounded-full bg-linear-to-br from-emerald-400 to-emerald-600 shadow-[0_0_8px_rgba(16,185,129,0.5)] shrink-0" />
 					<span className="text-[9px] sm:text-[10px] uppercase font-bold tracking-widest text-t-text-secondary">
 						Dzienny Wynik
 					</span>
 				</div>
-				{/* Sekcja "Dzisiaj" - wróciła na swoje miejsce */}
+				{/* Live intraday bar indicator */}
 				{liveEntry && (
 					<div className="flex items-center gap-1.5 animate-in fade-in duration-200">
 						<span
@@ -195,7 +193,7 @@ export function AbsoluteDailyPnLChart({
 					</div>
 				)}
 				<div className="flex items-center gap-1.5">
-					<span className="w-2.5 h-2.5 rounded-full bg-gradient-to-br from-blue-400 to-blue-600 shadow-[0_0_8px_rgba(59,130,246,0.6)] shrink-0" />
+					<span className="w-2.5 h-2.5 rounded-full bg-linear-to-br from-blue-400 to-blue-600 shadow-[0_0_8px_rgba(59,130,246,0.6)] shrink-0" />
 					<span className="text-[9px] sm:text-[10px] uppercase font-bold tracking-widest text-t-text-secondary">
 						Transfery
 					</span>
@@ -203,27 +201,6 @@ export function AbsoluteDailyPnLChart({
 			</div>
 		);
 	};
-
-	const topControls = (
-		<>
-			{setDataMode && (
-				<div className="flex items-center gap-1">
-					<FilterBadge
-						id={currencySymbol}
-						label="Real"
-						isSelected={dataMode === "REAL"}
-						onToggle={() => setDataMode("REAL")}
-					/>
-					<FilterBadge
-						id={currencySymbol}
-						label="Sym"
-						isSelected={dataMode === "SIMULATED"}
-						onToggle={() => setDataMode("SIMULATED")}
-					/>
-				</div>
-			)}
-		</>
-	);
 
 	const portfoliosOverlay = portfolios?.map((p) => {
 		const isActive = activeIds.includes("ALL") || activeIds.includes(p.id);
@@ -241,7 +218,7 @@ export function AbsoluteDailyPnLChart({
 	const footerRanges = onRangeChange
 		? TIME_RANGES.map((range) => {
 				const disabled =
-					dataMode === "REAL" && isRangeDisabled
+					dataMode !== "SIMULATED" && isRangeDisabled
 						? isRangeDisabled(range)
 						: false;
 				return (
@@ -265,7 +242,7 @@ export function AbsoluteDailyPnLChart({
 		: null;
 
 	const chartContent = (
-		<div className="w-full flex-1 min-h-[300px] border-b border-t-border-subtle pb-2 relative h-full">
+		<div className="w-full flex-1 min-h-75 border-b border-t-border-subtle pb-2 relative h-full">
 			<ResponsiveContainer width="100%" height="100%">
 				<ComposedChart
 					data={data}
@@ -346,9 +323,7 @@ export function AbsoluteDailyPnLChart({
 						}}
 						tickMargin={12}
 						tickFormatter={(val) =>
-							format(new Date(val), isMobile ? "dd MMM" : "dd MMM", {
-								locale: pl,
-							})
+							format(new Date(val), "dd MMM", { locale: pl })
 						}
 						minTickGap={25}
 					/>
@@ -364,9 +339,6 @@ export function AbsoluteDailyPnLChart({
 							fontWeight: 500,
 						}}
 						tickFormatter={(val) => formatCurrency(convertPLN(val))}
-						// tickFormatter={(val) =>
-						// 	`${new Intl.NumberFormat("pl-PL", { notation: "compact", maximumFractionDigits: 1 }).format(convertPLN(val))}\u00A0${currencySymbol}`
-						// }
 						width={isMobile ? 55 : 85}
 						domain={[-pnlDomain, pnlDomain]}
 					/>
@@ -422,7 +394,7 @@ export function AbsoluteDailyPnLChart({
 									fill={
 										entry.isLive
 											? isPositive
-												? "rgba(16, 185, 129, 0.2)" // Przezroczyste wypełnienie na żywo
+												? "rgba(16, 185, 129, 0.2)" // Translucent fill for live intraday bar
 												: "rgba(244, 63, 94, 0.2)"
 											: isPositive
 												? "url(#positiveBarGradient)"
@@ -431,7 +403,7 @@ export function AbsoluteDailyPnLChart({
 									stroke={
 										entry.isLive ? (isPositive ? "#10b981" : "#f43f5e") : "none"
 									}
-									// 🔥 PRZYWRÓCONE KRESKOWANIE DLA ZAZNACZONEGO SŁUPKA NA ŻYWO (dashed line)
+									// Dashed border highlights the live intraday bar
 									strokeDasharray={entry.isLive ? "4 4" : "none"}
 									strokeWidth={entry.isLive ? 2 : 0}
 								/>
@@ -458,22 +430,27 @@ export function AbsoluteDailyPnLChart({
 						strokeOpacity={0.7}
 						strokeWidth={2.5}
 						dot={(props: any) => {
-							const { cx, cy, payload } = props;
-							if (payload.netCashFlow !== 0) {
-								return (
-									<circle
-										key={cx}
-										cx={cx}
-										cy={cy}
-										r={4}
-										fill="var(--theme-primary)"
-										stroke="var(--t-bg-panel)"
-										strokeWidth={1.5}
-										filter="url(#dotGlow)"
-									/>
-								);
+							const { cx, cy, payload, index } = props;
+							if (
+								cx == null ||
+								cy == null ||
+								!payload ||
+								payload.netCashFlow === 0
+							) {
+								return <g key={`cashflow-empty-${index}`} />;
 							}
-							return null;
+							return (
+								<circle
+									key={`cashflow-dot-${payload.date}-${index}`}
+									cx={cx}
+									cy={cy}
+									r={4}
+									fill="var(--theme-primary)"
+									stroke="var(--t-bg-panel)"
+									strokeWidth={1.5}
+									filter="url(#dotGlow)"
+								/>
+							);
 						}}
 						activeDot={{
 							r: 6,
@@ -490,7 +467,7 @@ export function AbsoluteDailyPnLChart({
 
 	if (isExpanded) {
 		return (
-			<div className="fixed inset-0 z-[999] bg-t-bg-base/95 backdrop-blur-xl p-4 sm:p-8 md:p-12 flex flex-col animate-in fade-in duration-200">
+			<div className="fixed inset-0 z-999 bg-t-bg-base/95 backdrop-blur-xl p-4 sm:p-8 md:p-12 flex flex-col animate-in fade-in duration-200">
 				<div
 					className="pointer-events-none absolute inset-0 opacity-40"
 					style={{
@@ -507,7 +484,6 @@ export function AbsoluteDailyPnLChart({
 							<h3 className="text-xl sm:text-2xl font-bold text-t-text-primary tracking-tight">
 								Nominalny Wynik Dzienny
 							</h3>
-							{/* 🚀 FIX: Sprzątnięta logika renderowania tekstu */}
 							<p className="text-xs sm:text-sm text-t-text-secondary">
 								{activeRange ? `Zakres: ${activeRange} • ` : ""}Oś Y przedstawia
 								wynik w {currencySymbol}
@@ -516,7 +492,9 @@ export function AbsoluteDailyPnLChart({
 						<div className="mt-2 sm:mt-0 sm:ml-4">{trendBadge}</div>
 					</div>
 					<button
+						type="button"
 						onClick={() => setIsExpanded(false)}
+						aria-label="Zamknij pełny ekran"
 						className="p-2 sm:p-2.5 bg-t-bg-panel hover:bg-rose-500/10 text-t-text-secondary hover:text-rose-500 rounded-xl transition-colors shadow-sm border border-t-border hover:border-rose-500/30"
 					>
 						<Minimize2 className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -528,41 +506,12 @@ export function AbsoluteDailyPnLChart({
 			</div>
 		);
 	}
-	// return (
-	// 	tabLayout ? (
-	// 		<ChartCardLayout
-	// 			title="Nominalny Wynik Dzienny"
-	// 			subtitle={`${activeRange ? `Zakres: ${activeRange} • ` : ""}Oś Y przedstawia wynik w ${currencySymbol}`}
-	// 			icon={TrendingUp}
-	// 			controls={topControls}
-	// 			headerExtra={trendBadge}
-	// 			topOverlay={portfoliosOverlay}
-	// 			footer={footerRanges}
-	// 		>
-	// 			<div className="w-full flex-1 min-h-0 relative z-10 flex flex-col">
-	// 				{chartContent}
-	// 			</div>
-	// 		</ChartCardLayout>
-	// 	) : (
-	// 		<ChartCardLayout
-	// 			title="Nominalny Wynik Dzienny"
-	// 			subtitle={`${activeRange ? `Zakres: ${activeRange} • ` : ""}Oś Y przedstawia wynik w ${currencySymbol}`}
-	// 			headerExtra={trendBadge}
-	// 			topOverlay={portfoliosOverlay}
-	// 			footer={footerRanges}
-	// 		>
-	// 			<div className="w-full flex-1 min-h-0 relative z-10 flex flex-col">
-	// 				{chartContent}
-	// 			</div>
-	// 		</ChartCardLayout>
-	// 	)
-	// );
+
 	return (
 		<ChartCardLayout
 			title="Nominalny Wynik Dzienny"
 			subtitle={`${activeRange ? `Zakres: ${activeRange} • ` : ""}Oś Y przedstawia wynik w ${currencySymbol}`}
 			icon={TrendingUp}
-			controls={topControls}
 			headerExtra={trendBadge}
 			topOverlay={portfoliosOverlay}
 			footer={footerRanges}
@@ -574,7 +523,7 @@ export function AbsoluteDailyPnLChart({
 	);
 }
 
-// Sekcja tooltipa pozostaje bez zmian
+// Tooltip component
 interface TooltipPayloadItem {
 	dataKey: string;
 	value: number;
@@ -604,9 +553,9 @@ function AbsolutePnLTooltip({ active, payload, label }: CustomTooltipProps) {
 		const date = new Date(label);
 
 		return (
-			<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-4 shadow-xl max-w-[280px]">
+			<div className="relative overflow-hidden bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-4 shadow-xl max-w-70">
 				<div
-					className={`absolute top-0 left-0 right-0 h-[2px] ${isPositive ? "bg-gradient-to-r from-emerald-400 to-emerald-600" : "bg-gradient-to-r from-rose-400 to-rose-600"}`}
+					className={`absolute top-0 left-0 right-0 h-0.5 ${isPositive ? "bg-linear-to-r from-emerald-400 to-emerald-600" : "bg-linear-to-r from-rose-400 to-rose-600"}`}
 				/>
 				<div className="flex items-center justify-between gap-4 mb-3 border-b border-t-border pb-2">
 					<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest">
@@ -633,10 +582,10 @@ function AbsolutePnLTooltip({ active, payload, label }: CustomTooltipProps) {
 
 				{netCashFlow !== 0 && (
 					<div className="mb-3 pt-2 border-t border-t-border-subtle flex justify-between items-center bg-(--theme-soft) -mx-1 px-2 py-1.5 rounded-lg">
-						<span className="text-[9px] text-[var(--theme-primary)] uppercase tracking-widest font-bold">
+						<span className="text-[9px] text-(--theme-primary) uppercase tracking-widest font-bold">
 							{netCashFlow > 0 ? "Wpłata" : "Wypłata"}
 						</span>
-						<span className="text-[11px] text-[var(--theme-primary)] font-bold">
+						<span className="text-[11px] text-(--theme-primary) font-bold">
 							{netCashFlow > 0 ? "+" : ""}
 							{formatCurrency(convertPLN(netCashFlow), 0)}
 							<span className="text-[9px] font-semibold ml-0.5">

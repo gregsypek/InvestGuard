@@ -15,7 +15,14 @@ import {
 	YAxis,
 } from "recharts";
 import { ChartCardLayout, SingleValuePill } from "../shared/ChartCardLayout";
-import { ChevronLeft, ChevronRight, Wallet2, X } from "lucide-react";
+import {
+	ChevronLeft,
+	ChevronRight,
+	Eye,
+	EyeOff,
+	Wallet2,
+	X,
+} from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 
@@ -66,7 +73,6 @@ interface PortfolioChartProps {
 	onRangeChange?: (range: string) => void;
 	setMode?: (mode: "VALUE" | "PERCENTAGE") => void;
 	dataMode?: "REAL" | "SIMULATED";
-	setDataMode?: (mode: "REAL" | "SIMULATED") => void;
 	showBrush?: boolean;
 	titleInside?: string;
 	subtitleInside?: string;
@@ -92,7 +98,6 @@ export function PortfolioChart({
 	onRangeChange,
 	setMode,
 	dataMode,
-	setDataMode,
 	showBrush = true,
 	titleInside,
 	subtitleInside,
@@ -111,6 +116,34 @@ export function PortfolioChart({
 		start: 0,
 		end: data && data.length > 0 ? data.length - 1 : 0,
 	});
+
+	// Persist drawdown visibility in localStorage to avoid jarring red spikes on reload
+	const DRAWDOWN_STORAGE_KEY = "investguard:showDrawdown";
+	const [showDrawdown, setShowDrawdown] = useState(true);
+	const [drawdownReady, setDrawdownReady] = useState(false);
+
+	useEffect(() => {
+		try {
+			const saved = window.localStorage.getItem(DRAWDOWN_STORAGE_KEY);
+			if (saved === "false") setShowDrawdown(false);
+		} catch {
+			// Ignore storage access errors (e.g., restricted browser mode)
+		} finally {
+			setDrawdownReady(true);
+		}
+	}, []);
+
+	const toggleDrawdown = () => {
+		setShowDrawdown((prev) => {
+			const next = !prev;
+			try {
+				window.localStorage.setItem(DRAWDOWN_STORAGE_KEY, String(next));
+			} catch {
+				// Ignore storage access errors
+			}
+			return next;
+		});
+	};
 
 	// 🔥 BEZPIECZNY WZORZEC REACT: Aktualizacja stanu podczas renderowania
 	// Włączamy 'activeRange' do klucza, by mieć pewność, że kliknięcie w przycisk ZAWSZE resetuje brusha
@@ -290,22 +323,6 @@ export function PortfolioChart({
 					/>
 				</div>
 			)}
-			{setDataMode && (
-				<div className="flex items-center gap-1">
-					<FilterBadge
-						id={currencySymbol}
-						label="Real"
-						isSelected={dataMode === "REAL"}
-						onToggle={() => setDataMode("REAL")}
-					/>
-					<FilterBadge
-						id={currencySymbol}
-						label="Sym"
-						isSelected={dataMode === "SIMULATED"}
-						onToggle={() => setDataMode("SIMULATED")}
-					/>
-				</div>
-			)}
 		</>
 	);
 
@@ -378,7 +395,7 @@ export function PortfolioChart({
 		? TIME_RANGES.map((range) => {
 				// Disable button if in REAL mode and range has no data
 				const disabled =
-					dataMode === "REAL" && isRangeDisabled
+					dataMode !== "SIMULATED" && isRangeDisabled
 						? isRangeDisabled(range)
 						: false;
 				return (
@@ -401,6 +418,67 @@ export function PortfolioChart({
 				);
 			})
 		: null;
+
+	// Shared timeline brush used both in expanded drawdown panel and collapsed calm bar
+	const renderBrush = () =>
+		showBrush && mergedData.length > 1 ? (
+			<Brush
+				dataKey="date"
+				height={24}
+				stroke="var(--t-text-tertiary)"
+				fill="transparent"
+				onChange={(e) => {
+					if (
+						e &&
+						typeof e.startIndex === "number" &&
+						typeof e.endIndex === "number"
+					) {
+						setBrushIndex({ start: e.startIndex, end: e.endIndex });
+					}
+				}}
+				tickFormatter={(val) => {
+					const date = new Date(val);
+					const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
+						activeRange || "",
+					);
+					if (isShortRange) {
+						return date.toLocaleDateString("pl-PL", {
+							day: "numeric",
+							month: "short",
+						});
+					}
+					return date.toLocaleDateString("pl-PL", {
+						month: "short",
+						year: "2-digit",
+					});
+				}}
+				traveller={(props: any) => {
+					const { x, y, width, height } = props;
+					return (
+						<g transform={`translate(${x}, ${y})`} className="cursor-ew-resize">
+							<rect
+								x={0}
+								y={0}
+								width={width}
+								height={height}
+								rx={4}
+								fill="var(--t-text-tertiary)"
+								strokeLinecap="round"
+							/>
+							<line
+								x1={width / 2}
+								y1={height * 0.25}
+								x2={width / 2}
+								y2={height * 0.75}
+								stroke="var(--t-bg-base)"
+								strokeWidth={2}
+								strokeLinecap="round"
+							/>
+						</g>
+					);
+				}}
+			/>
+		) : null;
 
 	return (
 		<ChartCardLayout
@@ -645,208 +723,211 @@ export function PortfolioChart({
 				)}
 			</div>
 
-			<div className="relative flex flex-col w-full h-[190px] sm:h-[210px] shrink-0 pt-2">
-				{/* Inline drawdown header matching TUW reference */}
-				<div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-1">
-					<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+			{!drawdownReady ? (
+				<div className="w-full shrink-0 border-t border-t-border-subtle px-5 py-2.5 flex items-center justify-between">
+					<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary opacity-50">
 						Drawdown portfela (%)
 					</span>
-					<div className="flex items-center gap-3 text-[10px] font-mono font-bold tabular-nums">
-						<span className="text-t-text-tertiary">
-							Obecny:{" "}
-							<span
-								className={
-									currentDrawdown < -0.01 ? "text-rose-500" : "text-emerald-500"
-								}
-							>
-								{currentDrawdown.toFixed(2)}%
-							</span>
-						</span>
-						<span className="text-t-text-tertiary">
-							Max DD:{" "}
-							<span className="text-rose-500">{maxDrawdown.toFixed(2)}%</span>
-						</span>
-					</div>
 				</div>
-				<div className="w-full flex-1 min-h-0">
-					<ResponsiveContainer width="100%" height="100%">
-						<AreaChart
-							data={mergedData}
-							syncId="portfolioSync"
-							margin={{
-								top: 10,
-								right: isMobile ? 15 : 20,
-								left: 20,
-								bottom: 8,
-							}}
+			) : !showDrawdown ? (
+				<div className="w-full shrink-0 border-t border-t-border-subtle pt-2 flex flex-col gap-1.5">
+					<div className="flex items-center justify-between gap-2 px-5">
+						<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+							Obsunięcie (Drawdown) ukryte
+						</span>
+						<button
+							type="button"
+							onClick={toggleDrawdown}
+							aria-expanded={false}
+							className="inline-flex items-center gap-1.5 rounded-lg border border-t-border bg-t-bg-base/60 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-t-text-secondary hover:bg-t-hover hover:text-t-text-primary transition-colors cursor-pointer"
 						>
-							<defs>
-								<linearGradient id="drawdownFill" x1="0" y1="0" x2="0" y2="1">
-									<stop offset="0%" stopColor="#ef4444" stopOpacity={0.04} />
-									<stop offset="100%" stopColor="#ef4444" stopOpacity={0.28} />
-								</linearGradient>
-							</defs>
-							<CartesianGrid
-								strokeDasharray="3 3"
-								vertical={false}
-								stroke="var(--t-border)"
-								opacity={0.7}
-							/>
-							<XAxis
-								dataKey="date"
-								axisLine={false}
-								tickLine={false}
-								tick={{
-									fontSize: 10,
-									fill: "var(--t-text-tertiary)",
-									fontWeight: 500,
-								}}
-								tickMargin={8}
-								tickFormatter={(val) => {
-									const date = new Date(val);
-									const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
-										activeRange || "",
-									);
-									if (isShortRange) {
-										return format(date, "d MMM", { locale: pl });
-									}
-									return format(date, "MMM yy", { locale: pl });
-								}}
-								minTickGap={20}
-								padding={{ left: 10, right: 10 }}
-							/>
-							<YAxis
-								orientation="right"
-								axisLine={false}
-								tickLine={false}
-								tick={{
-									fontSize: 10,
-									fill: "var(--t-text-tertiary)",
-									fontWeight: 600,
-								}}
-								width={isMobile ? 38 : 44}
-								allowDecimals={false}
-								domain={[
-									(dataMin: number) =>
-										Math.floor(Math.min(dataMin, -1) / 2) * 2,
-									0,
-								]}
-								tickFormatter={(val) => `${val.toFixed(0)}%`}
-							/>
-							{/* In Recharts, insideTopRight places the horizontal ReferenceLine label BELOW the line */}
-							<ReferenceLine
-								y={0}
-								stroke="#ef4444"
-								strokeDasharray="4 4"
-								strokeOpacity={0.65}
-								label={{
-									value: "Próg TUW: 0%",
-									position: "insideTopRight",
-									offset: 8,
-									fill: "#ef4444",
-									fontSize: 9,
-									fontWeight: 700,
-								}}
-							/>
-							<Tooltip
-								content={<CustomTooltip mode="DRAWDOWN" />}
-								cursor={{ stroke: "var(--t-border-subtle)", strokeWidth: 2 }}
-								wrapperStyle={{ zIndex: 1000, outline: "none" }}
-							/>
-							<Area
-								type="linear"
-								dataKey="drawdown"
-								stroke="#ef4444"
-								strokeWidth={2}
-								fill="url(#drawdownFill)"
-								isAnimationActive={false}
-								dot={(dotProps: any) => {
-									const { cx, cy, payload, index } = dotProps;
-									if (!cx || !cy || !payload || payload.drawdown < -0.001) {
-										return <g key={`dd-empty-${index}`} />;
-									}
-									return (
-										<circle
-											key={`dd-ath-${index}`}
-											cx={cx}
-											cy={cy}
-											r={2}
-											fill="#10b981"
-										/>
-									);
-								}}
-								activeDot={{
-									r: 4,
-									fill: "#ef4444",
-									stroke: "var(--t-bg-panel)",
-									strokeWidth: 2,
-								}}
-							/>
-							{showBrush && (
-								<Brush
-									dataKey="date"
-									height={24}
-									stroke="var(--t-text-tertiary)"
-									fill="transparent"
-									onChange={(e) => {
-										if (
-											e &&
-											typeof e.startIndex === "number" &&
-											typeof e.endIndex === "number"
-										) {
-											setBrushIndex({ start: e.startIndex, end: e.endIndex });
-										}
+							<Eye className="w-3.5 h-3.5" />
+							Pokaż
+						</button>
+					</div>
+
+					{/* Keep timeline brush mounted without rendering drawdown series */}
+					{showBrush && mergedData.length > 1 && (
+						<div className="w-full h-[36px] px-1">
+							<ResponsiveContainer width="100%" height="100%">
+								<AreaChart
+									data={mergedData}
+									syncId="portfolioSync"
+									margin={{
+										top: 4,
+										right: isMobile ? 15 : 20,
+										left: 20,
+										bottom: 4,
 									}}
+								>
+									<XAxis dataKey="date" hide />
+									{renderBrush()}
+								</AreaChart>
+							</ResponsiveContainer>
+						</div>
+					)}
+				</div>
+			) : (
+				<div className="relative flex flex-col w-full h-[190px] sm:h-[210px] shrink-0 pt-2">
+					{/* Inline drawdown header matching TUW reference */}
+					<div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-1">
+						<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+							Drawdown portfela (%)
+						</span>
+						<div className="flex items-center gap-3 text-[10px] font-mono font-bold tabular-nums">
+							<span className="text-t-text-tertiary">
+								Obecny:{" "}
+								<span
+									className={
+										currentDrawdown < -0.01
+											? "text-rose-500"
+											: "text-emerald-500"
+									}
+								>
+									{currentDrawdown.toFixed(2)}%
+								</span>
+							</span>
+							<span className="text-t-text-tertiary">
+								Max DD:{" "}
+								<span className="text-rose-500">{maxDrawdown.toFixed(2)}%</span>
+							</span>
+							<button
+								type="button"
+								onClick={toggleDrawdown}
+								aria-expanded={true}
+								title="Ukryj wykres obsunięcia kapitału"
+								className="inline-flex items-center gap-1 rounded-lg border border-t-border bg-t-bg-base/60 px-2 py-0.5 font-sans text-[10px] font-bold uppercase tracking-wider text-t-text-tertiary hover:bg-t-hover hover:text-t-text-primary transition-colors cursor-pointer"
+							>
+								<EyeOff className="w-3 h-3" />
+								<span className="hidden sm:inline">Ukryj</span>
+							</button>
+						</div>
+					</div>
+
+					<div className="w-full flex-1 min-h-0">
+						<ResponsiveContainer width="100%" height="100%">
+							<AreaChart
+								data={mergedData}
+								syncId="portfolioSync"
+								margin={{
+									top: 10,
+									right: isMobile ? 15 : 20,
+									left: 20,
+									bottom: 8,
+								}}
+							>
+								<defs>
+									<linearGradient id="drawdownFill" x1="0" y1="0" x2="0" y2="1">
+										<stop offset="0%" stopColor="#ef4444" stopOpacity={0.04} />
+										<stop
+											offset="100%"
+											stopColor="#ef4444"
+											stopOpacity={0.28}
+										/>
+									</linearGradient>
+								</defs>
+								<CartesianGrid
+									strokeDasharray="3 3"
+									vertical={false}
+									stroke="var(--t-border)"
+									opacity={0.7}
+								/>
+								<XAxis
+									dataKey="date"
+									axisLine={false}
+									tickLine={false}
+									tick={{
+										fontSize: 10,
+										fill: "var(--t-text-tertiary)",
+										fontWeight: 500,
+									}}
+									tickMargin={8}
 									tickFormatter={(val) => {
 										const date = new Date(val);
 										const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
 											activeRange || "",
 										);
 										if (isShortRange) {
-											return date.toLocaleDateString("pl-PL", {
-												day: "numeric",
-												month: "short",
-											});
+											return format(date, "d MMM", { locale: pl });
 										}
-										return date.toLocaleDateString("pl-PL", {
-											month: "short",
-											year: "2-digit",
-										});
+										return format(date, "MMM yy", { locale: pl });
 									}}
-									traveller={(props: any) => {
-										const { x, y, width, height } = props;
+									minTickGap={20}
+									padding={{ left: 10, right: 10 }}
+								/>
+								<YAxis
+									orientation="right"
+									axisLine={false}
+									tickLine={false}
+									tick={{
+										fontSize: 10,
+										fill: "var(--t-text-tertiary)",
+										fontWeight: 600,
+									}}
+									width={isMobile ? 38 : 44}
+									allowDecimals={false}
+									domain={[
+										(dataMin: number) =>
+											Math.floor(Math.min(dataMin, -1) / 2) * 2,
+										0,
+									]}
+									tickFormatter={(val) => `${val.toFixed(0)}%`}
+								/>
+								<Tooltip
+									content={<CustomTooltip mode="DRAWDOWN" />}
+									cursor={{ stroke: "var(--t-border-subtle)", strokeWidth: 2 }}
+									wrapperStyle={{ zIndex: 1000, outline: "none" }}
+								/>
+								<Area
+									type="linear"
+									dataKey="drawdown"
+									stroke="#ef4444"
+									strokeWidth={2}
+									fill="url(#drawdownFill)"
+									isAnimationActive={false}
+									dot={(dotProps: any) => {
+										const { cx, cy, payload, index } = dotProps;
+										if (!cx || !cy || !payload || payload.drawdown < -0.001) {
+											return <g key={`dd-empty-${index}`} />;
+										}
 										return (
-											<g
-												transform={`translate(${x}, ${y})`}
-												className="cursor-ew-resize"
-											>
-												<rect
-													x={0}
-													y={0}
-													width={width}
-													height={height}
-													rx={4}
-													fill="var(--t-text-tertiary)"
-													strokeLinecap="round"
-												/>
-												<line
-													x1={width / 2}
-													y1={height * 0.25}
-													x2={width / 2}
-													y2={height * 0.75}
-													stroke="var(--t-bg-base)"
-													strokeWidth={2}
-													strokeLinecap="round"
-												/>
-											</g>
+											<circle
+												key={`dd-ath-${index}`}
+												cx={cx}
+												cy={cy}
+												r={2}
+												fill="#10b981"
+											/>
 										);
 									}}
+									activeDot={{
+										r: 4,
+										fill: "#ef4444",
+										stroke: "var(--t-bg-panel)",
+										strokeWidth: 2,
+									}}
 								/>
-							)}
-						</AreaChart>
-					</ResponsiveContainer>
+								{/* In Recharts, insideTopRight places the horizontal ReferenceLine label BELOW the line */}
+								<ReferenceLine
+									y={0}
+									stroke="#ef4444"
+									strokeDasharray="4 4"
+									strokeOpacity={0.65}
+									label={{
+										value: "Próg TUW: 0%",
+										position: "insideTopRight",
+										offset: 8,
+										fill: "#ef4444",
+										fontSize: 9,
+										fontWeight: 700,
+									}}
+								/>
+								{renderBrush()}
+							</AreaChart>
+						</ResponsiveContainer>
+					</div>
 				</div>
-			</div>
+			)}
 		</ChartCardLayout>
 	);
 }

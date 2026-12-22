@@ -42,7 +42,6 @@ interface PortfolioBenchmarkChartProps {
 	chartMode: "VALUE" | "PERCENTAGE";
 	setChartMode?: (mode: "VALUE" | "PERCENTAGE") => void;
 	dataMode?: "REAL" | "SIMULATED";
-	setDataMode?: (mode: "REAL" | "SIMULATED") => void;
 	activeRange?: string;
 	onRangeChange?: (range: string) => void;
 	isRangeDisabled?: (range: string) => boolean;
@@ -71,8 +70,6 @@ export function PortfolioBenchmarkChart({
 	activeIds,
 	chartMode,
 	setChartMode,
-	dataMode,
-	setDataMode,
 	activeRange,
 	onRangeChange,
 	isRangeDisabled,
@@ -291,22 +288,6 @@ export function PortfolioBenchmarkChart({
 						label="%"
 						isSelected={chartMode === "PERCENTAGE"}
 						onToggle={() => setChartMode("PERCENTAGE")}
-					/>
-				</div>
-			)}
-			{setDataMode && (
-				<div className="flex items-center gap-1">
-					<FilterBadge
-						id="REAL"
-						label="Real"
-						isSelected={dataMode === "REAL"}
-						onToggle={() => setDataMode("REAL")}
-					/>
-					<FilterBadge
-						id="SIMULATED"
-						label="Sym"
-						isSelected={dataMode === "SIMULATED"}
-						onToggle={() => setDataMode("SIMULATED")}
 					/>
 				</div>
 			)}

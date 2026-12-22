@@ -1,16 +1,14 @@
 "use client";
 
-import { ChevronDown, Info, Loader2 } from "lucide-react";
 import { PortfolioWithAssets, Transaction } from "@/lib/types";
-import { useMemo, useState } from "react";
 
 import AccordionInfo from "../shared/AccordionInfo";
+import { Loader2 } from "lucide-react";
 import { PortfolioChart } from "../dashboard/PortfolioChart";
 import { SimulatedSnapshot } from "@/components/ui/useDashboardData";
-import { cn } from "@/lib/utils";
-import { getCurrencySymbol } from "@/lib/utils/format-currency";
 import { prepareChartAnalytics } from "@/lib/chart-helpers";
 import { useChartContext } from "@/components/providers/ChartProvider";
+import { useMemo } from "react";
 
 interface HistoryChartSectionProps {
 	portfolios: PortfolioWithAssets[];
@@ -23,23 +21,17 @@ interface HistoryChartSectionProps {
 export function HistoryChartSection({
 	portfolios,
 	transactions,
-	simulatedSnapshots,
 	realSnapshots,
-	oldestRealSnapshotDate,
 }: HistoryChartSectionProps) {
 	const {
 		chartMode,
 		setChartMode,
-		dataMode,
-		setDataMode,
 		isPending,
 		activeRange,
 		handleRangeChange, // Naprawiony typ!
 		selectedIds,
 		togglePortfolio,
-		currency,
 	} = useChartContext();
-	const currencySymbol = getCurrencySymbol(currency);
 
 	const portfolioChartData = useMemo(() => {
 		// Filtrowanie portfeli i zrzutów po wyborze użytkownika (stan selectedIds z kontekstu)
@@ -52,7 +44,7 @@ export function HistoryChartSection({
 			: realSnapshots.filter((snap) => selectedIds.includes(snap.portfolioId));
 
 		// Generowanie danych dla trybu rzeczywistego
-		if (dataMode === "REAL" && activeRealSnapshots.length > 0) {
+		if (activeRealSnapshots.length > 0) {
 			const groupedByDate = activeRealSnapshots.reduce(
 				(acc: any, snap: any) => {
 					const dateStr = new Date(snap.date).toISOString().split("T")[0];
@@ -145,7 +137,7 @@ export function HistoryChartSection({
 				invested: investedVal,
 			};
 		});
-	}, [realSnapshots, dataMode, chartMode, portfolios, selectedIds]);
+	}, [realSnapshots, chartMode, portfolios, selectedIds]);
 
 	return (
 		<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
@@ -156,13 +148,12 @@ export function HistoryChartSection({
 					</div>
 				)}
 				<PortfolioChart
-					key={`${chartMode}-${dataMode}-${activeRange}`}
+					key={`${chartMode}-${activeRange}`}
 					data={portfolioChartData}
 					transactions={transactions}
 					mode={chartMode}
 					setMode={setChartMode}
-					dataMode={dataMode}
-					setDataMode={setDataMode}
+					dataMode="REAL"
 					activeRange={activeRange}
 					onRangeChange={handleRangeChange} // Użycie poprawnej funkcji
 					showBrush={true}

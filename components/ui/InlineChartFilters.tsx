@@ -10,10 +10,9 @@ import { PortfolioWithAssets } from "@/lib/types";
 import { useChartContext } from "../providers/ChartProvider";
 
 export function InlineChartFilters({
-	portfolios,
 	oldestRealSnapshotDate,
 	showModeToggle = true,
-	showPortfolioSelector = true,
+	// showPortfolioSelector = true,
 }: {
 	portfolios: PortfolioWithAssets[];
 	oldestRealSnapshotDate?: Date;
@@ -27,8 +26,6 @@ export function InlineChartFilters({
 	const {
 		chartMode,
 		setChartMode,
-		dataMode,
-		setDataMode,
 		activeRange,
 		handleRangeChange,
 		fromDate,
@@ -53,7 +50,7 @@ export function InlineChartFilters({
 	};
 
 	const isRangeDisabledForReal = (range: string) => {
-		if (dataMode === "SIMULATED" || !oldestRealSnapshotDate) return false;
+		if (!oldestRealSnapshotDate) return false;
 
 		const oldestDate = new Date(oldestRealSnapshotDate);
 		if (isNaN(oldestDate.getTime())) return false;
@@ -130,18 +127,6 @@ export function InlineChartFilters({
 								</p>
 							</div>
 						</div>
-						<FilterBadge
-							id="REAL"
-							label="Realne"
-							isSelected={dataMode === "REAL"}
-							onToggle={() => setDataMode("REAL")}
-						/>
-						<FilterBadge
-							id="SIMULATED"
-							label="Symulacja"
-							isSelected={dataMode === "SIMULATED"}
-							onToggle={() => setDataMode("SIMULATED")}
-						/>
 					</div>
 				</div>
 			</div>

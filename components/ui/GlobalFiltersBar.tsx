@@ -8,7 +8,7 @@ import { DatePickerWithRange } from "../shared/DatePickerWithRange";
 import { FilterBadge } from "../shared/FilterBadge";
 import { PortfolioWithAssets } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useChartContext } from "../providers/ChartProvider"; // Dopasuj ścieżkę
+import { useChartContext } from "../providers/ChartProvider";
 
 const TIME_RANGES = ["1W", "1M", "3M", "YTD", "1Y", "3Y", "5Y", "MAX"];
 
@@ -27,15 +27,12 @@ export function GlobalFiltersBar({
 	disabledRanges = [],
 	isSticky = true,
 }: GlobalFiltersBarProps) {
-	const { currency, convertPLN } = useChartContext();
-	const currencySymbol = getCurrencySymbol(currency);
-
 	// 1. Fetching states and actions from the global context
 	const {
+		currency,
+		convertPLN,
 		chartMode,
 		setChartMode,
-		dataMode,
-		setDataMode,
 		selectedIds,
 		togglePortfolio,
 		activeRange,
@@ -44,6 +41,8 @@ export function GlobalFiltersBar({
 		handleRangeChange,
 		handleDateRangeSelect,
 	} = useChartContext();
+
+	const currencySymbol = getCurrencySymbol(currency);
 
 	// 2. Sticky header internal state
 	const [isStuck, setIsStuck] = useState(false);
@@ -143,24 +142,6 @@ export function GlobalFiltersBar({
 								label="%"
 								isSelected={chartMode === "PERCENTAGE"}
 								onToggle={() => setChartMode("PERCENTAGE")}
-								className="py-1 px-2 text-[9px] whitespace-nowrap border-none"
-							/>
-						</div>
-
-						{/* Real vs Simulated toggle */}
-						<div className="flex items-center p-0.5 bg-slate-800/80 border border-white/5 rounded-lg shrink-0">
-							<FilterBadge
-								id="REAL"
-								label="Realne"
-								isSelected={dataMode === "REAL"}
-								onToggle={() => setDataMode("REAL")}
-								className="py-1 px-2 text-[9px] whitespace-nowrap border-none"
-							/>
-							<FilterBadge
-								id="SIMULATED"
-								label="Symulacja"
-								isSelected={dataMode === "SIMULATED"}
-								onToggle={() => setDataMode("SIMULATED")}
 								className="py-1 px-2 text-[9px] whitespace-nowrap border-none"
 							/>
 						</div>

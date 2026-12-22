@@ -45,7 +45,6 @@ interface PortfoliosComparisonChartProps {
 	activeRange?: string;
 	onRangeChange?: (range: string) => void;
 	dataMode?: "REAL" | "SIMULATED";
-	setDataMode?: (mode: "REAL" | "SIMULATED") => void;
 	titleInside?: string;
 	subtitleInside?: string;
 	isRangeDisabled?: (range: string) => boolean;
@@ -77,7 +76,6 @@ export function PortfoliosComparisonChart({
 	activeRange,
 	onRangeChange,
 	dataMode,
-	setDataMode,
 	titleInside,
 	subtitleInside,
 	isRangeDisabled,
@@ -251,22 +249,6 @@ export function PortfoliosComparisonChart({
 					/>
 				</div>
 			)}
-			{setDataMode && (
-				<div className="flex items-center gap-1">
-					<FilterBadge
-						id="REAL"
-						label="Real"
-						isSelected={dataMode === "REAL"}
-						onToggle={() => setDataMode("REAL")}
-					/>
-					<FilterBadge
-						id="SIMULATED"
-						label="Sym"
-						isSelected={dataMode === "SIMULATED"}
-						onToggle={() => setDataMode("SIMULATED")}
-					/>
-				</div>
-			)}
 		</>
 	);
 
@@ -325,7 +307,7 @@ export function PortfoliosComparisonChart({
 	const footerRanges = onRangeChange
 		? TIME_RANGES.map((range) => {
 				const disabled =
-					dataMode === "REAL" && isRangeDisabled
+					dataMode !== "SIMULATED" && isRangeDisabled
 						? isRangeDisabled(range)
 						: false;
 				return (

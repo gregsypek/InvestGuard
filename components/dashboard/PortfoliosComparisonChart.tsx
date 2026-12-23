@@ -10,8 +10,6 @@ import {
 	Tooltip,
 	XAxis,
 	YAxis,
-	ZIndexLayer,
-	usePlotArea,
 } from "recharts";
 import { EndPills, PillItem, THEME_COLORS } from "../shared/EndPills";
 import React, { useEffect, useMemo, useState } from "react";
@@ -370,17 +368,22 @@ export function PortfoliosComparisonChart({
 							tickFormatter={(val) =>
 								chartMode === "PERCENTAGE"
 									? `${val > 0 ? "+" : ""}${Math.round(val)}%`
-									: `${(val / 1000).toFixed(0)}k`
+									: new Intl.NumberFormat("pl-PL", {
+											notation: "compact",
+											compactDisplay: "short",
+										}).format(convertPLN(val))
 							}
 							domain={yDomain}
 							allowDataOverflow
-							width={isMobile ? 15 : 20}
+							width={isMobile ? 35 : 44}
 						/>
-						<ReferenceLine
-							y={0}
-							stroke="var(--t-border-strong, var(--t-border))"
-							strokeWidth={1}
-						/>
+						{chartMode === "PERCENTAGE" && (
+							<ReferenceLine
+								y={0}
+								stroke="var(--t-border-strong, var(--t-border))"
+								strokeWidth={1}
+							/>
+						)}
 						<Tooltip
 							content={
 								<ComparisonTooltip

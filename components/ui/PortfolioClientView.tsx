@@ -22,7 +22,6 @@ import { AssetFilterPanel } from "../shared/AssetFilterPanel";
 import { CATEGORY_LABELS } from "@/lib/constants";
 import { CategoryTable } from "@/components/CategoryTable";
 import GlobalAnalyticsCharts from "./GlobalAnalyticsCharts";
-import { InlineChartFilters } from "./InlineChartFilters";
 import { InteractiveChartSection } from "../InteractiveChartSection";
 import Link from "next/link";
 import PortfolioCard from "@/components/PortfolioCard";
@@ -85,8 +84,38 @@ export default function PortfoliosClientView({
 	fromOverview = false,
 }: Props) {
 	// 1. Zaciągamy z kontekstu tylko to, czego potrzebujemy na tej stronie
-	const { chartMode, selectedIds } = useChartContext();
+	const { chartMode, activeRange, handleRangeChange, setChartMode } =
+		useChartContext();
 
+	// Match UTC range-disable thresholds used in useDashboardData
+	const isRangeDisabled = (range: string) => {
+		if (!oldestRealSnapshotDate) return false;
+		const oldestMs = new Date(oldestRealSnapshotDate).getTime();
+		if (!Number.isFinite(oldestMs)) return false;
+
+		const now = new Date();
+		const daysAvailable = Math.floor((now.getTime() - oldestMs) / 86_400_000);
+
+		switch (range) {
+			case "3M":
+				return daysAvailable < 30;
+			case "YTD": {
+				const utcYearStart = Date.UTC(now.getUTCFullYear(), 0, 1);
+				const daysSinceYearStart = Math.floor(
+					(now.getTime() - utcYearStart) / 86_400_000,
+				);
+				return daysAvailable < Math.min(30, daysSinceYearStart);
+			}
+			case "1Y":
+				return daysAvailable < 90;
+			case "3Y":
+				return daysAvailable < 365;
+			case "5Y":
+				return daysAvailable < 1095;
+			default:
+				return false;
+		}
+	};
 	// 🚀 ZMIANA: Zastępujemy router lokalnym stanem. Wybrany portfel w Headerze to teraz niezależny byt.
 	const [headerSelectedIds, setHeaderSelectedIds] = useState<string[]>(["ALL"]);
 
@@ -380,23 +409,20 @@ export default function PortfoliosClientView({
 						title="Wyścig Portfeli"
 						titleIcon={WalletCards}
 						subtitle="Porównanie Strategii"
-						description={`Wykres przedstawiający zestawienie wyników poszczególnych portfeli. Użyj przycisków na górnym pasku, aby przełączyć się między trybem procentowym a wartością w PLN.`}
+						description="Zestawienie wyników poszczególnych portfeli. Przełączaj tryb kwotowy i procentowy (%) w prawym górnym rogu wykresu, a zakres czasu wybieraj poniżej."
 					>
-						<div className="mt-6 flex flex-col gap-3">
-							<InlineChartFilters
+						<div className="mt-6 w-full h-[520px] sm:h-[600px]">
+							<PortfoliosComparisonChart
+								data={portfoliosComparisonData}
 								portfolios={portfolios}
-								oldestRealSnapshotDate={oldestRealSnapshotDate}
+								activeIds={portfolios.map((p) => p.id)}
+								chartMode={chartMode}
+								setChartMode={setChartMode}
+								dataMode="REAL"
+								activeRange={activeRange}
+								onRangeChange={handleRangeChange}
+								isRangeDisabled={isRangeDisabled}
 							/>
-
-							<div className="w-full h-[400px] sm:h-[520px]">
-								<PortfoliosComparisonChart
-									key={`compare-${chartMode}`}
-									data={portfoliosComparisonData}
-									portfolios={portfolios}
-									activeIds={portfolios.map((p) => p.id)}
-									chartMode={chartMode}
-								/>
-							</div>
 						</div>
 					</SectionLayout>
 				</div>

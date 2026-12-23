@@ -104,30 +104,6 @@ export function InlineChartFilters({
 							/>
 						</div>
 					)}
-
-					<div className="flex items-center gap-2 relative">
-						<div className="group flex items-center gap-1 cursor-help">
-							<span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest shrink-0">
-								Dane:
-							</span>
-							<Info className="w-3.5 h-3.5 text-slate-400 hover:text-slate-200 transition-colors" />
-
-							<div className="absolute bottom-full right-0 mb-2 w-64 p-2.5 bg-slate-800 border border-slate-700/60 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-50">
-								<p className="text-[10px] text-slate-300 leading-relaxed">
-									<strong className="text-white block mb-0.5">Realne:</strong>
-									Wykres bazuje na zrekonstruowanej historii wycen oraz
-									dziennych zrzutach portfela zapisanych w bazie danych.
-								</p>
-								<div className="h-px w-full bg-slate-700/50 my-1.5" />
-								<p className="text-[10px] text-slate-300 leading-relaxed">
-									<strong className="text-white block mb-0.5">
-										Symulacja:
-									</strong>
-									Wykres generowany wstecznie na podstawie historii transakcji.
-								</p>
-							</div>
-						</div>
-					</div>
 				</div>
 			</div>
 

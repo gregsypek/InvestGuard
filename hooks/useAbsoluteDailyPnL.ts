@@ -26,6 +26,7 @@ export function useAbsoluteDailyPnL(
 			string,
 			{
 				date: string;
+				timestamp: number;
 				totalValue: number;
 				investedValue: number;
 				externalCashFlow?: number;
@@ -34,18 +35,24 @@ export function useAbsoluteDailyPnL(
 			}
 		>();
 
-		const sorted = [...activeData].sort((a, b) =>
-			toDayStr(a.date).localeCompare(toDayStr(b.date)),
-		);
+		// Sort by calendar day and then by exact timestamp ascending
+		const sorted = [...activeData].sort((a, b) => {
+			const dayDiff = toDayStr(a.date).localeCompare(toDayStr(b.date));
+			if (dayDiff !== 0) return dayDiff;
+			return new Date(a.date).getTime() - new Date(b.date).getTime();
+		});
 
 		for (const snap of sorted) {
 			const dayStr = toDayStr(snap.date);
+			const rawTs = new Date(snap.date).getTime();
+			const snapTs = Number.isFinite(rawTs) ? rawTs : 0;
 			const isLiveSnap = snap.id === "LIVE" || Boolean(snap.isLive);
 			const existing = byDay.get(dayStr);
 
 			if (!existing) {
 				byDay.set(dayStr, {
 					date: dayStr,
+					timestamp: snapTs,
 					totalValue: snap.totalValue,
 					investedValue: snap.investedValue,
 					externalCashFlow: snap.externalCashFlow,
@@ -56,6 +63,7 @@ export function useAbsoluteDailyPnL(
 				// Update today's bar with intraday totalValue while keeping today's true externalCashFlow
 				byDay.set(dayStr, {
 					...existing,
+					timestamp: Math.max(existing.timestamp, snapTs),
 					totalValue: snap.totalValue,
 					externalCashFlow: existing.externalCashFlow ?? snap.externalCashFlow,
 					hasLive: true,
@@ -67,6 +75,17 @@ export function useAbsoluteDailyPnL(
 					investedValue: snap.investedValue,
 					externalCashFlow: snap.externalCashFlow ?? existing.externalCashFlow,
 					dailyChange: snap.dailyChange ?? existing.dailyChange,
+				});
+			} else if (snapTs >= existing.timestamp) {
+				// Keep the latest non-live snapshot when multiple DB rows share the same calendar day
+				byDay.set(dayStr, {
+					date: dayStr,
+					timestamp: snapTs,
+					totalValue: snap.totalValue,
+					investedValue: snap.investedValue,
+					externalCashFlow: snap.externalCashFlow ?? existing.externalCashFlow,
+					dailyChange: snap.dailyChange ?? existing.dailyChange,
+					hasLive: false,
 				});
 			}
 		}
@@ -112,35 +131,51 @@ export function useAbsoluteDailyPnL(
 			});
 		});
 
-		// Apply activeRange / custom date filter strictly in UTC
-		const now = new Date();
-		now.setUTCHours(0, 0, 0, 0);
-		let cutoff = new Date(0);
+		// Anchor range cutoff to the latest available snapshot date in UTC
+		const anchorDateStr =
+			fullSeries.length > 0
+				? fullSeries[fullSeries.length - 1].date
+				: new Date().toISOString().slice(0, 10);
+		const [year, month, day] = anchorDateStr.split("-").map(Number);
 
+		// Subtract months in UTC while clamping the day (e.g. Mar 31 -> Feb 28)
+		const shiftMonthsUtc = (monthsBack: number): Date => {
+			const totalMonths = year * 12 + (month - 1) - monthsBack;
+			const targetYear = Math.floor(totalMonths / 12);
+			const targetMonth = ((totalMonths % 12) + 12) % 12;
+			const daysInTargetMonth = new Date(
+				Date.UTC(targetYear, targetMonth + 1, 0),
+			).getUTCDate();
+			return new Date(
+				Date.UTC(targetYear, targetMonth, Math.min(day, daysInTargetMonth)),
+			);
+		};
+
+		let cutoff = new Date(0);
 		switch (activeRange) {
 			case "1W":
-				cutoff = new Date(now.setUTCDate(now.getUTCDate() - 7));
+				cutoff = new Date(Date.UTC(year, month - 1, day - 7));
 				break;
 			case "1M":
-				cutoff = new Date(now.setUTCMonth(now.getUTCMonth() - 1));
+				cutoff = shiftMonthsUtc(1);
 				break;
 			case "3M":
-				cutoff = new Date(now.setUTCMonth(now.getUTCMonth() - 3));
+				cutoff = shiftMonthsUtc(3);
 				break;
 			case "6M":
-				cutoff = new Date(now.setUTCMonth(now.getUTCMonth() - 6));
+				cutoff = shiftMonthsUtc(6);
 				break;
 			case "YTD":
-				cutoff = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+				cutoff = new Date(Date.UTC(year, 0, 1));
 				break;
 			case "1Y":
-				cutoff = new Date(now.setUTCFullYear(now.getUTCFullYear() - 1));
+				cutoff = shiftMonthsUtc(12);
 				break;
 			case "3Y":
-				cutoff = new Date(now.setUTCFullYear(now.getUTCFullYear() - 3));
+				cutoff = shiftMonthsUtc(36);
 				break;
 			case "5Y":
-				cutoff = new Date(now.setUTCFullYear(now.getUTCFullYear() - 5));
+				cutoff = shiftMonthsUtc(60);
 				break;
 			case "CUSTOM":
 				cutoff = fromDate ? new Date(fromDate) : new Date(0);

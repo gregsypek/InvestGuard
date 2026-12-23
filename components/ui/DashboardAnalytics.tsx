@@ -21,7 +21,6 @@ import { AbsoluteDailyPnLChart } from "../dashboard/AbsoluteDailyPnLChart";
 import { AssetFilterPanel } from "../shared/AssetFilterPanel";
 import AssetLedger from "../AssetLedgerTable";
 import { CATEGORY_LABELS } from "@/lib/constants";
-import { InlineChartFilters } from "./InlineChartFilters";
 import { InteractiveChartSection } from "../InteractiveChartSection";
 import PortfolioCharts from "../PortfolioPieCharts";
 import RecentActivityCard from "./assets/RecentActivityCard";
@@ -71,12 +70,46 @@ const DashboardAnalytics = ({
 	const searchParams = useSearchParams();
 	const highlightedId = searchParams.get("newAssetId");
 
-	const { chartMode, isPending } = useChartContext();
+	const { activeRange, handleRangeChange, dataMode, isPending } =
+		useChartContext();
 
 	const [hideClosed, setHideClosed] = useState(true);
 	const [sortBy, setSortBy] = useState("ACTIVITY");
 	const [visibleCount, setVisibleCount] = useState(6);
 	const [filterCategory, setFilterCategory] = useState("ALL");
+
+	// Match UTC range-disable thresholds used across dashboard charts
+	const isRangeDisabled = useCallback(
+		(range: string) => {
+			if (dataMode === "SIMULATED" || !oldestRealSnapshotDate) return false;
+			const oldestMs = new Date(oldestRealSnapshotDate).getTime();
+			if (!Number.isFinite(oldestMs)) return false;
+
+			const now = new Date();
+			const daysAvailable = Math.floor((now.getTime() - oldestMs) / 86_400_000);
+
+			switch (range) {
+				case "3M":
+					return daysAvailable < 30;
+				case "YTD": {
+					const utcYearStart = Date.UTC(now.getUTCFullYear(), 0, 1);
+					const daysSinceYearStart = Math.floor(
+						(now.getTime() - utcYearStart) / 86_400_000,
+					);
+					return daysAvailable < Math.min(30, daysSinceYearStart);
+				}
+				case "1Y":
+					return daysAvailable < 90;
+				case "3Y":
+					return daysAvailable < 365;
+				case "5Y":
+					return daysAvailable < 1095;
+				default:
+					return false;
+			}
+		},
+		[dataMode, oldestRealSnapshotDate],
+	);
 
 	const liveTotalValue = useMemo(
 		() => assets.reduce((sum, a) => sum + (a.currentValue || 0), 0),
@@ -90,8 +123,8 @@ const DashboardAnalytics = ({
 
 	// Append live intraday point to real snapshots
 	const addLiveSnapshot = useCallback(
-		(arr: any[]) => {
-			const liveSnapshot = {
+		(arr: SimulatedSnapshot[]) => {
+			const liveSnapshot: SimulatedSnapshot = {
 				id: "LIVE",
 				portfolioId: portfolio.id,
 				date: new Date(),
@@ -190,31 +223,26 @@ const DashboardAnalytics = ({
 					subtitle="Faktyczna kwota wypracowana na rynku"
 					description="Wykres przedstawia dokładną kwotę w PLN, o jaką zmieniła się wartość Twoich aktywów danego dnia. Obliczenia ignorują wpłaty i wypłaty z tego dnia."
 				>
-					<div className="mt-6 flex flex-col gap-3">
-						<InlineChartFilters
-							portfolios={[portfolio]}
-							oldestRealSnapshotDate={oldestRealSnapshotDate}
-							showModeToggle={false}
-						/>
-
-						<div className="relative w-full h-[400px] sm:h-[520px]">
-							{isPending && (
-								<div className="absolute inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px] rounded-2xl transition-all duration-300 flex items-center justify-center">
-									<div className="flex flex-col items-center gap-3 bg-slate-900/90 border border-slate-700/50 p-4 rounded-2xl shadow-2xl">
-										<Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
-										<span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-											Przeliczanie...
-										</span>
-									</div>
+					<div className="mt-6 relative w-full h-[520px] sm:h-[600px]">
+						{isPending && (
+							<div className="absolute inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px] rounded-2xl transition-all duration-300 flex items-center justify-center">
+								<div className="flex flex-col items-center gap-3 bg-slate-900/90 border border-slate-700/50 p-4 rounded-2xl shadow-2xl">
+									<Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+									<span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+										Przeliczanie...
+									</span>
 								</div>
-							)}
+							</div>
+						)}
 
-							<AbsoluteDailyPnLChart
-								key={chartMode}
-								data={absoluteChartData}
-								tabLayout={false}
-							/>
-						</div>
+						<AbsoluteDailyPnLChart
+							data={absoluteChartData}
+							tabLayout={false}
+							activeRange={activeRange}
+							onRangeChange={handleRangeChange}
+							dataMode={dataMode}
+							isRangeDisabled={isRangeDisabled}
+						/>
 					</div>
 				</SectionLayout>
 			</div>

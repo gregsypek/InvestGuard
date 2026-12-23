@@ -71,14 +71,14 @@ export function ChartCardLayout({
 							<h3 className="text-md font-bold text-t-text-primary">{title}</h3>
 						)}
 						{subtitle && (
-							<p
+							<div
 								className={cn(
 									"text-xs flex-1 self-center md:self-start font-semibold text-t-text-tertiary mt-1 leading-tight",
 									!isExpanded && "whitespace-pre-wrap text-[10px]",
 								)}
 							>
 								{subtitle}
-							</p>
+							</div>
 						)}
 					</div>
 				)}

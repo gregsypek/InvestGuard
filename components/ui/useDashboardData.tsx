@@ -39,6 +39,8 @@ interface UseDashboardDataProps {
 	userIndices?: string[];
 	indexQuotes?: Record<string, number>;
 	indexQuotesHistory?: Record<string, Record<string, number>>;
+	// PLN-converted index history used strictly for the Benchmark tab
+	indexQuotesHistoryPln?: Record<string, Record<string, number>>;
 }
 
 const getDateStr = (d: string | Date): string => {
@@ -207,6 +209,7 @@ export function useDashboardData({
 	realSnapshots = [],
 	userIndices = [],
 	indexQuotesHistory = {},
+	indexQuotesHistoryPln,
 }: UseDashboardDataProps) {
 	const router = useRouter();
 	const pathname = usePathname();
@@ -480,10 +483,14 @@ export function useDashboardData({
 	// STEP 3: Build window series for Daily PnL, Capital Value (PLN & TWR %), and PME Market Benchmark
 	const { portfolioChartData, absoluteChartData, benchmarkChartData } =
 		useMemo(() => {
+			// Fall back to raw history only if PLN-converted series is not supplied
+			const benchmarkQuotesHistory =
+				indexQuotesHistoryPln ?? indexQuotesHistory;
+
 			if (
 				fullAggregatedDailySeries.length === 0 &&
 				benchmarkAggregatedSeries.length === 0 &&
-				Object.keys(indexQuotesHistory).length === 0
+				Object.keys(benchmarkQuotesHistory).length === 0
 			) {
 				return {
 					portfolioChartData: [],
@@ -591,8 +598,8 @@ export function useDashboardData({
 
 			const benchmarkDatesSet = new Set<string>();
 			userIndices.forEach((idx) => {
-				if (indexQuotesHistory[idx]) {
-					Object.keys(indexQuotesHistory[idx]).forEach((d) => {
+				if (benchmarkQuotesHistory[idx]) {
+					Object.keys(benchmarkQuotesHistory[idx]).forEach((d) => {
 						if (d >= benchStartStr && d <= maxBenchStr) {
 							benchmarkDatesSet.add(d);
 						}
@@ -618,7 +625,7 @@ export function useDashboardData({
 				: 0;
 
 			userIndices.forEach((idx) => {
-				const history = indexQuotesHistory[idx] || {};
+				const history = benchmarkQuotesHistory[idx] || {};
 				let firstVal = firstBenchmarkDate
 					? history[firstBenchmarkDate]
 					: undefined;
@@ -740,7 +747,7 @@ export function useDashboardData({
 				}
 
 				userIndices.forEach((idx) => {
-					const rawVal = indexQuotesHistory[idx]?.[dateStr];
+					const rawVal = benchmarkQuotesHistory[idx]?.[dateStr];
 					if (rawVal !== undefined && rawVal > 0) {
 						lastKnownIndexValues[idx] = rawVal;
 					}
@@ -785,8 +792,8 @@ export function useDashboardData({
 			toDate,
 			userIndices,
 			indexQuotesHistory,
+			indexQuotesHistoryPln,
 		]);
-
 	// STEP 4: Strategies Comparison Chart (Window TWR % or Portfolio Value)
 	const portfoliosComparisonData = useMemo(() => {
 		if (dedupedAllSnapshots.length === 0) return [];

@@ -20,6 +20,11 @@ type SearchParams = Promise<{ [key: string]: string | undefined }>;
 
 type FxPoint = { date: string; rate: number };
 
+type HistoryMap = Record<string, Record<string, number>>;
+type MarketHistoryResult = {
+	raw: HistoryMap;
+	pln: HistoryMap;
+};
 function parseCurrencyInfo(rawCurrency?: string | null): {
 	fxCode: string;
 	unitMultiplier: number;
@@ -52,10 +57,10 @@ function getRateOnOrBefore(series: FxPoint[], targetDate: string): number {
 	return matchIdx >= 0 ? series[matchIdx].rate : series[0].rate;
 }
 
-// Cache 5-year market index & observed asset history converted to PLN for 1 hour
+// Cache 5-year market index & observed asset history (raw quote currency + PLN) for 1 hour
 const getCachedMarketHistory = unstable_cache(
-	async (symbols: string[]) => {
-		if (symbols.length === 0) return {};
+	async (symbols: string[]): Promise<MarketHistoryResult> => {
+		if (symbols.length === 0) return { raw: {}, pln: {} };
 
 		const marketHistoryStartDate = new Date();
 		marketHistoryStartDate.setFullYear(
@@ -170,33 +175,42 @@ const getCachedMarketHistory = unstable_cache(
 		symbols.forEach((symbol) => {
 			indexQuotesHistory[symbol] = {};
 		});
+		const raw: HistoryMap = {};
+		const pln: HistoryMap = {};
+		symbols.forEach((symbol) => {
+			raw[symbol] = {};
+			pln[symbol] = {};
+		});
 
 		for (const record of rawIndexHistory) {
-			if (!indexQuotesHistory[record.symbol]) continue;
+			if (!raw[record.symbol]) continue;
 			const dateStr = record.date.toISOString().slice(0, 10);
 			const meta = metaBySymbol.get(record.symbol);
 
+			// Keep native quote currency for Index cards and currency-aware charts
+			raw[record.symbol][dateStr] = record.closePrice;
+
 			if (!meta || meta.fxCode === "PLN") {
-				indexQuotesHistory[record.symbol][dateStr] = record.closePrice;
+				pln[record.symbol][dateStr] = record.closePrice;
 				continue;
 			}
 
 			const fxSeries = fxSeriesByCode.get(meta.fxCode);
 			if (!fxSeries || fxSeries.length === 0) {
 				// Leave raw price unscaled when FX series is missing (constant scale cancels in ratios)
-				indexQuotesHistory[record.symbol][dateStr] = record.closePrice;
+				pln[record.symbol][dateStr] = record.closePrice;
 				continue;
 			}
 
 			const fxRate = getRateOnOrBefore(fxSeries, dateStr);
-			indexQuotesHistory[record.symbol][dateStr] = Number(
+			pln[record.symbol][dateStr] = Number(
 				(record.closePrice * meta.unitMultiplier * fxRate).toFixed(4),
 			);
 		}
 
-		return indexQuotesHistory;
+		return { raw, pln };
 	},
-	["dashboard-market-history-5y-v4"],
+	["dashboard-market-history-5y-v5"],
 	{
 		revalidate: 3600, // 1 hour
 		tags: ["market-history", "indices"],
@@ -246,7 +260,7 @@ export default async function HomePage(props: { searchParams: SearchParams }) {
 	).sort();
 
 	// Run bond sync + snapshot history in parallel with market indices & cached 5Y history
-	const [snapshotsResult, dbIndices, indexQuotesHistory] = await Promise.all([
+	const [snapshotsResult, dbIndices, marketHistory] = await Promise.all([
 		(async () => {
 			if (bondPortfolioIds.length > 0) {
 				await Promise.all(
@@ -294,7 +308,8 @@ export default async function HomePage(props: { searchParams: SearchParams }) {
 			realSnapshots={realSnapshots}
 			userIndices={userIndices}
 			indexQuotes={indexQuotes}
-			indexQuotesHistory={indexQuotesHistory}
+			indexQuotesHistory={marketHistory.raw}
+			indexQuotesHistoryPln={marketHistory.pln}
 			lastUpdated={lastUpdated}
 			currentRange={searchParams.range || "1M"}
 			role={session.user.role}

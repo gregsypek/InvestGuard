@@ -79,6 +79,8 @@ interface UserDashboardProps {
 	lastUpdated?: string | null;
 	currentRange?: string;
 	indexQuotesHistory?: Record<string, Record<string, number>>;
+	// PLN-converted index history reserved strictly for the Benchmark tab
+	indexQuotesHistoryPln?: Record<string, Record<string, number>>;
 	role?: string;
 }
 

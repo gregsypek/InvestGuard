@@ -51,7 +51,12 @@ export default async function RootLayout({
 				suppressHydrationWarning
 			>
 				{/* globalny loader Premium na każdej stronie */}
-				<NextTopLoader color="#3b82f6" height={3} showSpinner={false} />
+				<NextTopLoader
+					color="var(--theme-primary)"
+					height={3}
+					showSpinner={false}
+					shadow="0 0 10px var(--theme-primary), 0 0 5px var(--theme-primary)"
+				/>
 				<ThemeProvider
 					attribute="class"
 					defaultTheme="dark" /* Startujemy w dark mode! */

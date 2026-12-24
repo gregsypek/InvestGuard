@@ -791,6 +791,22 @@ export function StrategyAllocationSection({
 													indicatorColor={dotColor}
 													className="h-1.5 bg-slate-200 dark:bg-slate-800"
 												/>
+												{/* Direct inline backgroundColor avoids Progress indicatorColor parsing issues with color-mix */}
+												{/* <div
+													role="progressbar"
+													aria-valuenow={Math.round(item.sharePct)}
+													aria-valuemin={0}
+													aria-valuemax={100}
+													className="relative h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+												>
+													<div
+														className="h-full rounded-full transition-all duration-500"
+														style={{
+															width: `${Math.min(100, Math.max(0, item.sharePct))}%`,
+															backgroundColor: dotColor,
+														}}
+													/>
+												</div> */}
 											</div>
 
 											{item.goalPct !== null && (
@@ -972,6 +988,22 @@ export function StrategyAllocationSection({
 															indicatorColor={dotColor}
 															className="h-2 bg-slate-200 dark:bg-slate-800"
 														/>
+														{/* Direct inline backgroundColor ensures color-mix fills render consistently */}
+														{/* <div
+															role="progressbar"
+															aria-valuenow={Math.round(item.sharePct)}
+															aria-valuemin={0}
+															aria-valuemax={100}
+															className="relative h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+														>
+															<div
+																className="h-full rounded-full transition-all duration-500"
+																style={{
+																	width: `${Math.min(100, Math.max(0, item.sharePct))}%`,
+																	backgroundColor: dotColor,
+																}}
+															/>
+														</div> */}
 													</div>
 												</TableCell>
 

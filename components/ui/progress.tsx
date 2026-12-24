@@ -1,7 +1,7 @@
 "use client";
 
-import * as React from "react";
 import * as ProgressPrimitive from "@radix-ui/react-progress";
+import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -12,9 +12,14 @@ const Progress = React.forwardRef<
 		indicatorColor?: string;
 	}
 >(({ className, value, indicatorColor, ...props }, ref) => {
-	// Sprawdzamy, czy przekazany kolor to zmienna CSS lub hex (zaczyna się od var lub #)
-	const isRawColor =
-		indicatorColor?.startsWith("var") || indicatorColor?.startsWith("#");
+	const trimmedColor = indicatorColor?.trim();
+	// Recognize raw CSS colors (#hex, var(), color-mix(), rgb/hsl/oklch/oklab, etc.)
+	const isRawColor = Boolean(
+		trimmedColor &&
+		/^(#|var\(|color-mix\(|color\(|rgba?\(|hsla?\(|oklch\(|oklab\(|lch\(|lab\()/i.test(
+			trimmedColor,
+		),
+	);
 
 	return (
 		<ProgressPrimitive.Root
@@ -28,13 +33,12 @@ const Progress = React.forwardRef<
 			<ProgressPrimitive.Indicator
 				className={cn(
 					"h-full w-full flex-1 transition-all rounded-xl",
-					// Jeśli to nie jest surowy kolor, traktujemy to jako klasę (np. bg-blue-500)
-					!isRawColor && (indicatorColor || "bg-primary"),
+					// Treat anything else as a Tailwind utility class (e.g. bg-blue-500)
+					!isRawColor && (trimmedColor || "bg-primary"),
 				)}
 				style={{
 					transform: `translateX(-${100 - (value || 0)}%)`,
-					// Jeśli to jest surowy kolor (var lub hex), wrzucamy go do style
-					backgroundColor: isRawColor ? indicatorColor : undefined,
+					backgroundColor: isRawColor ? trimmedColor : undefined,
 				}}
 			/>
 		</ProgressPrimitive.Root>

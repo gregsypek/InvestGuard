@@ -16,6 +16,7 @@ import {
 	LineChart as LineChartIcon,
 	TrendingDown,
 	TrendingUp,
+	X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -73,8 +74,9 @@ export function MarketDetailChart({
 	data,
 	name,
 	ticker,
-	color = "#3b82f6",
+	color = "var(--theme-primary)",
 	srcCurrency = "USD",
+	onClose,
 }: MarketDetailChartProps) {
 	const { currency, exchangeRates } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -263,39 +265,53 @@ export function MarketDetailChart({
 		);
 	}
 
-	const footerRanges = hasEnoughHistory ? (
-		<div className="relative z-10 flex flex-wrap items-center gap-1.5">
-			{TIME_RANGES.map((range) => {
-				const enabled = isRangeAvailable(range);
-				return (
-					<div
-						key={range}
-						className={cn(!enabled && "opacity-40 pointer-events-none")}
-						title={
-							enabled
-								? undefined
-								: `Dostępne po zebraniu dłuższej historii (dane od ${startDateFormatted})`
-						}
-					>
-						<FilterBadge
-							id={range}
-							label={range}
-							isSelected={effectiveRange === range}
-							onToggle={() => {
-								setActiveRange(range);
-								setCustomBrush(null);
-							}}
-						/>
-					</div>
-				);
-			})}
-		</div>
-	) : (
-		<span className="text-[10px] font-medium text-t-text-tertiary">
-			Zakres czasowy zablokowany • Zbieranie danych w toku
-		</span>
-	);
+	const footerContent = (
+		<div className="relative z-10 flex flex-wrap items-center justify-between gap-2 w-full">
+			{hasEnoughHistory ? (
+				<div className="flex flex-wrap items-center gap-1.5">
+					{TIME_RANGES.map((range) => {
+						const enabled = isRangeAvailable(range);
+						return (
+							<div
+								key={range}
+								className={cn(!enabled && "opacity-40 pointer-events-none")}
+								title={
+									enabled
+										? undefined
+										: `Dostępne po zebraniu dłuższej historii (dane od ${startDateFormatted})`
+								}
+							>
+								<FilterBadge
+									id={range}
+									label={range}
+									isSelected={effectiveRange === range}
+									onToggle={() => {
+										setActiveRange(range);
+										setCustomBrush(null);
+									}}
+								/>
+							</div>
+						);
+					})}
+				</div>
+			) : (
+				<span className="text-[10px] font-medium text-t-text-tertiary">
+					Zakres czasowy zablokowany • Zbieranie danych w toku
+				</span>
+			)}
 
+			{onClose && (
+				<button
+					type="button"
+					onClick={onClose}
+					className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-t-border bg-t-bg-base text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary hover:text-t-text-primary hover:border-theme-border transition-colors ml-auto"
+				>
+					<X className="h-3 w-3" />
+					Zamknij
+				</button>
+			)}
+		</div>
+	);
 	return (
 		<div className="w-full animate-in slide-in-from-top-4 fade-in duration-300 mb-6">
 			<div className="relative h-[400px] sm:h-[500px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl p-2 sm:p-4 shadow-md overflow-hidden">
@@ -327,7 +343,7 @@ export function MarketDetailChart({
 						</div>
 					}
 					icon={LineChartIcon}
-					footer={footerRanges}
+					footer={footerContent}
 				>
 					<div className="w-full flex-1 min-h-0 overflow-hidden border-b border-t-border-subtle pb-2 relative">
 						<ResponsiveContainer width="100%" height="100%">
@@ -434,8 +450,8 @@ export function MarketDetailChart({
 			</div>
 
 			{!hasEnoughHistory && (
-				<div className="flex items-center gap-2.5 p-3 mt-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-medium shadow-sm">
-					<Info className="w-4 h-4 shrink-0 text-blue-500" />
+				<div className="flex items-center gap-2.5 p-3 mt-3 rounded-xl bg-theme-soft border border-theme-border text-t-text-primary text-xs font-medium shadow-sm">
+					<Info className="w-4 h-4 shrink-0 text-theme-primary" />
 					<span>
 						Zbieranie historii w toku. Wykres prezentuje wstępne dane gromadzone
 						od dnia <strong>{startDateFormatted}</strong>.

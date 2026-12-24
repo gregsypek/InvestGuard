@@ -85,16 +85,16 @@ export function PortfoliosComparisonChart({
 	const [prevActiveIds, setPrevActiveIds] = useState<string>("");
 	const [isMobile, setIsMobile] = useState(false);
 
-	// Sync logic for brush so labels match the visible range
 	const [brushIndex, setBrushIndex] = useState({
 		start: 0,
 		end: data && data.length > 0 ? data.length - 1 : 0,
 	});
 
+	// Include activeRange so range changes always reset brush bounds cleanly
 	const currentDataKey =
 		data && data.length > 0
-			? `${data.length}-${String(data[0].date)}-${String(data[data.length - 1].date)}`
-			: "empty";
+			? `${activeRange || "ALL"}-${data.length}-${String(data[0].date)}-${String(data[data.length - 1].date)}`
+			: `empty-${activeRange || "ALL"}`;
 
 	const [prevDataKey, setPrevDataKey] = useState(currentDataKey);
 
@@ -114,16 +114,17 @@ export function PortfoliosComparisonChart({
 		return { start, end };
 	}, [brushIndex.start, brushIndex.end, lastIdx]);
 
-	const visibleIds = useMemo(
+	const allowedPortfolios = useMemo(
 		() =>
-			portfolios
-				.filter(
-					(p) =>
-						(activeIds.includes("ALL") || activeIds.includes(p.id)) &&
-						!hiddenLines[p.id],
-				)
-				.map((p) => p.id),
-		[portfolios, activeIds, hiddenLines],
+			portfolios.filter(
+				(p) => activeIds.includes("ALL") || activeIds.includes(p.id),
+			),
+		[portfolios, activeIds],
+	);
+
+	const visibleIds = useMemo(
+		() => allowedPortfolios.filter((p) => !hiddenLines[p.id]).map((p) => p.id),
+		[allowedPortfolios, hiddenLines],
 	);
 
 	const currentActiveIdsStr = activeIds.join(",");
@@ -151,7 +152,7 @@ export function PortfoliosComparisonChart({
 	const pills = useMemo<PillItem[]>(() => {
 		if (!data?.length) return [];
 		const out: PillItem[] = [];
-		portfolios.forEach((p) => {
+		allowedPortfolios.forEach((p) => {
 			if (!visibleIds.includes(p.id)) return;
 			const color = THEME_COLORS[p.colorTheme || "blue"] || THEME_COLORS.blue;
 			for (
@@ -172,7 +173,7 @@ export function PortfoliosComparisonChart({
 			}
 		});
 		return out;
-	}, [data, portfolios, visibleIds, brush.start, brush.end]);
+	}, [data, allowedPortfolios, visibleIds, brush.start, brush.end]);
 
 	const yDomain = useMemo<[number, number]>(() => {
 		if (!data?.length || visibleIds.length === 0) return [-5, 5];
@@ -196,9 +197,10 @@ export function PortfoliosComparisonChart({
 		const pad = (max - min || 1) * 0.12;
 		return [min - pad, max + pad];
 	}, [data, visibleIds, brush.start, brush.end, chartMode]);
+
 	if (!data || data.length === 0 || portfolios.length === 0) {
 		return (
-			<div className="flex flex-col items-center justify-center h-full min-h-[300px] text-center space-y-2 opacity-60">
+			<div className="flex flex-col items-center justify-center h-full min-h-[300px] bg-t-bg-panel border border-t-border rounded-2xl shadow-sm text-center space-y-2 opacity-60">
 				<p className="text-xs font-bold uppercase tracking-widest text-t-text-tertiary">
 					Brak danych do porównania
 				</p>
@@ -206,49 +208,58 @@ export function PortfoliosComparisonChart({
 		);
 	}
 
-	// 🚀 Toggle individual lines inside the chart
 	const toggleLine = (id: string) => {
 		setHiddenLines((prev) => ({ ...prev, [id]: !prev[id] }));
 	};
 
-	// 🚀 PORTFOLIOS OVERLAY (Clickable filters on top of the chart)
-	const portfoliosOverlay = portfolios?.map((p) => {
-		// Only render filters for portfolios that are actually selected in the parent component
-		if (!activeIds.includes("ALL") && !activeIds.includes(p.id)) return null;
+	// Unified chip selector replacing duplicate legend and FilterBadge rows
+	const portfoliosOverlay = allowedPortfolios.map((p) => {
+		const isVisible = !hiddenLines[p.id];
+		const themeColor =
+			THEME_COLORS[p.colorTheme || "blue"] || THEME_COLORS.blue;
 
-		const isVisible = !hiddenLines[p.id]; // Visible if NOT hidden
 		return (
-			<FilterBadge
+			<button
 				key={p.id}
-				id={p.id}
-				label={p.name}
-				isSelected={isVisible}
-				onToggle={() => toggleLine(p.id)}
-			/>
+				type="button"
+				aria-pressed={isVisible}
+				onClick={() => toggleLine(p.id)}
+				className={cn(
+					"inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer",
+					isVisible
+						? "bg-t-bg-base border-t-border text-t-text-primary shadow-xs"
+						: "bg-transparent border-t-border-subtle text-t-text-tertiary opacity-50 hover:opacity-80",
+				)}
+			>
+				<span
+					className="w-3.5 h-0 shrink-0 border-t-2 border-solid"
+					style={{ borderColor: themeColor }}
+				/>
+				<span className={cn(!isVisible && "line-through")}>{p.name}</span>
+			</button>
 		);
 	});
 
-	// Top controls passed to ChartCardLayout
-	const topControls = (
-		<>
-			{setChartMode && (
-				<div className="flex items-center gap-1">
-					<FilterBadge
-						id={currencySymbol}
-						label={currencySymbol}
-						isSelected={chartMode === "VALUE"}
-						onToggle={() => setChartMode("VALUE")}
-					/>
-					<FilterBadge
-						id="%"
-						label="%"
-						isSelected={chartMode === "PERCENTAGE"}
-						onToggle={() => setChartMode("PERCENTAGE")}
-					/>
-				</div>
-			)}
-		</>
-	);
+	const topControls = setChartMode ? (
+		<div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-t-bg-base/70 border border-t-border">
+			<FilterBadge
+				id={currencySymbol}
+				label={currencySymbol}
+				showIcon={false}
+				isSelected={chartMode === "VALUE"}
+				onToggle={() => setChartMode("VALUE")}
+				className="border-transparent"
+			/>
+			<FilterBadge
+				id="%"
+				label="%"
+				showIcon={false}
+				isSelected={chartMode === "PERCENTAGE"}
+				onToggle={() => setChartMode("PERCENTAGE")}
+				className="border-transparent"
+			/>
+		</div>
+	) : null;
 
 	const leader = [...pills].sort((a, b) => b.value - a.value)[0];
 	const leaderName = portfolios.find((p) => p.id === leader?.id)?.name;
@@ -257,12 +268,22 @@ export function PortfoliosComparisonChart({
 			? `${leader.value > 0 ? "+" : ""}${leader.value.toFixed(2)}%`
 			: `${formatCurrency(convertPLN(leader.value))} ${currencySymbol}`
 		: null;
+	const isLeaderPositive = (leader?.value ?? 0) >= 0;
 
-	const legendBadge = (
-		<div className="flex flex-wrap items-center gap-3">
+	const headerExtra = (
+		<div className="flex flex-wrap items-center justify-center md:justify-start gap-x-3 gap-y-1.5">
 			{leader && (
-				<div className="hidden  md:flex items-center gap-1.5 rounded-full border px-2 sm:px-2.5 py-1 bg-blue-500/10 border-blue-500/20">
-					<span className="text-[11px] font-bold tabular-nums text-blue-500">
+				<div
+					className={cn(
+						"flex items-center gap-1.5 rounded-full border px-2.5 py-1",
+						chartMode === "VALUE"
+							? "bg-theme-soft border-theme-border text-theme-primary"
+							: isLeaderPositive
+								? "bg-emerald-500/10 border-emerald-500/20 text-emerald-500"
+								: "bg-rose-500/10 border-rose-500/20 text-rose-500",
+					)}
+				>
+					<span className="text-[11px] font-bold tabular-nums">
 						<span className="text-t-text-tertiary mr-1 font-medium">
 							PROWADZI:
 						</span>
@@ -270,38 +291,12 @@ export function PortfoliosComparisonChart({
 					</span>
 				</div>
 			)}
-			<div className="flex  w-full md:flex-1  justify-center md:justify-start flex-wrap items-center gap-3 ml-2 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
-				{portfolios.map((p) => {
-					// Only show in legend if it's active in parent
-					if (!activeIds.includes("ALL") && !activeIds.includes(p.id))
-						return null;
-
-					const isHidden = hiddenLines[p.id];
-					const themeColor =
-						THEME_COLORS[p.colorTheme || "blue"] || THEME_COLORS.blue;
-					return (
-						<div
-							key={p.id}
-							className="flex items-center gap-1.5 transition-all duration-300"
-						>
-							<span
-								className="w-3 h-3 rounded-full"
-								style={{
-									backgroundColor: themeColor,
-									opacity: isHidden ? 0.3 : 1,
-								}}
-							/>
-							<span className={cn(isHidden && "opacity-40 grayscale")}>
-								{p.name}
-							</span>
-						</div>
-					);
-				})}
-			</div>
+			<span className="hidden lg:inline text-[10px] font-medium text-t-text-tertiary opacity-80">
+				Kliknij nazwę portfela powyżej wykresu, aby pokazać lub ukryć serię
+			</span>
 		</div>
 	);
 
-	// Footer ranges utilizing disabled logic
 	const footerRanges = onRangeChange
 		? TIME_RANGES.map((range) => {
 				const disabled =
@@ -320,6 +315,7 @@ export function PortfoliosComparisonChart({
 						<FilterBadge
 							id={range}
 							label={range}
+							showIcon={false}
 							isSelected={activeRange === range && !disabled}
 							onToggle={disabled ? () => {} : (id) => onRangeChange?.(id)}
 						/>
@@ -334,19 +330,26 @@ export function PortfoliosComparisonChart({
 			subtitle={subtitleInside || "Porównanie Strategii"}
 			icon={WalletCards}
 			controls={topControls}
-			headerExtra={legendBadge}
+			headerExtra={headerExtra}
 			topOverlay={portfoliosOverlay}
 			footer={footerRanges}
 		>
-			<div className="w-full flex-1 min-h-0 border-b border-t-border-subtle pb-2 relative h-full">
+			<div className="w-full flex-1 min-h-0 relative">
+				{pills.length === 0 && (
+					<div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+						<p className="text-[11px] font-bold uppercase tracking-widest text-t-text-tertiary opacity-70">
+							Zaznacz co najmniej jeden portfel powyżej
+						</p>
+					</div>
+				)}
 				<ResponsiveContainer width="100%" height="100%">
 					<ComposedChart
 						data={data}
 						syncId="portfolioSyncComparison"
 						margin={{
 							top: 40,
-							right: isMobile ? 15 : 20,
-							left: 20,
+							right: isMobile ? 35 : 50,
+							left: 16,
 							bottom: 0,
 						}}
 					>
@@ -355,7 +358,7 @@ export function PortfoliosComparisonChart({
 							vertical={false}
 							stroke="var(--t-border)"
 						/>
-						<XAxis dataKey="date" hide={true} />
+						<XAxis dataKey="date" hide />
 						<YAxis
 							orientation="right"
 							axisLine={false}
@@ -375,7 +378,7 @@ export function PortfoliosComparisonChart({
 							}
 							domain={yDomain}
 							allowDataOverflow
-							width={isMobile ? 35 : 44}
+							width={isMobile ? 42 : 58}
 						/>
 						{chartMode === "PERCENTAGE" && (
 							<ReferenceLine
@@ -425,15 +428,12 @@ export function PortfoliosComparisonChart({
 									const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
 										activeRange || "",
 									);
-									if (isShortRange)
-										return date.toLocaleDateString("pl-PL", {
-											day: "numeric",
-											month: "short",
-										});
-									return date.toLocaleDateString("pl-PL", {
-										month: "short",
-										year: "2-digit",
-									});
+									return date.toLocaleDateString(
+										"pl-PL",
+										isShortRange
+											? { day: "numeric", month: "short" }
+											: { month: "short", year: "2-digit" },
+									);
 								}}
 								traveller={(props: any) => {
 									const { x, y, width, height } = props;
@@ -449,7 +449,6 @@ export function PortfoliosComparisonChart({
 												height={height}
 												rx={4}
 												fill="var(--t-text-tertiary)"
-												strokeLinecap="round"
 											/>
 											<line
 												x1={width / 2}
@@ -465,14 +464,14 @@ export function PortfoliosComparisonChart({
 								}}
 							/>
 						)}
-						{portfolios.map((p) => {
+						{allowedPortfolios.map((p) => {
 							const themeColor =
 								THEME_COLORS[p.colorTheme || "blue"] || THEME_COLORS.blue;
 							if (hiddenLines[p.id]) return null;
 							return (
 								<Line
 									key={`line-${p.id}`}
-									connectNulls={true}
+									connectNulls
 									type="monotone"
 									dataKey={p.id}
 									name={p.name}
@@ -486,8 +485,7 @@ export function PortfoliosComparisonChart({
 										stroke: "var(--t-bg-panel)",
 									}}
 									pointerEvents="none"
-									isAnimationActive
-									animationDuration={800}
+									isAnimationActive={false}
 								/>
 							);
 						})}
@@ -517,53 +515,71 @@ function ComparisonTooltip({
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	if (active && payload && payload.length) {
-		const cleanPayload = payload.filter(
-			(p) =>
-				!String(p.dataKey).startsWith("lastValue_") && p.dataKey !== "date",
-		);
+	if (!active || !payload || !payload.length) return null;
 
-		const sortedPayload = [...cleanPayload]
-			.filter((entry) => !(hiddenLines && hiddenLines[entry.dataKey]))
-			.sort((a, b) => b.value - a.value);
+	const cleanPayload = payload.filter(
+		(p) => !String(p.dataKey).startsWith("lastValue_") && p.dataKey !== "date",
+	);
 
-		return (
-			<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-4 shadow-xl min-w-[260px] relative overflow-hidden">
-				<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest mb-3 border-b border-t-border pb-1.5">
-					{format(new Date(label as string | Date), "dd MMMM yyyy", {
-						locale: pl,
-					})}
-				</p>
-				<div className="space-y-2.5">
-					{sortedPayload.map((entry, index) => {
-						const isPositive = entry.value >= 0;
-						return (
-							<div
-								key={index}
-								className="flex justify-between items-center gap-6"
-							>
-								<div className="flex items-center gap-2">
-									<span
-										className="w-2 h-2 rounded-full"
-										style={{ backgroundColor: entry.color }}
-									/>
-									<span className="text-xs font-medium text-t-text-secondary line-clamp-1">
-										{entry.name}
-									</span>
-								</div>
+	const sortedPayload = [...cleanPayload]
+		.filter((entry) => !(hiddenLines && hiddenLines[entry.dataKey]))
+		.sort((a, b) => b.value - a.value);
+
+	const topEntry = sortedPayload[0];
+	const isTopPositive = topEntry ? topEntry.value >= 0 : true;
+
+	return (
+		<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-4 shadow-xl min-w-[260px] relative overflow-hidden">
+			<div
+				className={cn(
+					"absolute top-0 left-0 right-0 h-0.5 bg-linear-to-r",
+					chartMode === "VALUE"
+						? "from-(--theme-primary) to-(--theme-primary)"
+						: isTopPositive
+							? "from-emerald-400 to-emerald-600"
+							: "from-rose-400 to-rose-600",
+				)}
+			/>
+			<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest mb-3 border-b border-t-border pb-1.5">
+				{format(new Date(label as string | Date), "dd MMMM yyyy", {
+					locale: pl,
+				})}
+			</p>
+			<div className="space-y-2.5">
+				{sortedPayload.map((entry, index) => {
+					const isPositive = entry.value >= 0;
+					return (
+						<div
+							key={index}
+							className="flex justify-between items-center gap-6"
+						>
+							<div className="flex items-center gap-2 min-w-0">
 								<span
-									className={`text-sm font-bold tabular-nums whitespace-nowrap ${isPositive ? "text-emerald-500" : "text-rose-500"}`}
-								>
-									{chartMode === "PERCENTAGE"
-										? `${isPositive ? "+" : ""}${Number(entry.value).toFixed(2)}%`
-										: `${formatCurrency(convertPLN(entry.value))} ${currencySymbol}`}
+									className="w-2 h-2 rounded-full shrink-0"
+									style={{ backgroundColor: entry.color }}
+								/>
+								<span className="text-xs font-medium text-t-text-secondary line-clamp-1">
+									{entry.name}
 								</span>
 							</div>
-						);
-					})}
-				</div>
+							<span
+								className={cn(
+									"text-sm font-bold tabular-nums whitespace-nowrap",
+									chartMode === "VALUE"
+										? "text-t-text-primary"
+										: isPositive
+											? "text-emerald-500"
+											: "text-rose-500",
+								)}
+							>
+								{chartMode === "PERCENTAGE"
+									? `${isPositive ? "+" : ""}${Number(entry.value).toFixed(2)}%`
+									: `${formatCurrency(convertPLN(entry.value))} ${currencySymbol}`}
+							</span>
+						</div>
+					);
+				})}
 			</div>
-		);
-	}
-	return null;
+		</div>
+	);
 }

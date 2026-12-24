@@ -35,6 +35,7 @@ import { PortfoliosComparisonChart } from "./dashboard/PortfoliosComparisonChart
 import { PremiumMarketCard } from "./home/PremiumMarketCard";
 import { SafeActionButton } from "./ui/SafeActionButton";
 import { SectionLayout } from "./shared/SectionLayout";
+import { StrategyAllocationSection } from "./dashboard/StrategyAllocationSection";
 import { pl } from "date-fns/locale";
 import { refreshAllUserPortfolios } from "@/lib/actions/refresh-prices";
 import { toast } from "sonner";
@@ -293,173 +294,10 @@ export function UserDashboard(props: UserDashboardProps) {
 			{/* =========================================
 				CONSOLIDATED PORTFOLIO BREAKDOWN & QUICK JUMP
 			========================================= */}
-			{props.portfolios.length > 0 &&
-				(() => {
-					// Calculate consolidated wealth across ALL portfolios regardless of active header filter
-					const allPortfoliosTotal = props.portfolios.reduce(
-						(totalSum, p) =>
-							totalSum +
-							p.assets.reduce(
-								(assetSum, a) => assetSum + Number(a.currentValue || 0),
-								0,
-							),
-						0,
-					);
-
-					return (
-						<SectionLayout
-							title="Alokacja Strategii"
-							titleIcon={Layers}
-							subtitle="Podział kapitału między portfelami"
-							description="Skonsolidowany przegląd wszystkich Twoich portfeli wraz z ich udziałem w całym majątku. Przejdź bezpośrednio do wybranej strategii lub dopisz nową pozycję."
-							action={
-								<SafeActionButton
-									label="Zarządzaj portfelami"
-									icon={Briefcase}
-									variant="outline"
-									href="/portfolios?from=overview"
-									className="w-full sm:w-auto border-t-border bg-t-bg-base text-t-text-secondary hover:text-t-text-primary"
-								/>
-							}
-						>
-							<div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-								{props.portfolios.map((portfolio) => {
-									const pCurrent = portfolio.assets.reduce(
-										(sum, a) => sum + Number(a.currentValue || 0),
-										0,
-									);
-									const pInvested = portfolio.assets.reduce(
-										(sum, a) => sum + Number(a.investedCapital || 0),
-										0,
-									);
-									const pPnL = pCurrent - pInvested;
-									const pPnLPct = pInvested > 0 ? (pPnL / pInvested) * 100 : 0;
-									const sharePct =
-										allPortfoliosTotal > 0
-											? (pCurrent / allPortfoliosTotal) * 100
-											: 0;
-									const activePositionsCount = portfolio.assets.filter(
-										(a) => Number(a.quantity || 0) > 0,
-									).length;
-									const isHighlighted =
-										!selectedIds.includes("ALL") &&
-										selectedIds.includes(portfolio.id);
-
-									return (
-										<div
-											key={portfolio.id}
-											data-theme={portfolio.colorTheme || "blue"}
-											className={cn(
-												"group flex flex-col justify-between p-4 sm:p-5 rounded-2xl border bg-t-bg-panel hover:border-theme-border transition-all duration-300 shadow-sm gap-4",
-												isHighlighted
-													? "border-theme-border ring-1 ring-theme-primary/30"
-													: "border-t-border",
-											)}
-										>
-											<div className="space-y-3">
-												{/* Top row: portfolio name, positions count & wealth share badge */}
-												<div className="flex items-start justify-between gap-2">
-													<div className="min-w-0">
-														<div className="flex items-center gap-2">
-															<span className="w-2.5 h-2.5 rounded-full bg-theme-primary shrink-0 shadow-[0_0_8px_var(--theme-primary)]" />
-															<h4 className="font-bold text-sm sm:text-base text-t-text-primary truncate">
-																{portfolio.name}
-															</h4>
-														</div>
-														<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary mt-1 pl-4.5 num">
-															{activePositionsCount}{" "}
-															{activePositionsCount === 1
-																? "pozycja"
-																: activePositionsCount >= 2 &&
-																	  activePositionsCount <= 4
-																	? "pozycje"
-																	: "pozycji"}
-														</p>
-													</div>
-
-													<span className="px-2 py-0.5 rounded-md bg-theme-soft border border-theme-border text-theme-primary font-mono text-[10px] font-bold num shrink-0">
-														{sharePct.toFixed(1)}%
-													</span>
-												</div>
-
-												{/* Share of total consolidated wealth bar */}
-												<div className="h-1.5 w-full rounded-full bg-t-border overflow-hidden">
-													<div
-														className="h-full  bg-gray-300 dark:bg-gray-500   rounded-full transition-all duration-500"
-														style={{ width: `${Math.min(100, sharePct)}%` }}
-													/>
-												</div>
-
-												{/* Current valuation, invested capital & PnL */}
-												<div className="pt-1 space-y-1">
-													<div className="flex items-baseline justify-between gap-2">
-														<span className="font-mono num text-lg sm:text-xl font-black text-t-text-primary">
-															{formatCurrency(convertPLN(pCurrent))}{" "}
-															<span className="text-xs font-bold text-t-text-tertiary">
-																{currencySymbol}
-															</span>
-														</span>
-														<span
-															className={cn(
-																"font-mono num text-xs font-bold",
-																pPnL > 0
-																	? "text-gain"
-																	: pPnL < 0
-																		? "text-loss"
-																		: "text-t-text-tertiary",
-															)}
-														>
-															{pPnL > 0 ? "+" : ""}
-															{pPnLPct.toFixed(2)}%
-														</span>
-													</div>
-
-													<div className="flex items-center justify-between text-[11px] font-medium text-t-text-tertiary font-mono num">
-														<span>
-															Wkład: {formatCurrency(convertPLN(pInvested))}{" "}
-															{currencySymbol}
-														</span>
-														<span
-															className={cn(
-																pPnL > 0
-																	? "text-gain"
-																	: pPnL < 0
-																		? "text-loss"
-																		: "text-t-text-tertiary",
-															)}
-														>
-															{pPnL > 0 ? "+" : ""}
-															{formatCurrency(convertPLN(pPnL))}{" "}
-															{currencySymbol}
-														</span>
-													</div>
-												</div>
-											</div>
-
-											{/* Quick navigation actions */}
-											<div className="flex items-center gap-2 pt-3 border-t border-t-border-subtle">
-												<Link
-													href={`/dashboard/${portfolio.id}?from=overview`}
-													className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl  hover:bg-theme-primary  hover:text-white border-t-border border hover:border-transparent text-[10px] font-bold uppercase tracking-widest  transition-all"
-												>
-													<span>Otwórz portfel</span>
-												</Link>
-												<Link
-													href={`/dashboard/${portfolio.id}/add-asset?source=overview`}
-													title="Dodaj aktywo do tego portfela"
-													className="inline-flex items-center justify-center gap-1 h-9 px-3 rounded-xl border border-t-border bg-t-bg-base hover:bg-t-hover text-t-text-secondary hover:text-t-text-primary text-[10px] font-bold uppercase tracking-widest transition-all"
-												>
-													<Plus className="w-3.5 h-3.5" />
-													<span>Dodaj</span>
-												</Link>
-											</div>
-										</div>
-									);
-								})}
-							</div>
-						</SectionLayout>
-					);
-				})()}
+			<StrategyAllocationSection
+				portfolios={props.portfolios}
+				selectedIds={selectedIds}
+			/>
 			{/* =========================================
                  MARKET RADAR (MONOCHROME / INSTITUTIONAL)
             ========================================= */}
@@ -511,7 +349,17 @@ export function UserDashboard(props: UserDashboardProps) {
 				<div className="flex flex-col gap-5 lg:gap-6">
 					{/* ---------- DAILY SUMMARY BAR ---------- */}
 					{radarTotal > 0 && (
-						<div className="grid grid-cols-1 sm:grid-cols-3 sm:divide-x divide-y sm:divide-y-0 divide-t-border-subtle rounded-2xl border border-t-border bg-t-bg-panel overflow-hidden">
+						<div className="grid grid-cols-1 sm:grid-cols-3 sm:divide-x divide-y sm:divide-y-0 divide-t-border-subtle rounded-2xl border border-t-border bg-t-bg-panel  relative overflow-hidden">
+							<div
+								aria-hidden="true"
+								className="pointer-events-none absolute -left-12 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full border"
+								style={{
+									borderColor:
+										"color-mix(in oklab, var(--theme-primary) 16%, transparent)",
+									background:
+										"radial-gradient(circle, color-mix(in oklab, var(--theme-primary) 10%, transparent) 0%, transparent 70%)",
+								}}
+							/>
 							<div className="p-3.5 sm:p-4 flex flex-col gap-2.5">
 								<div className="flex items-baseline justify-between gap-2">
 									<span className="text-xs font-semibold text-t-text-secondary">
@@ -629,9 +477,8 @@ export function UserDashboard(props: UserDashboardProps) {
 											}
 											className={cn(
 												"group block w-full text-left rounded-2xl cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-t-text-tertiary",
-												isSelected
-													? "ring-1 ring-t-text-primary/40 bg-t-hover/40 shadow-sm"
-													: "hover:opacity-95",
+												// Removed outer selection ring/bg so only the card draws the active state
+												!isSelected && "hover:opacity-95",
 											)}
 										>
 											<PremiumMarketCard
@@ -647,6 +494,8 @@ export function UserDashboard(props: UserDashboardProps) {
 												sparklineRangeLabel={getHistorySpanLabel(sortedDates)}
 												historyData={historyArray}
 												logo={getStockLogo(indexId)}
+												// Pass selection state directly to the card component
+												isSelected={isSelected}
 											/>
 										</button>
 									);
@@ -729,9 +578,8 @@ export function UserDashboard(props: UserDashboardProps) {
 												}
 												className={cn(
 													"group block w-full text-left rounded-xl cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-t-text-tertiary",
-													isSelected
-														? "ring-1 ring-t-text-primary/40 bg-t-hover/40 shadow-sm"
-														: "hover:opacity-95",
+													// Removed outer selection ring/bg so only the card draws the active state
+													!isSelected && "hover:opacity-95",
 												)}
 											>
 												<PremiumMarketCard
@@ -748,6 +596,8 @@ export function UserDashboard(props: UserDashboardProps) {
 													sparklineRangeLabel={getHistorySpanLabel(slicedDates)}
 													logo={getStockLogo(asset.ticker ?? "")}
 													historyData={slicedHistory}
+													// Pass selection state directly to the card component
+													isSelected={isSelected}
 												/>
 											</button>
 										);

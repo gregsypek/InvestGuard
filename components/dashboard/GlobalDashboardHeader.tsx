@@ -102,46 +102,31 @@ export function GlobalDashboardHeader({
 			title="Przegląd Inwestycji"
 			description="Holistyczne spojrzenie na wszystkie Twoje strategie."
 			// actions={
-			// 	targetPortfolioId && (
-			// 		<Link
-			// 			href={`/dashboard/${targetPortfolioId}/settings?from=overview`}
-			// 			className="group flex items-center gap-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl transition-all duration-300 shadow-sm border bg-white/5 hover:bg-white/10 border-white/15 text-slate-300 hover:text-white"
-			// 		>
-			// 			<Wrench className="w-4 h-4 text-slate-400 group-hover:text-white transition-colors" />
-			// 			<span className="hidden sm:inline text-[10px] sm:text-xs font-bold uppercase tracking-widest">
-			// 				Zarządzanie
+			// 	sparklineData && sparklineData.length >= 2 ? (
+			// 		<div className="hidden md:flex flex-col gap-1 px-1 py-1 rounded-xl backdrop-blur-xs  border border-white/15 ">
+			// 			<span className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
+			// 				Trend
 			// 			</span>
-			// 		</Link>
-			// 	)
-			// }
-			// actions={
-			// 	sparklineData && sparklineData.length >= 2 ? (
-			// 		<HeroSparkline
-			// 			data={sparklineData}
-			// 			positive={totalPnL >= 0}
-			// 			className="hidden md:block"
-			// 		/>
-			// 	) : undefined
-			// }
-			// actions={
-			// 	sparklineData && sparklineData.length >= 2 ? (
-			// 		<div className="hidden md:flex items-center px-3 py-2 rounded-xl border border-white/15 backdrop-blur-sm shadow-sm">
 			// 			<HeroSparkline
 			// 				data={sparklineData}
-			// 				className="h-12 w-48 lg:h-14 lg:w-56"
+			// 				className="h-10 w-40 lg:h-8 lg:w-36"
 			// 			/>
 			// 		</div>
 			// 	) : undefined
 			// }
 			actions={
 				sparklineData && sparklineData.length >= 2 ? (
-					<div className="hidden md:flex flex-col gap-1 px-1 py-1 rounded-xl backdrop-blur-xs  border border-white/15 ">
-						<span className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
+					<div className="hidden md:flex flex-col gap-1 px-3 py-2 rounded-xl backdrop-blur-xs border border-white/10 bg-white/[0.03]">
+						<span className="inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-400">
+							<span
+								className="h-1.5 w-1.5 rounded-full bg-theme-primary/70"
+								aria-hidden="true"
+							/>
 							Trend
 						</span>
 						<HeroSparkline
 							data={sparklineData}
-							className="h-10 w-40 lg:h-8 lg:w-36"
+							className="h-10 w-40 lg:h-10 lg:w-44"
 						/>
 					</div>
 				) : undefined

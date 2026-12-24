@@ -54,6 +54,13 @@ interface HeaderProps {
 	notifications?: NotificationItem[];
 }
 
+const CURRENCY_META: Record<string, { code: string; symbol: string }> = {
+	PLN: { code: "PLN", symbol: "zł" },
+	USD: { code: "USD", symbol: "$" },
+	EUR: { code: "EUR", symbol: "€" },
+	GBP: { code: "GBP", symbol: "£" },
+};
+
 export default function Header({
 	portfolios,
 	userButton,
@@ -155,7 +162,7 @@ export default function Header({
 		!displayValue && portfolios.length > 0 && !isDemoMode && !isGlobalPage;
 
 	return (
-		<header className="flex justify-between items-center p-3 md:px-5 border-b border-t-border-subtle sticky top-0 z-50 bg-white/70 dark:bg-t-bg-sticky backdrop-blur-md shadow-sm ">
+		<header className="flex justify-between items-center px-3 py-2.5 md:px-6 border-b border-t-border-subtle sticky top-0 z-50 bg-white/75 dark:bg-t-bg-sticky/85 backdrop-blur-xl shadow-xs">
 			<div className="flex items-center gap-3 flex-1">
 				{/* MOBILNY HAMBURGER */}
 				<div className="md:hidden">
@@ -369,11 +376,11 @@ export default function Header({
 					</Sheet>
 				</div>
 				{/* KONTEKSTOWY SELEKTOR PORTFELA */}
-				<div className=" md:w-full">
+				<div className="flex-1 min-w-0">
 					{isGlobalPage ? (
-						<div className="flex items-center gap-2 px-4 h-9 md:h-11 md:w-80 bg-theme-soft/50 border border-theme-border rounded-xl shadow-sm text-slate-400 cursor-default">
-							<Globe2 className="h-4 w-4 shrink-0" />
-							<span className="font-black text-[10px] md:text-[11px] uppercase tracking-widest mt-0.5 truncate">
+						<div className="inline-flex items-center gap-2.5 px-3.5 md:px-4 h-9 md:h-10 max-w-xs bg-theme-soft/45 border border-theme-border rounded-xl text-t-text-primary cursor-default select-none">
+							<Globe2 className="h-4 w-4 shrink-0 text-theme-primary" />
+							<span className="font-bold text-[10px] md:text-[11px] uppercase tracking-widest leading-none truncate">
 								Widok Skonsolidowany
 							</span>
 						</div>
@@ -384,14 +391,14 @@ export default function Header({
 						>
 							<SelectTrigger
 								className={cn(
-									"w-full md:w-80 font-black text-[10px] md:text-[11px] uppercase tracking-widest h-11 rounded-xl transition-all duration-300 ease-in-out border outline-none focus:ring-0",
+									"w-full md:w-80 font-bold text-[10px] md:text-[11px] uppercase tracking-widest h-9 md:h-10 rounded-xl transition-colors duration-200 border outline-none focus:ring-0 focus-visible:ring-2 focus-visible:ring-theme-primary/40 cursor-pointer",
 									displayValue &&
 										!isDemoMode &&
-										"dark:bg-t-bg-sticky border-theme-border text-theme-primary shadow-sm hover:bg-theme-soft",
+										"bg-t-hover dark:bg-t-bg-sticky border-theme-border text-theme-primary shadow-xs hover:bg-theme-soft/60",
 									hasNoPortfolioSelected &&
 										"bg-amber-500/10 border-amber-500/40 text-amber-600 dark:text-amber-500 shadow-[0_0_20px_-3px_rgba(245,158,11,0.3)] animate-pulse hover:animate-none hover:bg-amber-500/20",
 									isDemoMode &&
-										"bg-theme-soft/50 border-theme-border text-theme-primary shadow-sm hover:bg-theme-soft",
+										"bg-theme-soft/50 border-theme-border text-theme-primary shadow-xs hover:bg-theme-soft",
 								)}
 							>
 								<div className="flex items-center gap-2 overflow-hidden">
@@ -402,7 +409,7 @@ export default function Header({
 									) : (
 										<WalletCards className="h-4 w-4 shrink-0 text-theme-primary" />
 									)}
-									<div className="truncate text-left mt-1 text-theme-primary">
+									<div className="truncate text-left leading-none text-theme-primary">
 										<SelectValue
 											placeholder={
 												isDemoMode
@@ -415,7 +422,6 @@ export default function Header({
 									</div>
 								</div>
 							</SelectTrigger>
-
 							<SelectContent className="rounded-2xl border border-theme-border bg-t-bg-panel shadow-2xl p-1.5 z-100">
 								<div className="flex items-center gap-2 px-3 py-2.5 text-[10px] font-black uppercase tracking-widest text-t-text-tertiary">
 									<Wallet2 className="h-3.5 w-3.5" />
@@ -448,14 +454,13 @@ export default function Header({
 					)}
 				</div>
 			</div>
-
 			{/* PRAWA STRONA (DESKTOP) - ukryte na najmniejszych telefonach (hidden sm:flex) */}
-			<div className="flex items-center gap-1.5 sm:gap-2 md:gap-3">
+			<div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
 				<NotificationBell initialNotifications={notifications ?? []} />
 
 				<Select value={currency} onValueChange={(val) => setCurrency(val)}>
-					<SelectTrigger className="hidden sm:flex w-16 sm:w-20 md:w-26 h-8 md:h-11 px-3 py-0 rounded-xl font-bold text-xs bg-black/5 dark:bg-white/5 border-t-border-subtle focus:ring-0 shrink-0 self-center">
-						<div className="flex items-center gap-1">
+					<SelectTrigger className="hidden sm:flex w-auto min-w-[76px] md:min-w-[100px] h-9 md:h-10 px-3 rounded-xl font-bold text-xs bg-t-hover hover:bg-theme-soft/60 border border-t-border hover:border-theme-border transition-colors focus:ring-0 focus-visible:ring-2 focus-visible:ring-theme-primary/40 shrink-0 cursor-pointer">
+						<div className="flex items-center gap-1.5 leading-none">
 							<Coins className="h-3.5 w-3.5 text-theme-primary shrink-0 hidden md:block" />
 							<SelectValue placeholder="PLN" />
 						</div>
@@ -517,6 +522,11 @@ export default function Header({
 						lastUpdated={lastUpdated ? new Date(lastUpdated) : null}
 					/>
 				)}
+
+				<div
+					className="hidden sm:block h-5 w-px bg-t-border mx-0.5"
+					aria-hidden="true"
+				/>
 				<Menu userButton={userButton} />
 			</div>
 		</header>

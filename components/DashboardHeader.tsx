@@ -13,11 +13,11 @@ import { Asset, Category } from "@prisma/client";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { useCallback, useMemo, useState } from "react";
 
+import { AnimatedStat } from "./shared/AnimatedStat";
 import { AppHeaderLayout } from "./shared/AppHeaderLayout";
 import { CATEGORY_LABELS } from "@/lib/constants";
 import { FilterBadge } from "./shared/FilterBadge";
 import Link from "next/link";
-import { NotificationBell } from "./shared/header/NotificationBell";
 import { PortfolioWithAssets } from "@/lib/types";
 import { ValueCard } from "./shared/ValueCard";
 import { calculateAssetPL } from "@/lib/calculations";
@@ -115,15 +115,19 @@ export const DashboardHeader = ({
 		return (totalProfitAmount / totalInvestedCapital) * 100;
 	}, [totalProfitAmount, totalInvestedCapital]);
 
+	// Pre-build single strings so AnimatedStat can parse and animate them cleanly
+	const formattedProfitAmount = `${totalProfitAmount > 0 ? "+" : ""}${formatCurrency(convertPLN(totalProfitAmount))}`;
+	const formattedProfitPercent = `${totalProfitPercent > 0 ? "+" : ""}${totalProfitPercent.toFixed(2)}%`;
+
 	const defaultBreadcrumbs = isAddAssetPage ? (
 		<div className="flex items-center gap-2 mb-2">
 			{portfolio ? (
 				<Link href={`/dashboard/${portfolio?.id}`}>
-					<ChevronLeft className="h-4 w-4 text-blue-400 hover:scale-110 transition-transform" />
+					<ChevronLeft className="h-4 w-4 text-theme-primary hover:scale-110 transition-transform" />
 				</Link>
 			) : (
 				<Link href="/dashboard">
-					<ChevronLeft className="h-4 w-4 text-blue-400" />
+					<ChevronLeft className="h-4 w-4 text-theme-primary" />
 				</Link>
 			)}
 			<nav className="text-[10px] sm:text-xs md:text-sm text-slate-400 italic">
@@ -149,32 +153,28 @@ export const DashboardHeader = ({
 			actions={
 				!isAddAssetPage &&
 				portfolio.id && (
-					<div className="flex items-center gap-2">
-						{!isSettingsPage && <NotificationBell variant="dashboard" />}
-
-						<Link
-							href={
-								isSettingsPage
-									? `/dashboard/${portfolio.id}`
-									: `/dashboard/${portfolio.id}/settings?from=dashboard`
-							}
-							className={cn(
-								"group flex items-center gap-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl transition-all duration-300 shadow-sm border",
-								isSettingsPage
-									? "bg-t-bg-base border-t-border text-t-text-secondary hover:text-t-text-primary"
-									: "bg-white/5 hover:bg-white/10 border-white/15 text-slate-300 hover:text-white",
-							)}
-						>
-							{isSettingsPage ? (
-								<ArrowLeft className="w-4 h-4" />
-							) : (
-								<Wrench className="w-4 h-4 text-slate-400 group-hover:text-white transition-colors" />
-							)}
-							<span className="hidden sm:inline text-[10px] sm:text-xs font-bold uppercase tracking-widest">
-								{isSettingsPage ? "Powrót" : "Zarządzanie"}
-							</span>
-						</Link>
-					</div>
+					<Link
+						href={
+							isSettingsPage
+								? `/dashboard/${portfolio.id}`
+								: `/dashboard/${portfolio.id}/settings?from=dashboard`
+						}
+						className={cn(
+							"group flex items-center gap-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl transition-all duration-300 shadow-sm border",
+							isSettingsPage
+								? "bg-t-bg-base border-t-border text-t-text-secondary hover:text-t-text-primary"
+								: "bg-white/5 hover:bg-white/10 border-white/15 text-slate-300 hover:text-white",
+						)}
+					>
+						{isSettingsPage ? (
+							<ArrowLeft className="w-4 h-4" />
+						) : (
+							<Wrench className="w-4 h-4 text-slate-400 group-hover:text-white transition-colors" />
+						)}
+						<span className="hidden sm:inline text-[10px] sm:text-xs font-bold uppercase tracking-widest">
+							{isSettingsPage ? "Powrót" : "Zarządzanie"}
+						</span>
+					</Link>
 				)
 			}
 			filters={
@@ -257,16 +257,21 @@ export const DashboardHeader = ({
 			secondaryStats={
 				!hideStats && (
 					<>
+						{/* ValueCard converts PLN and swaps suffix to active currency symbol */}
 						<ValueCard
 							label="Zainwestowany kapitał"
 							icon={Container}
-							value={convertPLN(totalInvestedCapital)}
+							value={totalInvestedCapital}
 							formatString
-							suffix={currencySymbol}
+							suffix="PLN"
+							sensitive
+							animationKey="app-header-invested"
+							maskText="••• •••,••"
 						/>
 						<ValueCard label="Całkowity Wynik (P&L)">
-							<div className="flex items-center gap-2 font-mono">
+							<div className="flex items-center gap-2 font-mono num">
 								<span
+									data-sensitive-tone="text"
 									className={cn(
 										"text-lg sm:text-xl font-bold tracking-tight transition-colors",
 										totalProfitAmount > 0
@@ -276,12 +281,18 @@ export const DashboardHeader = ({
 												: "text-slate-400",
 									)}
 								>
-									{totalProfitAmount > 0 ? "+" : ""}
-									{formatCurrency(convertPLN(totalProfitAmount))}
+									<AnimatedStat
+										animationKey="app-header-pnl"
+										unitKey={currencySymbol}
+										maskText="••• •••,••"
+									>
+										{formattedProfitAmount}
+									</AnimatedStat>
 								</span>
 								<span
+									data-sensitive-tone="badge"
 									className={cn(
-										"flex items-center text-[10px] sm:text-xs font-bold px-1.5 sm:px-2 py-0.5 rounded-sm transition-colors",
+										"flex items-center text-[10px] sm:text-xs font-bold px-1.5 sm:px-2 py-0.5 rounded-sm border border-transparent transition-colors",
 										totalProfitPercent > 0
 											? "bg-emerald-500/10 text-emerald-400"
 											: totalProfitPercent < 0
@@ -289,8 +300,12 @@ export const DashboardHeader = ({
 												: "bg-white/10 text-slate-300",
 									)}
 								>
-									{totalProfitPercent > 0 ? "+" : ""}
-									{totalProfitPercent.toFixed(2)}%
+									<AnimatedStat
+										animationKey="app-header-pnl-pct"
+										maskText="••,••%"
+									>
+										{formattedProfitPercent}
+									</AnimatedStat>
 								</span>
 							</div>
 						</ValueCard>

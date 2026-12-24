@@ -4,9 +4,11 @@ import { Container, Plus, Wallet2 } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { useState, useSyncExternalStore } from "react";
 
+import { AnimatedStat } from "../shared/AnimatedStat";
 import { AppHeaderLayout } from "../shared/AppHeaderLayout";
 import Cookies from "js-cookie";
 import { FilterBadge } from "../shared/FilterBadge";
+import { HeroSparkline } from "../shared/HeroSparkline";
 import Link from "next/link";
 import { ValueCard } from "../shared/ValueCard";
 import { cn } from "@/lib/utils";
@@ -26,6 +28,7 @@ interface GlobalDashboardHeaderProps {
 	totalInvested: number;
 	totalPnL: number;
 	totalPnLPct: number;
+	sparklineData?: number[];
 }
 
 const emptySubscribe = () => () => {};
@@ -38,6 +41,7 @@ export function GlobalDashboardHeader({
 	totalInvested,
 	totalPnL,
 	totalPnLPct,
+	sparklineData,
 }: GlobalDashboardHeaderProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -81,6 +85,10 @@ export function GlobalDashboardHeader({
 		validCookieId ||
 		portfolios[0]?.id;
 
+	// Pre-build single strings so AnimatedStat can parse and animate them cleanly
+	const formattedPnL = `${totalPnL > 0 ? "+" : ""}${formatCurrency(convertPLN(totalPnL))}`;
+	const formattedPnLPct = `${totalPnLPct > 0 ? "+" : ""}${totalPnLPct.toFixed(2)}%`;
+
 	return (
 		<AppHeaderLayout
 			breadcrumbs={
@@ -93,11 +101,56 @@ export function GlobalDashboardHeader({
 			}
 			title="Przegląd Inwestycji"
 			description="Holistyczne spojrzenie na wszystkie Twoje strategie."
+			// actions={
+			// 	targetPortfolioId && (
+			// 		<Link
+			// 			href={`/dashboard/${targetPortfolioId}/settings?from=overview`}
+			// 			className="group flex items-center gap-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl transition-all duration-300 shadow-sm border bg-white/5 hover:bg-white/10 border-white/15 text-slate-300 hover:text-white"
+			// 		>
+			// 			<Wrench className="w-4 h-4 text-slate-400 group-hover:text-white transition-colors" />
+			// 			<span className="hidden sm:inline text-[10px] sm:text-xs font-bold uppercase tracking-widest">
+			// 				Zarządzanie
+			// 			</span>
+			// 		</Link>
+			// 	)
+			// }
+			// actions={
+			// 	sparklineData && sparklineData.length >= 2 ? (
+			// 		<HeroSparkline
+			// 			data={sparklineData}
+			// 			positive={totalPnL >= 0}
+			// 			className="hidden md:block"
+			// 		/>
+			// 	) : undefined
+			// }
+			// actions={
+			// 	sparklineData && sparklineData.length >= 2 ? (
+			// 		<div className="hidden md:flex items-center px-3 py-2 rounded-xl border border-white/15 backdrop-blur-sm shadow-sm">
+			// 			<HeroSparkline
+			// 				data={sparklineData}
+			// 				className="h-12 w-48 lg:h-14 lg:w-56"
+			// 			/>
+			// 		</div>
+			// 	) : undefined
+			// }
+			actions={
+				sparklineData && sparklineData.length >= 2 ? (
+					<div className="hidden md:flex flex-col gap-1 px-3 py-2 rounded-xl backdrop-blur-xs  border border-white/15 ">
+						{/* <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
+							Trend
+						</span> */}
+						<HeroSparkline
+							data={sparklineData}
+							className="h-10 w-40 lg:h-16 lg:w-64"
+						/>
+					</div>
+				) : undefined
+			}
 			filters={
 				portfolios.length > 0 && (
 					<>
 						<span className="sticky left-0 w-max flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest shrink-0">
-							<Wallet2 className="w-3 h-3 text-blue-400" /> Analiza dla:
+							<Wallet2 className="w-3 h-3 text-theme-primary" /> Analiza dla:
 						</span>
 
 						<div className="flex gap-1.5 sm:gap-2 flex-nowrap sm:flex-wrap pb-1 sm:pb-0 w-max sm:flex-1 min-w-0">
@@ -109,27 +162,26 @@ export function GlobalDashboardHeader({
 								className={cn(
 									"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
 									selectedIds.includes("ALL")
-										? "bg-blue-500 text-white border-transparent shadow-sm"
+										? "bg-theme-primary text-white border-transparent shadow-sm"
 										: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
 								)}
 							/>
 							{portfolios.map((p) => {
 								const isSelected = selectedIds.includes(p.id);
 								return (
-									<div key={p.id} data-theme={p.colorTheme || "blue"}>
-										<FilterBadge
-											id={p.id}
-											label={p.name}
-											isSelected={isSelected}
-											onToggle={handleToggleWithCookie}
-											className={cn(
-												"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
-												isSelected
-													? "bg-theme-soft text-theme-primary border-theme-border shadow-sm"
-													: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
-											)}
-										/>
-									</div>
+									<FilterBadge
+										key={p.id}
+										id={p.id}
+										label={p.name}
+										isSelected={isSelected}
+										onToggle={handleToggleWithCookie}
+										className={cn(
+											"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
+											isSelected
+												? "bg-theme-soft text-theme-primary border-theme-border shadow-sm"
+												: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
+										)}
+									/>
 								);
 							})}
 						</div>
@@ -161,19 +213,23 @@ export function GlobalDashboardHeader({
 			mainStatSuffix={currencySymbol}
 			secondaryStats={
 				<>
-					{/* Card 1: Invested capital */}
+					{/* Card 1: Invested capital (ValueCard converts PLN and swaps suffix to symbol) */}
 					<ValueCard
 						label="Zainwestowany kapitał"
 						icon={Container}
-						value={convertPLN(totalInvested)}
+						value={totalInvested}
 						formatString
-						suffix={currencySymbol}
+						suffix="PLN"
+						sensitive
+						animationKey="app-header-invested"
+						maskText="••• •••,••"
 					/>
 
 					{/* Card 2: Total P&L */}
 					<ValueCard label="Całkowity Wynik (P&L)">
-						<div className="flex items-center gap-2 font-mono">
+						<div className="flex items-center gap-2 font-mono num">
 							<span
+								data-sensitive-tone="text"
 								className={cn(
 									"text-lg sm:text-xl font-bold tracking-tight transition-colors",
 									totalPnL > 0
@@ -183,12 +239,18 @@ export function GlobalDashboardHeader({
 											: "text-slate-400",
 								)}
 							>
-								{totalPnL > 0 ? "+" : ""}
-								{formatCurrency(convertPLN(totalPnL))}
+								<AnimatedStat
+									animationKey="app-header-pnl"
+									unitKey={currencySymbol}
+									maskText="••• •••,••"
+								>
+									{formattedPnL}
+								</AnimatedStat>
 							</span>
 							<span
+								data-sensitive-tone="badge"
 								className={cn(
-									"flex items-center text-[10px] sm:text-xs font-bold px-1.5 sm:px-2 py-0.5 rounded-sm transition-colors",
+									"flex items-center text-[10px] sm:text-xs font-bold px-1.5 sm:px-2 py-0.5 rounded-sm border border-transparent transition-colors",
 									totalPnLPct > 0
 										? "bg-emerald-500/10 text-emerald-400"
 										: totalPnLPct < 0
@@ -196,8 +258,12 @@ export function GlobalDashboardHeader({
 											: "bg-white/10 text-slate-300",
 								)}
 							>
-								{totalPnLPct > 0 ? "+" : ""}
-								{totalPnLPct.toFixed(2)}%
+								<AnimatedStat
+									animationKey="app-header-pnl-pct"
+									maskText="••,••%"
+								>
+									{formattedPnLPct}
+								</AnimatedStat>
 							</span>
 						</div>
 					</ValueCard>

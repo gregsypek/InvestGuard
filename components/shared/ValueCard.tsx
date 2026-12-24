@@ -1,5 +1,8 @@
+"use client";
+
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 
+import { AnimatedStat } from "./AnimatedStat"; // Adjust import path if needed
 import { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useChartContext } from "../providers/ChartProvider";
@@ -12,6 +15,12 @@ interface ValueCardProps {
 	suffix?: string;
 	formatString?: boolean;
 	children?: React.ReactNode;
+	/** Mask value with crisp dots when privacy mode is enabled */
+	sensitive?: boolean;
+	/** Key enabling smooth transitions across Next.js route changes */
+	animationKey?: string;
+	/** Custom dot mask text (defaults to "••• •••,••") */
+	maskText?: string;
 }
 
 export function ValueCard({
@@ -22,37 +31,53 @@ export function ValueCard({
 	suffix,
 	formatString = false,
 	children,
+	sensitive = false,
+	animationKey,
+	maskText = "••• •••,••",
 }: ValueCardProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	// 🚀 TARCZA: Sprawdzamy, czy karta ma wyświetlać walutę, czy coś innego (np. "%", "szt.")
+	// Check whether value represents currency in base PLN to convert safely
 	const isCurrencyMode = suffix === "PLN" || suffix === "zł";
 
-	// Przeliczamy wartość TYLKO, jeśli to waluta (i chronimy przed błędem, gdy value to tekst)
+	// Convert only when base PLN currency suffix is provided
 	const displayValue =
 		isCurrencyMode && typeof value === "number" ? convertPLN(value) : value;
 
+	const formattedValue =
+		formatString && typeof displayValue === "number"
+			? formatCurrency(displayValue)
+			: displayValue;
+
 	return (
 		<div className={cn("flex flex-col gap-1 shrink-0", className)}>
-			{/* Mała, techniczna etykieta */}
+			{/* Technical label */}
 			<p className="text-slate-500 text-[10px] uppercase font-bold tracking-widest flex items-center gap-1.5">
 				{Icon && <Icon className="h-3 w-3" />}
 				{label}
 			</p>
 
-			{/* Wartość */}
+			{/* Value */}
 			<div className="flex items-center gap-2 text-slate-200">
 				{children ? (
 					children
 				) : (
-					<span className="font-mono text-lg font-semibold tracking-tight">
-						{formatString
-							? formatCurrency(displayValue as number)
-							: displayValue}
+					<span className="font-mono num text-lg font-semibold tracking-tight">
+						{sensitive || animationKey ? (
+							<AnimatedStat
+								animationKey={animationKey}
+								unitKey={isCurrencyMode ? currency : (suffix ?? "")}
+								sensitive={sensitive}
+								maskText={maskText}
+							>
+								{formattedValue}
+							</AnimatedStat>
+						) : (
+							formattedValue
+						)}
 						{suffix && (
 							<span className="ml-1.5 text-[11px] font-bold text-slate-500">
-								{/* 🚀 Zmiana: Zastępujemy twarde "PLN" na dynamiczny symbol, resztę zostawiamy */}
 								{isCurrencyMode ? currencySymbol : suffix}
 							</span>
 						)}

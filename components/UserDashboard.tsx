@@ -266,6 +266,17 @@ export function UserDashboard(props: UserDashboardProps) {
 		return format(parsed, "EEEEEE, d MMM", { locale: pl });
 	};
 
+	// Derive hero sparkline values from the same series feeding PortfolioChart
+	const sparklineData = useMemo(() => {
+		return (
+			(portfolioChartData ?? [])
+				// Replace `point.value` with the actual value field shown by TS autocomplete
+				// (avoid a normalized percentage field if you want the raw capital curve)
+				.map((point) => Number(point.value))
+				.filter((v) => Number.isFinite(v))
+		);
+	}, [portfolioChartData]);
+
 	return (
 		<div className="space-y-8 pb-12">
 			<GlobalDashboardHeader
@@ -276,6 +287,7 @@ export function UserDashboard(props: UserDashboardProps) {
 				totalInvested={totalInvested}
 				totalPnL={totalPnL}
 				totalPnLPct={totalPnLPct}
+				sparklineData={sparklineData}
 			/>
 
 			{/* =========================================

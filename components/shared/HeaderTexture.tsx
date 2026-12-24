@@ -1,66 +1,104 @@
-import { cn } from "@/lib/utils";
-
-export function HeaderTexture({ className }: { className?: string }) {
+export function HeaderTexture() {
 	return (
 		<div
-			className={cn(
-				"absolute inset-0 z-0 pointer-events-none opacity-40 dark:opacity-30 transition-opacity",
-				// Maska zanikania (radial-gradient) przeniesiona prosto do klas Tailwinda
-				"mask-[radial-gradient(circle_at_90%_2%,black_5%,transparent_20%)]",
-				className,
-			)}
+			aria-hidden="true"
+			className="pointer-events-none absolute inset-0 overflow-hidden select-none"
 		>
-			{/* SVG używa 'currentColor', więc pokolorujemy go klasą text-theme-primary! */}
-			<svg
-				xmlns="http://www.w3.org/2000/svg"
-				width="100%"
-				height="100%"
-				className="text-theme-primary"
-			>
-				<defs>
-					<pattern
-						id="header-pattern"
-						width="100"
-						height="100"
-						patternUnits="userSpaceOnUse"
-					>
-						<g stroke="currentColor" strokeWidth="1.5" strokeOpacity="0.4">
-							<line x1="15" y1="20" x2="15" y2="60" />
-							<rect
-								x="11"
-								y="30"
-								width="8"
-								height="20"
-								fill="currentColor"
-								fillOpacity="0.3"
-							/>
-							<line x1="35" y1="40" x2="35" y2="80" />
-							<rect x="31" y="50" width="8" height="15" fill="none" />
-							<line x1="55" y1="10" x2="55" y2="45" />
-							<rect
-								x="51"
-								y="15"
-								width="8"
-								height="25"
-								fill="currentColor"
-								fillOpacity="0.6"
-							/>
-							<line x1="75" y1="30" x2="75" y2="70" />
-							<rect x="71" y="45" width="8" height="10" fill="none" />
-							<line x1="95" y1="50" x2="95" y2="90" />
-							<rect
-								x="91"
-								y="60"
-								width="8"
-								height="25"
-								fill="currentColor"
-								fillOpacity="0.2"
-							/>
-						</g>
-					</pattern>
-				</defs>
-				<rect width="100%" height="100%" fill="url(#header-pattern)" />
-			</svg>
+			{/* Ambient theme-tinted glow anchoring the right side */}
+			<div
+				className="absolute -right-24 top-1/2 h-[560px] w-[560px] -translate-y-1/2 rounded-full"
+				style={{
+					background:
+						"radial-gradient(circle, color-mix(in oklab, var(--theme-primary) 22%, transparent) 0%, color-mix(in oklab, var(--theme-primary) 7%, transparent) 38%, transparent 70%)",
+				}}
+			/>
+
+			{/* Anchor center for concentric rings & slow sweep */}
+			<div className="absolute right-[-12%] sm:right-[6%] lg:right-[12%] top-1/2 h-0 w-0">
+				{/* Center crosshair dot */}
+				<div
+					className="absolute left-0 top-0 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+					style={{
+						backgroundColor:
+							"color-mix(in oklab, var(--theme-primary) 55%, white)",
+						opacity: 0.45,
+					}}
+				/>
+
+				{/* Structural axis hairlines */}
+				<div
+					className="absolute left-0 top-0 h-px w-[460px] -translate-x-1/2 -translate-y-1/2"
+					style={{
+						background:
+							"linear-gradient(to right, transparent, color-mix(in oklab, var(--theme-primary) 16%, transparent), transparent)",
+					}}
+				/>
+				<div
+					className="absolute left-0 top-0 h-[460px] w-px -translate-x-1/2 -translate-y-1/2"
+					style={{
+						background:
+							"linear-gradient(to bottom, transparent, color-mix(in oklab, var(--theme-primary) 16%, transparent), transparent)",
+					}}
+				/>
+
+				{/* Static concentric radar rings */}
+				<div
+					className="absolute left-0 top-0 h-[150px] w-[150px] -translate-x-1/2 -translate-y-1/2 rounded-full border"
+					style={{
+						borderColor:
+							"color-mix(in oklab, var(--theme-primary) 18%, transparent)",
+					}}
+				/>
+				<div
+					className="absolute left-0 top-0 h-[270px] w-[270px] -translate-x-1/2 -translate-y-1/2 rounded-full border"
+					style={{
+						borderColor:
+							"color-mix(in oklab, var(--theme-primary) 12%, transparent)",
+					}}
+				/>
+				<div
+					className="absolute left-0 top-0 h-[390px] w-[390px] -translate-x-1/2 -translate-y-1/2 rounded-full border"
+					style={{
+						borderColor:
+							"color-mix(in oklab, var(--theme-primary) 8%, transparent)",
+					}}
+				/>
+				<div
+					className="absolute left-0 top-0 h-[510px] w-[510px] -translate-x-1/2 -translate-y-1/2 rounded-full border"
+					style={{
+						borderColor:
+							"color-mix(in oklab, var(--theme-primary) 5%, transparent)",
+					}}
+				/>
+
+				{/* Slow expanding waves (22s cycle, staggered by 11s) */}
+				<div
+					className="ig-radar-pulse absolute left-0 top-0 h-[340px] w-[340px] rounded-full border"
+					style={{
+						borderColor:
+							"color-mix(in oklab, var(--theme-primary) 42%, white 18%)",
+					}}
+				/>
+				<div
+					className="ig-radar-pulse-delayed absolute left-0 top-0 h-[340px] w-[340px] rounded-full border"
+					style={{
+						borderColor:
+							"color-mix(in oklab, var(--theme-primary) 34%, white 12%)",
+					}}
+				/>
+
+				{/* Ultra-slow rotating radar sector (48s cycle) */}
+				<div
+					className="ig-radar-sweep absolute left-0 top-0 h-[480px] w-[480px] rounded-full"
+					style={{
+						background:
+							"conic-gradient(from 0deg, transparent 0deg, transparent 305deg, color-mix(in oklab, var(--theme-primary) 5%, transparent) 340deg, color-mix(in oklab, var(--theme-primary) 18%, transparent) 359deg, transparent 360deg)",
+					}}
+				/>
+			</div>
+
+			{/* Left fade keeps typography & KPI figures razor sharp */}
+			<div className="absolute inset-0 bg-linear-to-r from-[#020617]/75 via-[#020617]/30 to-transparent" />
 		</div>
 	);
 }

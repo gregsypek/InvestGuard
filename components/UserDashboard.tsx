@@ -15,6 +15,10 @@ import {
 	WalletCards,
 } from "lucide-react";
 import { GLOBAL_INDICES, inferCurrencyFromTicker } from "@/lib/market-symbols";
+import {
+	MarketRadarItem,
+	MarketRadarSection,
+} from "./dashboard/MarketRadarSection";
 import { SimulatedSnapshot, useDashboardData } from "./ui/useDashboardData";
 import { cn, getStockLogo } from "@/lib/utils";
 import { differenceInMinutes, format } from "date-fns";
@@ -278,6 +282,86 @@ export function UserDashboard(props: UserDashboardProps) {
 		);
 	}, [portfolioChartData]);
 
+	// Normalize global indices for MarketRadarSection
+	const radarIndices: MarketRadarItem[] = (props.userIndices ?? []).map(
+		(indexId) => {
+			const historyObject = props.indexQuotesHistory?.[indexId] || {};
+			const sortedDates = Object.keys(historyObject).sort();
+			const historyArray = sortedDates.map((dateKey) => historyObject[dateKey]);
+			const latestDateStr =
+				sortedDates.length > 0
+					? sortedDates[sortedDates.length - 1]
+					: undefined;
+			const latestPrice =
+				historyArray.length > 0 ? historyArray[historyArray.length - 1] : null;
+
+			return {
+				id: indexId,
+				name: GLOBAL_INDICES[indexId]?.name || indexId,
+				ticker: indexId,
+				change: props.indexQuotes?.[indexId] || 0,
+				price: latestPrice,
+				currency: GLOBAL_INDICES[indexId]?.currency || "USD",
+				sessionLabel: getSessionHorizonLabel(latestDateStr, indexId === "BTC"),
+				sparklineRangeLabel: getHistorySpanLabel(sortedDates),
+				historyData: historyArray,
+				chartData: sortedDates.map((date) => ({
+					date,
+					value: historyObject[date],
+				})),
+				logo: getStockLogo(indexId),
+			};
+		},
+	);
+
+	// Normalize observed portfolio assets for MarketRadarSection
+	const radarAssets: MarketRadarItem[] =
+		observedAssets.length > 0
+			? processedAssets.map((asset) => {
+					const historyObject =
+						props.indexQuotesHistory?.[asset.ticker || ""] || {};
+					const sortedDates = Object.keys(historyObject).sort();
+					const slicedDates = sortedDates.slice(-30);
+					const slicedHistory = slicedDates.map(
+						(dateKey) => historyObject[dateKey],
+					);
+					const latestDateStr =
+						sortedDates.length > 0
+							? sortedDates[sortedDates.length - 1]
+							: asset.updatedAt
+								? new Date(asset.updatedAt).toLocaleDateString("sv-SE", {
+										timeZone: "Europe/Warsaw",
+									})
+								: undefined;
+					const latestUnitPrice =
+						slicedHistory.length > 0
+							? slicedHistory[slicedHistory.length - 1]
+							: null;
+
+					return {
+						id: asset.id,
+						name: asset.name,
+						ticker: asset.ticker,
+						change: asset.dailyChange,
+						price: latestUnitPrice,
+						currency: inferCurrencyFromTicker(asset.ticker),
+						sessionLabel: getSessionHorizonLabel(
+							latestDateStr,
+							asset.ticker === "BTC",
+						),
+						sparklineRangeLabel: getHistorySpanLabel(slicedDates),
+						historyData: slicedHistory,
+						chartData: sortedDates
+							.sort((a, b) => new Date(a).getTime() - new Date(b).getTime())
+							.map((date) => ({
+								date,
+								value: historyObject[date],
+							})),
+						logo: getStockLogo(asset.ticker ?? ""),
+					};
+				})
+			: [];
+
 	return (
 		<div className="space-y-8 pb-12">
 			<GlobalDashboardHeader
@@ -301,398 +385,22 @@ export function UserDashboard(props: UserDashboardProps) {
 			{/* =========================================
                  MARKET RADAR (MONOCHROME / INSTITUTIONAL)
             ========================================= */}
-			<SectionLayout
-				title="Radar Rynkowy"
-				titleIcon={Activity}
-				subtitle="Śledź kluczowe wskaźniki"
-				description="Zestawienie indeksów i walorów z Twojego portfela. Kliknij w wybraną kartę, aby otworzyć szczegółowy wykres."
-				action={
-					<div className="flex flex-col sm:flex-row items-end sm:items-center gap-2 w-full sm:w-auto">
-						{props.lastUpdated && (
-							<span className="text-[9px] text-t-text-tertiary font-bold tracking-widest uppercase mb-1 sm:mb-0 mr-1">
-								Stan z:{" "}
-								{format(new Date(props.lastUpdated), "HH:mm, dd MMM", {
-									locale: pl,
-								})}
-							</span>
-						)}
-						<div className="flex items-center gap-2 w-full sm:w-auto">
-							<button
-								onClick={handleGlobalRefresh}
-								disabled={isRefreshing || isRateLimited}
-								title={tooltipText}
-								className={cn(
-									"flex-1 sm:flex-none flex justify-center items-center gap-1.5 px-3 h-9 sm:h-10 rounded-xl bg-t-bg-base text-t-text-secondary border border-t-border hover:text-t-text-primary hover:bg-t-hover text-[10px] font-bold uppercase tracking-widest transition-colors w-full sm:w-auto shadow-xs",
-									(isRefreshing || isRateLimited) &&
-										"opacity-50 cursor-not-allowed",
-								)}
-							>
-								<RefreshCw
-									className={cn(
-										"w-3.5 h-3.5 shrink-0",
-										isRefreshing && "animate-spin",
-									)}
-								/>
-								<span className="hidden sm:inline">Odśwież</span>
-							</button>
-							<SafeActionButton
-								label="Konfiguruj"
-								icon={Settings}
-								variant="outline"
-								className="flex-1 sm:flex-none w-full sm:w-auto border-t-border bg-t-bg-base text-t-text-secondary hover:text-t-text-primary"
-								href="/settings?from=overview"
-							/>
-						</div>
-					</div>
-				}
-			>
-				<div className="flex flex-col gap-5 lg:gap-6">
-					{/* ---------- DAILY SUMMARY BAR ---------- */}
-					{radarTotal > 0 && (
-						<div className="grid grid-cols-1 sm:grid-cols-3 sm:divide-x divide-y sm:divide-y-0 divide-t-border-subtle rounded-2xl border border-t-border bg-t-bg-panel  relative overflow-hidden">
-							<div
-								aria-hidden="true"
-								className="pointer-events-none absolute -left-12 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full border"
-								style={{
-									borderColor:
-										"color-mix(in oklab, var(--theme-primary) 16%, transparent)",
-									background:
-										"radial-gradient(circle, color-mix(in oklab, var(--theme-primary) 10%, transparent) 0%, transparent 70%)",
-								}}
-							/>
-							<div className="p-3.5 sm:p-4 flex flex-col gap-2.5">
-								<div className="flex items-baseline justify-between gap-2">
-									<span className="text-xs font-semibold text-t-text-secondary">
-										Nastroje w portfelu
-									</span>
-									<span className="text-[10px] font-mono text-t-text-tertiary num">
-										{radarTotal} walorów
-									</span>
-								</div>
-								<div className="flex h-1 w-full overflow-hidden rounded-full bg-t-border-subtle gap-px">
-									{radarAdvancing > 0 && (
-										<div
-											className="h-full bg-gain/75 transition-all duration-700"
-											style={{
-												width: `${(radarAdvancing / radarTotal) * 100}%`,
-											}}
-										/>
-									)}
-									{radarDeclining > 0 && (
-										<div
-											className="h-full bg-loss/75 transition-all duration-700"
-											style={{
-												width: `${(radarDeclining / radarTotal) * 100}%`,
-											}}
-										/>
-									)}
-								</div>
-								<div className="flex items-center gap-4 text-[11px] font-medium text-t-text-secondary num">
-									<span className="flex items-center gap-1.5">
-										<span className="w-1.5 h-1.5 rounded-full bg-gain/80" />
-										{radarAdvancing} rośnie
-									</span>
-									<span className="flex items-center gap-1.5">
-										<span className="w-1.5 h-1.5 rounded-full bg-loss/80" />
-										{radarDeclining} spada
-									</span>
-								</div>
-							</div>
-
-							<div className="p-3.5 sm:p-4 flex flex-col justify-between gap-1">
-								<span className="text-xs font-semibold text-t-text-tertiary">
-									Najmocniejszy dziś
-								</span>
-								<div className="flex items-baseline justify-between gap-2 min-w-0">
-									<span className="text-sm font-semibold text-t-text-primary truncate">
-										{radarBest?.ticker ?? radarBest?.name}
-									</span>
-									<span className="font-mono num text-xs font-semibold text-gain shrink-0">
-										{formatRadarChange(radarBest?.dailyChange ?? 0)}
-									</span>
-								</div>
-							</div>
-
-							<div className="p-3.5 sm:p-4 flex flex-col justify-between gap-1">
-								<span className="text-xs font-semibold text-t-text-tertiary">
-									Najsłabszy dziś
-								</span>
-								<div className="flex items-baseline justify-between gap-2 min-w-0">
-									<span className="text-sm font-semibold text-t-text-primary truncate">
-										{radarWorst?.ticker ?? radarWorst?.name}
-									</span>
-									<span
-										className={cn(
-											"font-mono num text-xs font-semibold shrink-0",
-											(radarWorst?.dailyChange ?? 0) < 0
-												? "text-loss"
-												: "text-t-text-secondary",
-										)}
-									>
-										{formatRadarChange(radarWorst?.dailyChange ?? 0)}
-									</span>
-								</div>
-							</div>
-						</div>
-					)}
-
-					{/* ---------- GLOBAL INDICES ---------- */}
-					{props.userIndices && props.userIndices.length > 0 && (
-						<div className="flex flex-col gap-2.5">
-							<div className="flex items-center gap-2">
-								<h4 className="text-xs font-bold text-t-text-secondary">
-									Indeksy
-								</h4>
-								<span className="px-1.5 py-0.5 rounded-md bg-t-bg-sticky border border-t-border-subtle text-[9px] font-mono font-bold text-t-text-tertiary num">
-									{props.userIndices.length}
-								</span>
-								<div className="h-px flex-1 bg-t-border-subtle" />
-							</div>
-
-							<div className="grid grid-cols-1 xs:grid-cols-2 xl:grid-cols-4 gap-3">
-								{props.userIndices.map((indexId) => {
-									const changeValue = props.indexQuotes?.[indexId] || 0;
-									const historyObject =
-										props.indexQuotesHistory?.[indexId] || {};
-									const sortedDates = Object.keys(historyObject).sort();
-									const historyArray = sortedDates.map(
-										(dateKey) => historyObject[dateKey],
-									);
-									const latestDateStr =
-										sortedDates.length > 0
-											? sortedDates[sortedDates.length - 1]
-											: undefined;
-									const latestPrice =
-										historyArray.length > 0
-											? historyArray[historyArray.length - 1]
-											: null;
-									const isSelected = selectedMarketId === indexId;
-
-									return (
-										<button
-											key={indexId}
-											type="button"
-											onClick={() =>
-												setSelectedMarketId(isSelected ? null : indexId)
-											}
-											className={cn(
-												"group block w-full text-left rounded-2xl cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-t-text-tertiary",
-												// Removed outer selection ring/bg so only the card draws the active state
-												!isSelected && "hover:opacity-95",
-											)}
-										>
-											<PremiumMarketCard
-												variant="index"
-												name={GLOBAL_INDICES[indexId]?.name || indexId}
-												change={changeValue}
-												price={latestPrice}
-												currency={GLOBAL_INDICES[indexId]?.currency || "USD"}
-												sessionLabel={getSessionHorizonLabel(
-													latestDateStr,
-													indexId === "BTC",
-												)}
-												sparklineRangeLabel={getHistorySpanLabel(sortedDates)}
-												historyData={historyArray}
-												logo={getStockLogo(indexId)}
-												// Pass selection state directly to the card component
-												isSelected={isSelected}
-											/>
-										</button>
-									);
-								})}
-							</div>
-
-							{/* Expanded chart for selected global index with unified slate line */}
-							{selectedMarketId &&
-								props.userIndices.includes(selectedMarketId) && (
-									<MarketDetailChart
-										key={selectedMarketId}
-										name={
-											GLOBAL_INDICES[selectedMarketId]?.name || selectedMarketId
-										}
-										ticker={selectedMarketId}
-										color="#64748b"
-										srcCurrency={
-											GLOBAL_INDICES[selectedMarketId]?.currency || "USD"
-										}
-										data={Object.entries(
-											props.indexQuotesHistory?.[selectedMarketId] || {},
-										)
-											.sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-											.map(([date, value]) => ({ date, value }))}
-										onClose={() => setSelectedMarketId(null)}
-									/>
-								)}
-						</div>
-					)}
-
-					{/* ---------- PORTFOLIO ASSETS ---------- */}
-					<div className="flex flex-col gap-2.5">
-						<div className="flex items-center gap-2">
-							<h4 className="text-xs font-bold text-t-text-secondary">
-								Twoje aktywa
-							</h4>
-							{radarTotal > 0 && (
-								<span className="px-1.5 py-0.5 rounded-md bg-t-bg-sticky border border-t-border-subtle text-[9px] font-mono font-bold text-t-text-tertiary num">
-									{radarTotal}
-								</span>
-							)}
-							<div className="h-px flex-1 bg-t-border-subtle" />
-						</div>
-
-						<div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
-							{observedAssets.length > 0 ? (
-								<>
-									{processedAssets.slice(0, visibleAssetsCount).map((asset) => {
-										const isSelected = selectedMarketId === asset.id;
-
-										const historyObject =
-											props.indexQuotesHistory?.[asset.ticker || ""] || {};
-										const sortedDates = Object.keys(historyObject).sort();
-										const slicedDates = sortedDates.slice(-30);
-										const slicedHistory = slicedDates.map(
-											(dateKey) => historyObject[dateKey],
-										);
-										const latestDateStr =
-											sortedDates.length > 0
-												? sortedDates[sortedDates.length - 1]
-												: asset.updatedAt
-													? new Date(asset.updatedAt).toLocaleDateString(
-															"sv-SE",
-															{
-																timeZone: "Europe/Warsaw",
-															},
-														)
-													: undefined;
-										const latestUnitPrice =
-											slicedHistory.length > 0
-												? slicedHistory[slicedHistory.length - 1]
-												: null;
-
-										return (
-											<button
-												key={asset.id}
-												type="button"
-												onClick={() =>
-													setSelectedMarketId(isSelected ? null : asset.id)
-												}
-												className={cn(
-													"group block w-full text-left rounded-xl cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-t-text-tertiary",
-													// Removed outer selection ring/bg so only the card draws the active state
-													!isSelected && "hover:opacity-95",
-												)}
-											>
-												<PremiumMarketCard
-													variant="asset"
-													name={asset.name}
-													ticker={asset.ticker}
-													change={asset.dailyChange}
-													price={latestUnitPrice}
-													currency={inferCurrencyFromTicker(asset.ticker)}
-													sessionLabel={getSessionHorizonLabel(
-														latestDateStr,
-														asset.ticker === "BTC",
-													)}
-													sparklineRangeLabel={getHistorySpanLabel(slicedDates)}
-													logo={getStockLogo(asset.ticker ?? "")}
-													historyData={slicedHistory}
-													// Pass selection state directly to the card component
-													isSelected={isSelected}
-												/>
-											</button>
-										);
-									})}
-
-									{/* Neutral monochrome add-asset card */}
-									<Link
-										href="/settings?from=overview"
-										className="group flex flex-col items-center justify-center gap-2 w-full h-full min-h-[80px] rounded-xl border border-dashed border-t-border bg-t-bg-panel/60 hover:bg-t-bg-base hover:border-t-text-tertiary transition-all duration-200 cursor-pointer"
-									>
-										<div className="w-7 h-7 rounded-full bg-black/5 dark:bg-white/5 flex items-center justify-center group-hover:bg-black/10 dark:group-hover:bg-white/10 transition-colors">
-											<Plus className="w-3.5 h-3.5 text-t-text-tertiary group-hover:text-t-text-primary transition-colors" />
-										</div>
-										<span className="text-[10px] font-bold text-t-text-tertiary group-hover:text-t-text-primary uppercase tracking-widest transition-colors">
-											Dodaj walor
-										</span>
-									</Link>
-								</>
-							) : (
-								<div className="col-span-full flex flex-col items-center justify-center py-10 px-4 text-center border border-dashed rounded-2xl border-t-border bg-t-bg-base/50">
-									<div className="w-10 h-10 rounded-xl flex items-center justify-center mb-3 border border-t-border-subtle bg-black/5 dark:bg-white/5">
-										<Activity className="w-4 h-4 text-t-text-tertiary" />
-									</div>
-									<p className="text-sm font-bold text-t-text-primary mb-1">
-										Brak aktywów na radarze
-									</p>
-									<p className="text-xs text-t-text-secondary mb-4 max-w-xs">
-										Wybierz walory, które chcesz na bieżąco śledzić.
-									</p>
-									<SafeActionButton
-										label="Wybierz aktywa"
-										icon={Settings}
-										variant="outline"
-										className="h-9 text-[10px] border-t-border bg-t-bg-base text-t-text-secondary hover:text-t-text-primary"
-										href="/settings?from=overview"
-									/>
-								</div>
-							)}
-						</div>
-
-						{/* Expanded chart for selected portfolio asset */}
-						{selectedMarketId &&
-							observedAssets.some((a) => a.id === selectedMarketId) &&
-							(() => {
-								const selectedAsset = observedAssets.find(
-									(a) => a.id === selectedMarketId,
-								);
-								const assetTicker = selectedAsset?.ticker || "";
-								const chartData = Object.entries(
-									props.indexQuotesHistory?.[assetTicker] || {},
-								)
-									.sort(
-										([dateA], [dateB]) =>
-											new Date(dateA).getTime() - new Date(dateB).getTime(),
-									)
-									.map(([date, value]) => ({ date, value }));
-
-								return (
-									<MarketDetailChart
-										key={selectedMarketId}
-										name={selectedAsset?.name || ""}
-										ticker={selectedAsset?.ticker || undefined}
-										srcCurrency={inferCurrencyFromTicker(selectedAsset?.ticker)}
-										color="#64748b"
-										data={chartData}
-										onClose={() => setSelectedMarketId(null)}
-									/>
-								);
-							})()}
-
-						{observedAssets.length > 6 && (
-							<div className="flex justify-center pt-1">
-								{visibleAssetsCount < observedAssets.length ? (
-									<button
-										onClick={() => setVisibleAssetsCount((prev) => prev + 6)}
-										className="group flex items-center gap-2 px-4 h-9 rounded-xl bg-t-bg-panel border border-t-border text-t-text-secondary hover:text-t-text-primary text-[10px] font-bold uppercase tracking-widest transition-all shadow-xs"
-									>
-										Pokaż więcej ({observedAssets.length - visibleAssetsCount}{" "}
-										kolejnych)
-										<ChevronDown className="w-3.5 h-3.5 transition-transform group-hover:translate-y-0.5" />
-									</button>
-								) : (
-									<button
-										onClick={() => setVisibleAssetsCount(6)}
-										className="group flex items-center gap-2 px-4 h-9 rounded-xl bg-t-bg-panel border border-t-border text-t-text-tertiary hover:text-t-text-primary text-[10px] font-bold uppercase tracking-widest transition-all shadow-xs"
-									>
-										Zwiń listę
-										<ChevronDown className="w-3.5 h-3.5 rotate-180 transition-transform group-hover:-translate-y-0.5" />
-									</button>
-								)}
-							</div>
-						)}
-					</div>
-				</div>
-			</SectionLayout>
+			<MarketRadarSection
+				indices={radarIndices}
+				assets={radarAssets}
+				summary={{
+					total: radarTotal,
+					advancing: radarAdvancing,
+					declining: radarDeclining,
+					best: radarBest,
+					worst: radarWorst,
+				}}
+				lastUpdated={props.lastUpdated}
+				isRefreshing={isRefreshing}
+				isRateLimited={isRateLimited}
+				refreshTooltip={tooltipText}
+				onRefresh={handleGlobalRefresh}
+			/>
 			{/* =========================================
 				CENTRUM ANALIZY (TAB VIEW)      
 			========================================= */}

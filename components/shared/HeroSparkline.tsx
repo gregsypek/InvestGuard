@@ -9,14 +9,16 @@ interface HeroSparklineProps {
 	/** Ordered series of historical portfolio values (at least 2 points) */
 	data: number[];
 	className?: string;
-	/** Optional override for trend color (defaults to last >= first) */
+	/** Optional override for trend direction (defaults to last >= first) */
 	positive?: boolean;
+	/** Visual intensity: quiet monochrome slate (default) or muted semantic tint */
+	tone?: "monochrome" | "tinted";
 }
 
 const WIDTH = 256;
 const HEIGHT = 64;
 const PAD_X = 6;
-const PAD_Y = 8;
+const PAD_Y = 12;
 
 /** Builds a smooth SVG path through points using midpoint quadratic curves */
 function buildSmoothPath(points: { x: number; y: number }[]): string {
@@ -38,6 +40,7 @@ export function HeroSparkline({
 	data,
 	className,
 	positive,
+	tone = "monochrome",
 }: HeroSparklineProps) {
 	const isHidden = usePrivacyHidden();
 	const rawId = useId().replace(/:/g, "");
@@ -74,14 +77,19 @@ export function HeroSparkline({
 
 	if (!chart) return null;
 
-	const accentColor = chart.isPositive ? "#10b981" : "#f43f5e";
+	// Use cool slate by default, or desaturated pastel tones when explicitly requested
+	const strokeColor =
+		tone === "tinted" ? (chart.isPositive ? "#6ee7b7" : "#fca5a5") : "#cbd5e1";
 
-	// Render a flat dashed line when privacy mode is active so trend direction stays hidden
+	const fillColor =
+		tone === "tinted" ? (chart.isPositive ? "#6ee7b7" : "#fca5a5") : "#94a3b8";
+
+	// Render a faint flat dashed line when privacy mode is active
 	if (isHidden) {
 		return (
 			<svg
 				viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-				className={cn("h-16 w-64 select-none", className)}
+				className={cn("h-12 w-48 select-none", className)}
 				aria-label="Wykres ukryty"
 			>
 				<line
@@ -90,12 +98,18 @@ export function HeroSparkline({
 					x2={WIDTH - PAD_X}
 					y2={HEIGHT / 2}
 					stroke="#64748b"
-					strokeOpacity="0.5"
-					strokeWidth="1.75"
-					strokeDasharray="4 6"
+					strokeOpacity="0.32"
+					strokeWidth="1.25"
+					strokeDasharray="3 6"
 					strokeLinecap="round"
 				/>
-				<circle cx={WIDTH / 2} cy={HEIGHT / 2} r="3" fill="#94a3b8" />
+				<circle
+					cx={WIDTH / 2}
+					cy={HEIGHT / 2}
+					r="2"
+					fill="#94a3b8"
+					fillOpacity="0.55"
+				/>
 			</svg>
 		);
 	}
@@ -103,25 +117,18 @@ export function HeroSparkline({
 	return (
 		<svg
 			viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-			className={cn("h-16 w-64 overflow-visible select-none", className)}
+			className={cn("h-12 w-48 overflow-visible select-none", className)}
 			aria-hidden="true"
 		>
 			<defs>
 				<linearGradient id={strokeGradId} x1="0%" y1="0%" x2="100%" y2="0%">
-					<stop
-						offset="0%"
-						stopColor="var(--theme-primary)"
-						stopOpacity="0.65"
-					/>
-					<stop offset="100%" stopColor={accentColor} stopOpacity="1" />
+					<stop offset="0%" stopColor={strokeColor} stopOpacity="0.16" />
+					<stop offset="55%" stopColor={strokeColor} stopOpacity="0.45" />
+					<stop offset="100%" stopColor={strokeColor} stopOpacity="0.72" />
 				</linearGradient>
 				<linearGradient id={fillGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-					<stop offset="0%" stopColor={accentColor} stopOpacity="0.22" />
-					<stop
-						offset="100%"
-						stopColor="var(--theme-primary)"
-						stopOpacity="0"
-					/>
+					<stop offset="0%" stopColor={fillColor} stopOpacity="0.08" />
+					<stop offset="100%" stopColor={fillColor} stopOpacity="0" />
 				</linearGradient>
 			</defs>
 
@@ -130,20 +137,26 @@ export function HeroSparkline({
 				d={chart.linePath}
 				fill="none"
 				stroke={`url(#${strokeGradId})`}
-				strokeWidth="2.25"
+				strokeWidth="1.5"
 				strokeLinecap="round"
 				strokeLinejoin="round"
 			/>
 
-			{/* Soft outer halo + crisp endpoint dot */}
+			{/* Quiet endpoint indicator without heavy glow */}
 			<circle
 				cx={chart.last.x}
 				cy={chart.last.y}
-				r="7"
-				fill={accentColor}
-				fillOpacity="0.22"
+				r="4.5"
+				fill={strokeColor}
+				fillOpacity="0.1"
 			/>
-			<circle cx={chart.last.x} cy={chart.last.y} r="3.25" fill={accentColor} />
+			<circle
+				cx={chart.last.x}
+				cy={chart.last.y}
+				r="2"
+				fill={strokeColor}
+				fillOpacity="0.82"
+			/>
 		</svg>
 	);
 }

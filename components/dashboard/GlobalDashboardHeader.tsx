@@ -135,13 +135,13 @@ export function GlobalDashboardHeader({
 			// }
 			actions={
 				sparklineData && sparklineData.length >= 2 ? (
-					<div className="hidden md:flex flex-col gap-1 px-3 py-2 rounded-xl backdrop-blur-xs  border border-white/15 ">
-						{/* <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
+					<div className="hidden md:flex flex-col gap-1 px-1 py-1 rounded-xl backdrop-blur-xs  border border-white/15 ">
+						<span className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
 							Trend
-						</span> */}
+						</span>
 						<HeroSparkline
 							data={sparklineData}
-							className="h-10 w-40 lg:h-16 lg:w-64"
+							className="h-10 w-40 lg:h-8 lg:w-36"
 						/>
 					</div>
 				) : undefined

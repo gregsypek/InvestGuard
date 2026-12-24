@@ -6,6 +6,8 @@ interface SectionLayoutProps {
 	title: string;
 	titleIcon?: LucideIcon;
 	subtitle: string;
+	// Kept optional for backward compatibility with existing callers
+	subtitleIcon?: LucideIcon;
 	description: string;
 	action?: React.ReactNode;
 	children: React.ReactNode;

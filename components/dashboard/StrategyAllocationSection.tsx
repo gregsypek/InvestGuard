@@ -152,8 +152,6 @@ export function StrategyAllocationSection({
 		};
 	}, [portfolios]);
 
-	if (summary.items.length === 0) return null;
-
 	const isFiltered = !selectedIds.includes("ALL");
 	const hoveredItem = hoveredId
 		? (summary.items.find((i) => i.id === hoveredId) ?? null)
@@ -195,6 +193,7 @@ export function StrategyAllocationSection({
 			return segment;
 		});
 	}, [donutMode, summary.items, radarMode, isHidden]);
+	if (summary.items.length === 0) return null;
 
 	// Resolve central KPI readout inside the radar panel
 	const centerLabel = hoveredItem
@@ -439,8 +438,9 @@ export function StrategyAllocationSection({
 									>
 										<AnimatedStat
 											animationKey={`alloc-center-${radarMode}-${hoveredId ?? "ALL"}`}
-											unitKey={radarMode === "GOAL" ? "%" : currencySymbol}
-											sensitive={radarMode !== "GOAL"}
+											// Inside donutMode, radarMode is already narrowed to "VALUE" | "PROFIT"
+											unitKey={currencySymbol}
+											sensitive={true}
 											maskText="••• •••,••"
 										>
 											{centerValue}

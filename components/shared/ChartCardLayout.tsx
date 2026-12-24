@@ -37,11 +37,19 @@ export function ChartCardLayout({
 
 	const handleDownload = async () => {
 		if (!chartRef.current) return;
-		const toastId = toast.loading("Generating screenshot...");
+		const toastId = toast.loading("Generowanie zrzutu ekranu...");
 		try {
-			const bgColor = document.documentElement.classList.contains("dark")
+			const computedBg = window.getComputedStyle(
+				chartRef.current,
+			).backgroundColor;
+			const fallbackBg = document.documentElement.classList.contains("dark")
 				? "#0f172a"
 				: "#ffffff";
+			const bgColor =
+				computedBg && computedBg !== "rgba(0, 0, 0, 0)"
+					? computedBg
+					: fallbackBg;
+
 			const dataUrl = await toPng(chartRef.current, {
 				cacheBust: true,
 				backgroundColor: bgColor,
@@ -55,112 +63,154 @@ export function ChartCardLayout({
 			link.download = `InvestGuard-${format(new Date(), "yyyy-MM-dd")}.png`;
 			link.href = dataUrl;
 			link.click();
-			toast.success("Chart saved as image.", { id: toastId });
+			toast.success("Wykres zapisany jako obraz.", { id: toastId });
 		} catch (err) {
 			console.error("Screenshot error:", err);
-			toast.error("Failed to create image. Try again.", { id: toastId });
+			toast.error("Nie udało się utworzyć obrazu. Spróbuj ponownie.", {
+				id: toastId,
+			});
 		}
 	};
 
-	const renderHeaderControls = () => (
-		<div className="flex flex-col px-6 z-20 mb-2 sm:mb-4 w-full gap-3">
-			<div className="flex flex-col items-center md:flex-row justify-between w-full">
+	const actionButtons = (
+		<div className="flex items-center gap-1">
+			<button
+				type="button"
+				onClick={handleDownload}
+				title="Zapisz wykres jako PNG"
+				aria-label="Zapisz wykres jako PNG"
+				className="flex items-center justify-center p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-bold transition-colors border cursor-pointer text-t-text-tertiary border-t-border bg-transparent hover:text-t-text-primary hover:bg-t-hover"
+			>
+				<Camera className="w-4 h-4" />
+			</button>
+			<button
+				type="button"
+				onClick={() => setIsExpanded((prev) => !prev)}
+				title={isExpanded ? "Zwiń wykres" : "Powiększ wykres"}
+				aria-label={isExpanded ? "Zwiń wykres" : "Powiększ wykres"}
+				className={cn(
+					"flex items-center justify-center p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-bold transition-colors border cursor-pointer",
+					isExpanded
+						? "bg-theme-soft text-theme-primary border-theme-border shadow-xs hover:opacity-90"
+						: "text-t-text-tertiary border-t-border bg-transparent hover:text-t-text-primary hover:bg-t-hover",
+				)}
+			>
+				{isExpanded ? (
+					<Minimize2 className="w-4 h-4" />
+				) : (
+					<Maximize2 className="w-4 h-4" />
+				)}
+			</button>
+		</div>
+	);
+
+	const renderHeader = (expanded: boolean) => (
+		<div
+			className={cn(
+				"flex flex-col z-20 w-full gap-2.5 shrink-0",
+				expanded
+					? "mb-4"
+					: "px-2 sm:px-3 pt-1 pb-2.5 border-b border-t-border-subtle",
+			)}
+		>
+			<div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 w-full">
 				{(title || subtitle) && (
-					<div className="flex w-full justify-between flex-col md:items-start items-center pb-2 mx-auto pointer-events-none bg-transparent rounded-lg">
-						{!isExpanded && title && (
-							<h3 className="text-md font-bold text-t-text-primary">{title}</h3>
-						)}
-						{subtitle && (
-							<div
-								className={cn(
-									"text-xs flex-1 self-center md:self-start font-semibold text-t-text-tertiary mt-1 leading-tight",
-									!isExpanded && "whitespace-pre-wrap text-[10px]",
-								)}
-							>
-								{subtitle}
+					<div className="flex items-center gap-3 min-w-0 justify-center md:justify-start">
+						{expanded && (
+							<div className="p-2 rounded-xl bg-theme-soft border border-theme-border hidden sm:flex items-center justify-center shrink-0">
+								<Icon className="w-5 h-5 text-theme-primary" />
 							</div>
 						)}
+						<div className="flex flex-col items-center md:items-start min-w-0">
+							{title && (
+								<h3
+									className={cn(
+										"font-bold text-t-text-primary tracking-tight truncate",
+										expanded ? "text-lg sm:text-xl" : "text-sm sm:text-base",
+									)}
+								>
+									{title}
+								</h3>
+							)}
+							{subtitle && (
+								<div
+									className={cn(
+										"font-medium text-t-text-tertiary leading-tight text-center md:text-left",
+										expanded
+											? "text-xs sm:text-sm mt-0.5"
+											: "text-[11px] mt-0.5",
+									)}
+								>
+									{subtitle}
+								</div>
+							)}
+						</div>
 					</div>
 				)}
-				<div
-					className={cn(
-						"flex flex-wrap items-center gap-2 w-full md:justify-end",
-						isExpanded ? "justify-end" : "justify-center",
-					)}
-				>
+
+				<div className="flex flex-wrap items-center gap-2 justify-center md:justify-end shrink-0">
 					{controls}
-					<div className="w-px h-5 bg-t-border mx-1 hidden sm:block" />
-					<div className="flex items-center gap-1">
-						<button
-							onClick={handleDownload}
-							className="flex items-center gap-1.5 px-1 xl:px-3 py-1 xl:py-1.5 rounded-lg text-xs font-bold transition-all duration-300 border hover:cursor-pointer text-slate-400 border-slate-700/60 hover:text-slate-600 hover:border-slate-400"
-						>
-							<Camera className="w-4 h-4" />
-						</button>
-						<button
-							onClick={() => setIsExpanded(!isExpanded)}
-							className={cn(
-								"flex items-center gap-1.5 px-1 xl:px-3 py-1 xl:py-1.5 rounded-lg text-xs font-bold transition-all duration-300 border hover:cursor-pointer",
-								isExpanded
-									? "bg-theme-soft text-theme-primary border-theme-border shadow-sm hover:opacity-80 brightness-75"
-									: "text-slate-400 border-slate-700/60 hover:text-slate-600 hover:border-slate-400",
-							)}
-							title={isExpanded ? "Collapse chart" : "Expand chart"}
-						>
-							{isExpanded ? (
-								<Minimize2 className="w-4 h-4" />
-							) : (
-								<Maximize2 className="w-4 h-4" />
-							)}
-						</button>
-					</div>
+					{controls && (
+						<div className="w-px h-5 bg-t-border mx-0.5 hidden sm:block" />
+					)}
+					{actionButtons}
 				</div>
 			</div>
-			{headerExtra && <div>{headerExtra}</div>}
+
+			{headerExtra && <div className="w-full">{headerExtra}</div>}
 		</div>
 	);
 
 	const chartContent = (
-		<ChartContainer className="h-full min-h-0 w-full flex-1  flex flex-col">
-			<div className="flex">
-				<div className="absolute top-0 left-1/2 -translate-x-1/2 translate-y-1/2 xl:-translate-x-40 xl:translate-y-12   w-auto xl:w-full pointer-events-none z-0 opacity-8 dark:opacity-10">
-					<div className="flex items-center justify-center xl:justify-start gap-2 grayscale">
-						<div className="w-36 h-36 xl:w-18 xl:h-12 rounded-xl flex items-center justify-center">
-							<Image
-								src="/logo-static.svg"
-								alt="Logo"
-								width={96}
-								height={96}
-								className="block dark:hidden object-contain w-36 h-36 xl:w-8 xl:h-8"
-							/>
-							<Image
-								src="/logo-light-static.svg"
-								alt="Logo"
-								width={96}
-								height={96}
-								className="hidden dark:block object-contain w-36 h-36 xl:w-8 xl:h-8"
-							/>
-						</div>
-						<span className="text-xl font-black tracking-tighter hidden xl:inline-block transition-colors text-t-text-primary">
+		<ChartContainer className="h-full min-h-0 w-full flex-1 flex flex-col gap-2">
+			{topOverlay && (
+				<div className="relative z-20 flex flex-wrap items-center justify-center md:justify-end w-full gap-1.5 px-1 shrink-0">
+					{topOverlay}
+				</div>
+			)}
+
+			<div className="relative flex-1 min-h-0 w-full flex flex-col">
+				{/* Watermark anchored strictly to plot area so it never overlaps controls */}
+				<div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 opacity-[0.06] dark:opacity-[0.08]">
+					<div className="flex items-center gap-2 grayscale select-none">
+						<Image
+							src="/logo-static.svg"
+							alt=""
+							width={48}
+							height={48}
+							aria-hidden="true"
+							className="block dark:hidden object-contain w-10 h-10 sm:w-12 sm:h-12"
+						/>
+						<Image
+							src="/logo-light-static.svg"
+							alt=""
+							width={48}
+							height={48}
+							aria-hidden="true"
+							className="hidden dark:block object-contain w-10 h-10 sm:w-12 sm:h-12"
+						/>
+						<span className="text-xl sm:text-2xl font-black tracking-tighter text-t-text-primary">
 							{APP_NAME}.
 						</span>
 					</div>
 				</div>
-				{topOverlay && (
-					<div className="md:justify-end justify-center flex flex-wrap w-full gap-2">
-						{topOverlay}
-					</div>
-				)}
-			</div>
-			<div className="relative z-10 h-full w-full [&_*:focus]:outline-none flex flex-col">
-				{children}
+
+				<div className="relative z-10 flex-1 min-h-0 w-full [&_*:focus]:outline-none flex flex-col">
+					{children}
+				</div>
 			</div>
 		</ChartContainer>
 	);
 
+	const footerBar = footer ? (
+		<div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-2 pt-2.5 px-1 sm:px-3 border-t border-t-border-subtle shrink-0">
+			{footer}
+		</div>
+	) : null;
+
 	if (isExpanded) {
 		return (
-			<div className="fixed inset-0 z-[100] bg-t-bg-base/95 backdrop-blur-xl p-6 md:p-12 flex flex-col animate-in fade-in duration-200">
+			<div className="fixed inset-0 z-[100] bg-t-bg-base/95 backdrop-blur-xl p-4 sm:p-8 md:p-10 flex flex-col animate-in fade-in duration-200">
 				<div
 					className="pointer-events-none absolute inset-0 opacity-40"
 					style={{
@@ -170,34 +220,13 @@ export function ChartCardLayout({
 				/>
 				<div
 					ref={chartRef}
-					className="relative flex flex-col flex-1 min-h-0 w-full rounded-2xl p-2 md:p-4 bg-t-bg-base/30"
+					className="relative flex flex-col flex-1 min-h-0 w-full rounded-2xl p-4 sm:p-6 bg-t-bg-panel border border-t-border shadow-2xl"
 				>
-					<div className="relative flex flex-col items-center justify-between sm:flex-row sm:items-start mb-6">
-						<div className="flex items-start gap-3 flex-col">
-							<div className="flex">
-								<div className="p-2 rounded-xl h-full bg-blue-500/10 border-blue-500/20 hidden sm:block">
-									<Icon className="w-5 h-5 text-blue-500 " />
-								</div>
-								<h3 className=" ml-3 lg:text-xl flex-1 self-center text-md font-bold text-t-text-primary tracking-tight">
-									{title}
-								</h3>
-							</div>
-							{/* <p className="text-xs flex-1 sm:text-sm text-t-text-secondary hidden sm:block">
-								Detailed capital analysis and history
-							</p> */}
-						</div>
-						{renderHeaderControls()}
+					{renderHeader(true)}
+					<div className="flex-1 min-h-0 w-full relative flex flex-col">
+						{chartContent}
 					</div>
-					<div className="relative flex-1 min-h-0 bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-xl flex flex-col">
-						<div className="flex-1 w-full bg-t-bg-panel rounded-lg pb-2 pt-2 relative">
-							{chartContent}
-						</div>
-						{footer && (
-							<div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-3 pt-3 border-t border-t-border overflow-x-auto pb-1">
-								{footer}
-							</div>
-						)}
-					</div>
+					{footerBar}
 				</div>
 			</div>
 		);
@@ -206,23 +235,19 @@ export function ChartCardLayout({
 	return (
 		<div
 			ref={chartRef}
-			className="relative w-full h-full flex flex-col group bg-t-bg-panel p-2 rounded-xl"
+			className="relative w-full h-full flex flex-col group bg-t-bg-panel border border-t-border rounded-2xl p-3 sm:p-4 shadow-sm"
 		>
-			{renderHeaderControls()}
-			<div className="flex-1 w-full min-h-0 relative z-10 bg-t-bg-panel rounded-lg pt-2 pb-2 pr-2">
+			{renderHeader(false)}
+			<div className="flex-1 w-full min-h-0 relative z-10 flex flex-col pt-2">
 				{chartContent}
 			</div>
-			{footer && (
-				<div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-3 pt-3 sm:px-6 border-t border-t-border overflow-x-auto pb-1">
-					{footer}
-				</div>
-			)}
+			{footerBar}
 		</div>
 	);
 }
 
 // ============================================================================
-// 🚀 REUSABLE CHART PILLS (Etykiety dla wykresów Recharts)
+// REUSABLE CHART PILLS (Recharts end labels)
 // ============================================================================
 
 export const SingleValuePill = (props: any) => {
@@ -230,22 +255,24 @@ export const SingleValuePill = (props: any) => {
 	if (!customProps || x == null || y == null || value == null) return null;
 
 	const { brushEndIndex, mode, currencySymbol, convertPLN } = customProps;
-	console.log({ index, brushEndIndex, value });
 	if (index !== brushEndIndex) return null;
 
 	const isPercentage = mode === "PERCENTAGE";
 	const displayValue = isPercentage
 		? `${value > 0 ? "+" : ""}${value.toFixed(2)}%`
-		: `${new Intl.NumberFormat("pl-PL", { notation: "compact", maximumFractionDigits: 1 }).format(convertPLN(value))} ${currencySymbol}`;
+		: `${new Intl.NumberFormat("pl-PL", {
+				notation: "compact",
+				maximumFractionDigits: 1,
+			}).format(convertPLN(value))} ${currencySymbol}`;
 
 	const rectWidth = Math.max(
 		isPercentage ? 60 : 70,
-		displayValue.length * 7 + 16,
+		displayValue.length * 6.5 + 18,
 	);
 	const rectHeight = 22;
 
 	return (
-		<g style={{ outline: "none" }}>
+		<g style={{ outline: "none" }} pointerEvents="none">
 			<line
 				x1={x}
 				y1={y}

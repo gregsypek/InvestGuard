@@ -667,3 +667,98 @@
 	background-color: var(--t-bg-panel);
 	background-image: var(--header-dark-gradient);
 }
+/* =========================================
+   HEADER: UNIFIED RIGHT-SIDE CONTROLS
+   ========================================= */
+@utility header-control {
+	@apply inline-flex h-9 items-center justify-center rounded-xl border border-t-border bg-black/3 text-t-text-secondary transition-colors duration-200 hover:border-theme-border hover:bg-theme-soft/60 hover:text-t-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/40 dark:bg-white/4 dark:hover:bg-white/8 cursor-pointer;
+}
+/* =========================================
+   HERO: RADAR RINGS (ambient, theme-aware, slow)
+   ========================================= */
+@keyframes ig-radar-pulse {
+	0% {
+		transform: scale(0.38);
+		opacity: 0;
+	}
+	18% {
+		opacity: 0.62;
+	}
+	70% {
+		opacity: 0.2;
+	}
+	100% {
+		transform: scale(1.42);
+		opacity: 0;
+	}
+}
+
+@keyframes ig-radar-sweep {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@keyframes ig-radar-core {
+	0%,
+	100% {
+		transform: scale(0.92);
+		opacity: 0.45;
+	}
+	50% {
+		transform: scale(1.25);
+		opacity: 0.85;
+	}
+}
+
+.ig-radar-pulse {
+	animation: ig-radar-pulse 26s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+	will-change: transform, opacity;
+}
+
+.ig-radar-pulse-delayed {
+	animation: ig-radar-pulse 20s cubic-bezier(0.22, 1, 0.36, 1) -10s infinite;
+	will-change: transform, opacity;
+}
+
+.ig-radar-sweep {
+	animation: ig-radar-sweep 48s linear infinite;
+	will-change: transform;
+}
+
+.ig-radar-core {
+	animation: ig-radar-core 8s ease-in-out infinite;
+	will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ig-radar-pulse,
+	.ig-radar-pulse-delayed {
+		animation: none;
+		opacity: 0.16;
+	}
+	.ig-radar-sweep {
+		animation: none;
+		opacity: 0.28;
+	}
+	.ig-radar-core {
+		animation: none;
+		opacity: 0.55;
+	}
+}
+
+/* Privacy mode: neutralize profit/loss colors and glows without adding boxes to plain text */
+html[data-privacy="hidden"] [data-sensitive-tone="text"] {
+	color: #94a3b8;
+	filter: none;
+}
+
+html[data-privacy="hidden"] [data-sensitive-tone="badge"] {
+	color: #cbd5e1;
+	background-color: rgba(148, 163, 184, 0.14);
+	border-color: rgba(148, 163, 184, 0.22);
+	filter: none;
+}

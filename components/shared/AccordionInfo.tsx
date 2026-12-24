@@ -1,47 +1,61 @@
+"use client";
+
 import { ChevronDown, Info } from "lucide-react";
 import React, { useState } from "react";
 
 import { cn } from "@/lib/utils";
 
 interface AccordionInfoProps {
-	des?: string;
+	des?: React.ReactNode;
+	children?: React.ReactNode;
+	title?: string;
 }
 
-export default function AccordionInfo({ des }: AccordionInfoProps) {
+export default function AccordionInfo({
+	des,
+	children,
+	title = "Jak czytać ten wykres?",
+}: AccordionInfoProps) {
 	const [showInfo, setShowInfo] = useState(false);
+	const content = children ?? des;
+
+	if (!content) return null;
 
 	return (
-		<div className="flex flex-col rounded-xl bg-blue-500/10 border border-blue-500/20 shadow-sm mt-2 overflow-hidden transition-all duration-300">
+		<div className="flex flex-col rounded-2xl bg-t-bg-panel border border-t-border overflow-hidden transition-colors">
 			<button
 				type="button"
-				onClick={() => setShowInfo(!showInfo)}
-				className="flex items-center justify-between w-full p-4 text-left outline-none hover:bg-blue-500/5 transition-colors"
+				aria-expanded={showInfo}
+				onClick={() => setShowInfo((prev) => !prev)}
+				className="flex items-center justify-between w-full px-4 py-3.5 text-left outline-none hover:bg-t-hover transition-colors cursor-pointer"
 			>
-				<div className="flex items-center gap-3 text-blue-600 dark:text-blue-400">
-					<Info className="w-5 h-5 shrink-0" />
-					<span className="text-sm font-bold tracking-tight">
-						Jak czytać ten wykres?
+				<div className="flex items-center gap-3">
+					<span className="w-7 h-7 rounded-lg bg-(--theme-soft) text-(--theme-primary) flex items-center justify-center shrink-0">
+						<Info className="w-4 h-4" />
+					</span>
+					<span className="text-xs sm:text-sm font-bold tracking-tight text-t-text-primary">
+						{title}
 					</span>
 				</div>
 				<ChevronDown
 					className={cn(
-						"w-4 h-4 text-blue-600/70 dark:text-blue-400/70 transition-transform duration-300",
+						"w-4 h-4 text-t-text-tertiary transition-transform duration-300 shrink-0",
 						showInfo && "rotate-180",
 					)}
 				/>
 			</button>
 			<div
 				className={cn(
-					"grid transition-all duration-300 ease-in-out px-4 text-blue-600 dark:text-blue-400",
+					"grid transition-all duration-300 ease-in-out",
 					showInfo
-						? "grid-rows-[1fr] pb-4 opacity-100"
+						? "grid-rows-[1fr] opacity-100"
 						: "grid-rows-[0fr] opacity-0",
 				)}
 			>
 				<div className="overflow-hidden">
-					<p className="text-xs mt-1 leading-relaxed opacity-90 font-medium">
-						{des}
-					</p>
+					<div className="px-4 pb-4 pt-2 border-t border-t-border-subtle text-xs leading-relaxed text-t-text-secondary font-medium [&_strong]:text-t-text-primary [&_strong]:font-bold">
+						{content}
+					</div>
 				</div>
 			</div>
 		</div>

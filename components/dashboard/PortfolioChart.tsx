@@ -59,13 +59,6 @@ export interface MergedDataPoint extends ChartDataPoint {
 	drawdown: number;
 }
 
-export interface ChartDataPoint {
-	date: string;
-	value: number;
-	invested: number;
-	twrIndex?: number;
-}
-
 interface PortfolioChartProps {
 	data: ChartDataPoint[];
 	transactions?: TransactionData[];
@@ -80,7 +73,6 @@ interface PortfolioChartProps {
 	portfolios?: PortfolioWithAssets[];
 	onPortfolioToggle?: (id: string) => void;
 	activeIds?: string[];
-	// 🚀 Added prop: Function to check if range should be disabled
 	isRangeDisabled?: (range: string) => boolean;
 }
 
@@ -89,6 +81,14 @@ const TIME_RANGES = ["1W", "1M", "3M", "YTD", "1Y", "3Y", "5Y", "MAX"];
 const getEndOfDayTime = (dateStr: string) => {
 	const [year, month, day] = dateStr.split("-").map(Number);
 	return new Date(year, month - 1, day, 23, 59, 59, 999).getTime();
+};
+
+const formatPercentageTick = (val: number) => {
+	const rounded =
+		Math.abs(val) < 10 && !Number.isInteger(val)
+			? val.toFixed(1)
+			: Math.round(val).toString();
+	return `${val > 0 ? "+" : ""}${rounded}%`;
 };
 
 export function PortfolioChart({
@@ -118,7 +118,7 @@ export function PortfolioChart({
 		end: data && data.length > 0 ? data.length - 1 : 0,
 	});
 
-	// Persist drawdown visibility in localStorage to avoid jarring red spikes on reload
+	// Persist drawdown visibility in localStorage
 	const DRAWDOWN_STORAGE_KEY = "investguard:showDrawdown";
 	const [showDrawdown, setShowDrawdown] = useState(true);
 	const [drawdownReady, setDrawdownReady] = useState(false);
@@ -128,7 +128,7 @@ export function PortfolioChart({
 			const saved = window.localStorage.getItem(DRAWDOWN_STORAGE_KEY);
 			if (saved === "false") setShowDrawdown(false);
 		} catch {
-			// Ignore storage access errors (e.g., restricted browser mode)
+			// Ignore storage access errors
 		} finally {
 			setDrawdownReady(true);
 		}
@@ -146,8 +146,7 @@ export function PortfolioChart({
 		});
 	};
 
-	// 🔥 BEZPIECZNY WZORZEC REACT: Aktualizacja stanu podczas renderowania
-	// Włączamy 'activeRange' do klucza, by mieć pewność, że kliknięcie w przycisk ZAWSZE resetuje brusha
+	// Reset brush bounds synchronously when range or data changes
 	const currentDataKey =
 		data && data.length > 0
 			? `${activeRange}-${data.length}-${data[0].date}`
@@ -166,6 +165,7 @@ export function PortfolioChart({
 			end: data && data.length > 0 ? data.length - 1 : 0,
 		});
 	}
+
 	useEffect(() => {
 		const checkMobile = () => setIsMobile(window.innerWidth < 640);
 		checkMobile();
@@ -182,8 +182,8 @@ export function PortfolioChart({
 				parsedTime: txDateStr ? new Date(txDateStr).getTime() : 0,
 			};
 		});
-		// Compute drawdown on TWR equity curve so cash deposits/withdrawals never mask real losses.
-		// Fallback to value/invested ratio only when twrIndex is not supplied.
+
+		// Compute drawdown on TWR equity curve so cash flows do not mask real losses
 		const getDrawdownSeriesValue = (p: ChartDataPoint) => {
 			if (typeof p.twrIndex === "number" && p.twrIndex > 0) return p.twrIndex;
 			if (mode === "PERCENTAGE") return 1 + p.value / 100;
@@ -234,7 +234,7 @@ export function PortfolioChart({
 
 	if (!mergedData || mergedData.length === 0) {
 		return (
-			<div className="flex flex-col items-center justify-center h-full min-h-[300px] text-center space-y-2 opacity-60">
+			<div className="flex flex-col items-center justify-center h-full min-h-[300px] bg-t-bg-panel border border-t-border rounded-2xl shadow-sm text-center space-y-2 opacity-60">
 				<p className="text-xs font-bold uppercase tracking-widest text-t-text-tertiary">
 					Brak danych historycznych
 				</p>
@@ -252,6 +252,7 @@ export function PortfolioChart({
 		(p) => p.txDetails && p.txDetails.length > 0,
 	);
 	const hasTrueTwr = typeof lastPoint.twrIndex === "number";
+
 	let isPositive = true;
 	let trendValue = "";
 	if (mode === "PERCENTAGE") {
@@ -265,12 +266,11 @@ export function PortfolioChart({
 		trendValue = `${isPositive ? "+" : ""}${pct.toFixed(2)}%`;
 	}
 
-	// 🚀 BADGES TO BE PASSED AS headerExtra
 	const trendBadge = (
 		<div className="flex flex-wrap justify-center md:justify-start items-center gap-2 md:gap-3">
 			<div
 				className={cn(
-					"flex items-center gap-1.5 rounded-full border px-1.5 sm:px-2.5 sm:py-1",
+					"flex items-center gap-1.5 rounded-full border px-2.5 py-1",
 					isPositive
 						? "bg-emerald-500/10 border-emerald-500/20"
 						: "bg-rose-500/10 border-rose-500/20",
@@ -283,69 +283,84 @@ export function PortfolioChart({
 					)}
 				>
 					<span className="text-t-text-tertiary mr-1 font-medium">
-						{mode === "PERCENTAGE" ? (hasTrueTwr ? "TWR:" : "ROI:") : "ROI:"}
+						{mode === "PERCENTAGE" && hasTrueTwr ? "TWR:" : "ROI:"}
 					</span>
 					{trendValue}
 				</span>
 			</div>
+
 			{hasVisibleTxEvents && (
-				<div className="flex items-center gap-3 ml-2 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+				<div className="flex flex-wrap items-center gap-3 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
 					<div className="flex items-center gap-1.5">
-						<span className="w-4 h-4 flex items-center justify-center rounded-full bg-[#10b981] border-white border-2 text-[9px] font-bold text-white">
+						<span className="w-4 h-4 flex items-center justify-center rounded-full bg-emerald-500 border-t-bg-panel border-2 text-[9px] font-bold text-white">
 							K
-						</span>{" "}
-						Wpłata
+						</span>
+						Kupno / Wpłata
 					</div>
 					<div className="flex items-center gap-1.5">
-						<span className="w-4 h-4 flex items-center justify-center rounded-full bg-[#ef4444] border-white border-2 text-[9px] font-bold text-white">
+						<span className="w-4 h-4 flex items-center justify-center rounded-full bg-rose-500 border-t-bg-panel border-2 text-[9px] font-bold text-white">
 							S
-						</span>{" "}
-						Wypłata
+						</span>
+						Sprzedaż / Wypłata
 					</div>
 					<div className="flex items-center gap-1.5">
-						<span className="w-4 h-4 flex items-center justify-center rounded-full bg-[#9333ea] border-white border-2 text-[9px] font-bold text-white">
+						<span className="w-4 h-4 flex items-center justify-center rounded-full bg-purple-600 border-t-bg-panel border-2 text-[9px] font-bold text-white">
 							W
-						</span>{" "}
-						Wiele <span className="hidden lg:inline">transakcji</span>
+						</span>
+						Wiele <span className="hidden lg:inline">zdarzeń</span>
 					</div>
 				</div>
 			)}
 		</div>
 	);
 
-	// 🚀 BUTTONS TO BE PASSED AS controls
-	const topControls = (
-		<>
-			{setMode && (
-				<div className="flex items-center gap-1">
-					<FilterBadge
-						id={currencySymbol}
-						label={currencySymbol}
-						isSelected={mode === "VALUE"}
-						onToggle={() => setMode("VALUE")}
-					/>
-					<FilterBadge
-						id="%"
-						label="%"
-						isSelected={mode === "PERCENTAGE"}
-						onToggle={() => setMode("PERCENTAGE")}
-					/>
-				</div>
-			)}
-		</>
-	);
+	const topControls = setMode ? (
+		<div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-t-bg-base/70 border border-t-border">
+			<FilterBadge
+				id={currencySymbol}
+				label={currencySymbol}
+				showIcon={false}
+				isSelected={mode === "VALUE"}
+				onToggle={() => setMode("VALUE")}
+				className="border-transparent"
+			/>
+			<FilterBadge
+				id="%"
+				label="%"
+				showIcon={false}
+				isSelected={mode === "PERCENTAGE"}
+				onToggle={() => setMode("PERCENTAGE")}
+				className="border-transparent"
+			/>
+		</div>
+	) : null;
 
-	// 🚀 PORTFOLIOS OVERLAY TO BE PASSED AS topOverlay
+	// Unified chip bar matching PortfolioBenchmarkChart style
 	const portfoliosOverlay = portfolios?.map((p) => {
 		const isActive = activeIds.includes("ALL") || activeIds.includes(p.id);
 		return (
-			<FilterBadge
+			<button
 				key={p.id}
-				id={p.id}
-				label={p.name}
-				isSelected={isActive}
-				onToggle={() => onPortfolioToggle?.(p.id)}
-			/>
+				type="button"
+				aria-pressed={isActive}
+				onClick={() => onPortfolioToggle?.(p.id)}
+				className={cn(
+					"inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer",
+					isActive
+						? "bg-t-bg-base border-t-border text-t-text-primary shadow-xs"
+						: "bg-transparent border-t-border-subtle text-t-text-tertiary opacity-50 hover:opacity-80",
+				)}
+			>
+				<span
+					className="w-2 h-2 rounded-full shrink-0"
+					style={{
+						backgroundColor: isActive
+							? "var(--theme-primary)"
+							: "var(--t-text-tertiary)",
+					}}
+				/>
+				<span className={cn(!isActive && "line-through")}>{p.name}</span>
+			</button>
 		);
 	});
 
@@ -353,7 +368,7 @@ export function PortfolioChart({
 		const { cx, cy, type, payload } = props;
 		if (!cx || !cy) return null;
 		const color =
-			type === "BUY" ? "#10b981" : type === "SELL" ? "#ef4444" : "#9333ea";
+			type === "BUY" ? "#10b981" : type === "SELL" ? "#f43f5e" : "#9333ea";
 		const letter = type === "BUY" ? "K" : type === "SELL" ? "S" : "W";
 		return (
 			<g
@@ -399,10 +414,8 @@ export function PortfolioChart({
 		);
 	};
 
-	// 🚀 DISABLED LOGIC IN FOOTER
 	const footerRanges = onRangeChange
 		? TIME_RANGES.map((range) => {
-				// Disable button if in REAL mode and range has no data
 				const disabled =
 					dataMode !== "SIMULATED" && isRangeDisabled
 						? isRangeDisabled(range)
@@ -419,8 +432,8 @@ export function PortfolioChart({
 						<FilterBadge
 							id={range}
 							label={range}
+							showIcon={false}
 							isSelected={activeRange === range && !disabled}
-							// 🚀 Fix: Forward the badge 'id' (which holds the range) safely without passing undefined
 							onToggle={disabled ? () => {} : (id) => onRangeChange?.(id)}
 						/>
 					</div>
@@ -428,7 +441,6 @@ export function PortfolioChart({
 			})
 		: null;
 
-	// Shared timeline brush used both in expanded drawdown panel and collapsed calm bar
 	const renderBrush = () =>
 		showBrush && mergedData.length > 1 ? (
 			<Brush
@@ -456,16 +468,12 @@ export function PortfolioChart({
 					const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
 						activeRange || "",
 					);
-					if (isShortRange) {
-						return date.toLocaleDateString("pl-PL", {
-							day: "numeric",
-							month: "short",
-						});
-					}
-					return date.toLocaleDateString("pl-PL", {
-						month: "short",
-						year: "2-digit",
-					});
+					return date.toLocaleDateString(
+						"pl-PL",
+						isShortRange
+							? { day: "numeric", month: "short" }
+							: { month: "short", year: "2-digit" },
+					);
 				}}
 				traveller={(props: any) => {
 					const { x, y, width, height } = props;
@@ -478,7 +486,6 @@ export function PortfolioChart({
 								height={height}
 								rx={4}
 								fill="var(--t-text-tertiary)"
-								strokeLinecap="round"
 							/>
 							<line
 								x1={width / 2}
@@ -505,16 +512,16 @@ export function PortfolioChart({
 			topOverlay={portfoliosOverlay}
 			footer={footerRanges}
 		>
-			<div className="w-full flex-1 min-h-0 border-b border-t-border-subtle pb-2 relative h-full">
+			<div className="w-full flex-1 min-h-0 border-b border-t-border-subtle pb-2 relative">
 				<ResponsiveContainer width="100%" height="100%">
 					<ComposedChart
 						data={mergedData}
 						syncId="portfolioSync"
-						margin={{ top: 40, right: isMobile ? 15 : 20, left: 20, bottom: 0 }}
+						margin={{ top: 40, right: isMobile ? 15 : 20, left: 16, bottom: 0 }}
 					>
 						<defs>
 							<filter
-								id="glowBlue"
+								id="glowPrimary"
 								x="-20%"
 								y="-20%"
 								width="140%"
@@ -532,7 +539,7 @@ export function PortfolioChart({
 							vertical={false}
 							stroke="var(--t-border)"
 						/>
-						<XAxis dataKey="date" hide={true} />
+						<XAxis dataKey="date" hide />
 						<YAxis
 							orientation="right"
 							axisLine={false}
@@ -542,12 +549,15 @@ export function PortfolioChart({
 								fill: "var(--t-text-tertiary)",
 								fontWeight: 500,
 							}}
-							width={isMobile ? 35 : 40}
+							width={isMobile ? 42 : 52}
 							domain={["auto", "auto"]}
 							tickFormatter={(val) =>
 								mode === "PERCENTAGE"
-									? `${val > 0 ? "+" : ""}${val}%`
-									: `${new Intl.NumberFormat("pl-PL", { notation: "compact", compactDisplay: "short" }).format(convertPLN(val))}`
+									? formatPercentageTick(val)
+									: new Intl.NumberFormat("pl-PL", {
+											notation: "compact",
+											compactDisplay: "short",
+										}).format(convertPLN(val))
 							}
 						/>
 						{mode === "PERCENTAGE" && (
@@ -570,8 +580,9 @@ export function PortfolioChart({
 							strokeWidth={2.5}
 							fillOpacity={1}
 							fill="transparent"
-							filter="url(#glowBlue)"
+							filter="url(#glowPrimary)"
 							pointerEvents="none"
+							isAnimationActive={false}
 							activeDot={{
 								r: 6,
 								fill: "var(--theme-primary)",
@@ -584,9 +595,9 @@ export function PortfolioChart({
 									{...props}
 									customProps={{
 										brushEndIndex: safeBrush.end,
-										mode: mode,
-										currencySymbol: currencySymbol,
-										convertPLN: convertPLN,
+										mode,
+										currencySymbol,
+										convertPLN,
 									}}
 								/>
 							)}
@@ -602,6 +613,7 @@ export function PortfolioChart({
 								activeDot={false}
 								opacity={0.6}
 								pointerEvents="none"
+								isAnimationActive={false}
 							/>
 						)}
 						{transactions.length > 0 && (
@@ -625,10 +637,10 @@ export function PortfolioChart({
 					</ComposedChart>
 				</ResponsiveContainer>
 
-				{/* Blocked Modal for Transaction Details */}
+				{/* Modal for transaction event details */}
 				{clickedData && (
 					<div
-						className="absolute inset-0 z-[2000] flex items-center justify-center pointer-events-auto bg-t-bg-base/70 rounded-lg"
+						className="absolute inset-0 z-[2000] flex items-center justify-center pointer-events-auto bg-t-bg-base/75 backdrop-blur-xs rounded-xl"
 						onClick={() => setClickedData(null)}
 					>
 						<div
@@ -640,16 +652,18 @@ export function PortfolioChart({
 									{clickedData.txDetails && clickedData.txDetails.length > 1 ? (
 										<>
 											<button
+												type="button"
 												onClick={() => setTxPage(Math.max(0, txPage - 1))}
 												disabled={txPage === 0}
-												className="hover:text-t-text-primary disabled:opacity-30 p-1.5 bg-t-bg-base rounded-md border border-t-border-subtle transition-colors"
+												className="hover:text-t-text-primary disabled:opacity-30 p-1.5 bg-t-bg-base rounded-md border border-t-border-subtle transition-colors cursor-pointer disabled:cursor-not-allowed"
 											>
 												<ChevronLeft className="w-4 h-4" />
 											</button>
-											<span className="text-xs font-bold w-12 text-center">
+											<span className="text-xs font-bold w-12 text-center tabular-nums">
 												{txPage + 1} / {clickedData.txDetails.length}
 											</span>
 											<button
+												type="button"
 												onClick={() =>
 													setTxPage(
 														Math.min(
@@ -661,7 +675,7 @@ export function PortfolioChart({
 												disabled={
 													txPage === (clickedData.txDetails?.length || 1) - 1
 												}
-												className="hover:text-t-text-primary disabled:opacity-30 p-1.5 bg-t-bg-base rounded-md border border-t-border-subtle transition-colors"
+												className="hover:text-t-text-primary disabled:opacity-30 p-1.5 bg-t-bg-base rounded-md border border-t-border-subtle transition-colors cursor-pointer disabled:cursor-not-allowed"
 											>
 												<ChevronRight className="w-4 h-4" />
 											</button>
@@ -673,8 +687,10 @@ export function PortfolioChart({
 									)}
 								</div>
 								<button
+									type="button"
 									onClick={() => setClickedData(null)}
-									className="text-rose-500 hover:bg-rose-500/10 hover:text-rose-600 font-bold w-7 h-7 flex items-center justify-center rounded-full transition-colors"
+									aria-label="Zamknij szczegóły"
+									className="text-rose-500 hover:bg-rose-500/10 hover:text-rose-600 font-bold w-7 h-7 flex items-center justify-center rounded-full transition-colors cursor-pointer"
 								>
 									<X className="w-4 h-4" />
 								</button>
@@ -699,8 +715,8 @@ export function PortfolioChart({
 										>
 											{clickedData.txDetails[txPage].type === "BUY" ||
 											clickedData.txDetails[txPage].type === "DEPOSIT"
-												? "Wpłata / Kupno"
-												: "Wypłata / Sprzedaż"}
+												? "Kupno / Wpłata"
+												: "Sprzedaż / Wypłata"}
 										</span>
 									</div>
 									<div className="flex justify-between items-center text-sm border-b border-t-border-subtle pb-2">
@@ -720,7 +736,7 @@ export function PortfolioChart({
 									</div>
 									<div className="flex justify-between items-center text-sm">
 										<span className="text-t-text-tertiary text-xs">Kwota</span>
-										<span className="font-mono font-bold text-base">
+										<span className="font-mono font-bold text-base tabular-nums">
 											{formatCurrency(
 												convertPLN(
 													Math.abs(
@@ -739,14 +755,14 @@ export function PortfolioChart({
 			</div>
 
 			{!drawdownReady ? (
-				<div className="w-full shrink-0 border-t border-t-border-subtle px-5 py-2.5 flex items-center justify-between">
+				<div className="w-full shrink-0 px-3 py-2.5 flex items-center justify-between">
 					<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary opacity-50">
 						Drawdown portfela (%)
 					</span>
 				</div>
 			) : !showDrawdown ? (
-				<div className="w-full shrink-0 border-t border-t-border-subtle pt-2 flex flex-col gap-1.5">
-					<div className="flex items-center justify-between gap-2 px-5">
+				<div className="w-full shrink-0 pt-2 flex flex-col gap-1.5">
+					<div className="flex items-center justify-between gap-2 px-3">
 						<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
 							Obsunięcie (Drawdown) ukryte
 						</span>
@@ -761,7 +777,6 @@ export function PortfolioChart({
 						</button>
 					</div>
 
-					{/* Keep timeline brush mounted without rendering drawdown series */}
 					{showBrush && mergedData.length > 1 && (
 						<div className="w-full h-[36px] px-1">
 							<ResponsiveContainer width="100%" height="100%">
@@ -771,7 +786,7 @@ export function PortfolioChart({
 									margin={{
 										top: 4,
 										right: isMobile ? 15 : 20,
-										left: 20,
+										left: 16,
 										bottom: 4,
 									}}
 								>
@@ -783,9 +798,8 @@ export function PortfolioChart({
 					)}
 				</div>
 			) : (
-				<div className="relative flex flex-col w-full h-[190px] sm:h-[210px] shrink-0 pt-2">
-					{/* Inline drawdown header matching TUW reference */}
-					<div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-1">
+				<div className="relative flex flex-col w-full h-[185px] sm:h-[205px] shrink-0 pt-2">
+					<div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-1">
 						<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
 							Drawdown portfela (%)
 						</span>
@@ -827,8 +841,8 @@ export function PortfolioChart({
 								margin={{
 									top: 10,
 									right: isMobile ? 15 : 20,
-									left: 20,
-									bottom: 8,
+									left: 16,
+									bottom: 6,
 								}}
 							>
 								<defs>
@@ -862,10 +876,9 @@ export function PortfolioChart({
 										const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
 											activeRange || "",
 										);
-										if (isShortRange) {
-											return format(date, "d MMM", { locale: pl });
-										}
-										return format(date, "MMM yy", { locale: pl });
+										return format(date, isShortRange ? "d MMM" : "MMM yy", {
+											locale: pl,
+										});
 									}}
 									minTickGap={20}
 									padding={{ left: 10, right: 10 }}
@@ -879,7 +892,7 @@ export function PortfolioChart({
 										fill: "var(--t-text-tertiary)",
 										fontWeight: 600,
 									}}
-									width={isMobile ? 38 : 44}
+									width={isMobile ? 42 : 52}
 									allowDecimals={false}
 									domain={[
 										(dataMin: number) =>
@@ -922,14 +935,13 @@ export function PortfolioChart({
 										strokeWidth: 2,
 									}}
 								/>
-								{/* In Recharts, insideTopRight places the horizontal ReferenceLine label BELOW the line */}
 								<ReferenceLine
 									y={0}
 									stroke="#ef4444"
 									strokeDasharray="4 4"
 									strokeOpacity={0.65}
 									label={{
-										value: "Próg TUW: 0%",
+										value: "Szczyt (ATH): 0%",
 										position: "insideTopRight",
 										offset: 8,
 										fill: "#ef4444",
@@ -952,6 +964,7 @@ interface TooltipPayloadItem {
 	value: number;
 	payload: MergedDataPoint;
 }
+
 interface CustomTooltipProps {
 	active?: boolean;
 	payload?: TooltipPayloadItem[];
@@ -963,145 +976,155 @@ function CustomTooltip({ active, payload, label, mode }: CustomTooltipProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	if (active && payload && payload.length && label) {
-		const dataObj = payload[0].payload;
-		if (mode === "DRAWDOWN") {
-			return (
-				<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-3 shadow-xl">
-					<p className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest mb-1.5">
-						{format(new Date(label), "dd MMM yyyy", { locale: pl })}
-					</p>
+	if (!active || !payload || !payload.length || !label) return null;
+
+	const dataObj = payload[0].payload;
+	if (mode === "DRAWDOWN") {
+		return (
+			<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-3 shadow-xl">
+				<p className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest mb-1.5">
+					{format(new Date(label), "dd MMM yyyy", { locale: pl })}
+				</p>
+				<div className="flex items-center gap-2">
+					<span className="text-xs text-t-text-secondary">
+						Obsunięcie od szczytu:
+					</span>
+					<span className="text-sm font-bold text-rose-500 tabular-nums">
+						{dataObj.drawdown.toFixed(2)}%
+					</span>
+				</div>
+			</div>
+		);
+	}
+
+	const value = payload.find((p) => p.dataKey === "value")?.value || 0;
+	const invested = payload.find((p) => p.dataKey === "invested")?.value || 0;
+	const formatVal = (val: number) =>
+		mode === "PERCENTAGE"
+			? `${val > 0 ? "+" : ""}${val.toFixed(2)}%`
+			: `${formatCurrency(convertPLN(val))} ${currencySymbol}`;
+	const isProfit = mode === "PERCENTAGE" ? value >= 0 : value >= invested;
+	const difference = value - invested;
+	const txs = dataObj.txDetails || [];
+	const totalTxs = txs.length;
+
+	return (
+		<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-4 shadow-xl min-w-[260px] relative overflow-hidden">
+			<div
+				className={cn(
+					"absolute top-0 left-0 right-0 h-0.5 bg-linear-to-r",
+					isProfit
+						? "from-emerald-400 to-emerald-600"
+						: "from-rose-400 to-rose-600",
+				)}
+			/>
+			<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest mb-3 border-b border-t-border pb-1.5">
+				{format(new Date(label), "dd MMMM yyyy", { locale: pl })}
+			</p>
+			<div className="space-y-2.5">
+				<div className="flex justify-between items-center text-xs gap-4">
 					<div className="flex items-center gap-2">
-						<span className="text-xs text-t-text-secondary">
-							Obsunięcie od szczytu:
-						</span>
-						<span className="text-sm font-bold text-rose-500">
-							{dataObj.drawdown.toFixed(2)}%
+						<span
+							className="w-2 h-2 rounded-full animate-pulse shrink-0"
+							style={{ backgroundColor: "var(--theme-primary)" }}
+						/>
+						<span className="text-t-text-secondary">
+							{mode === "PERCENTAGE" ? "Zwrot:" : "Wycena:"}
 						</span>
 					</div>
+					<span
+						className={cn(
+							"font-bold tabular-nums",
+							mode === "PERCENTAGE"
+								? isProfit
+									? "text-emerald-500"
+									: "text-rose-500"
+								: "text-t-text-primary",
+						)}
+					>
+						{formatVal(value)}
+					</span>
 				</div>
-			);
-		}
-		const value = payload.find((p) => p.dataKey === "value")?.value || 0;
-		const invested = payload.find((p) => p.dataKey === "invested")?.value || 0;
-		const formatVal = (val: number) =>
-			mode === "PERCENTAGE"
-				? `${val > 0 ? "+" : ""}${val.toFixed(2)}%`
-				: `${formatCurrency(convertPLN(val))} ${currencySymbol}`;
-		const isProfit = mode === "PERCENTAGE" ? value >= 0 : value >= invested;
-		const difference = value - invested;
-		const txs = dataObj.txDetails || [];
-		const totalTxs = txs.length;
-
-		return (
-			<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-4 shadow-xl min-w-[260px] relative overflow-hidden">
-				<div
-					className={`absolute top-0 left-0 right-0 h-[2px] ${isProfit ? "bg-gradient-to-r from-emerald-400 to-emerald-600" : "bg-gradient-to-r from-rose-400 to-rose-600"}`}
-				/>
-				<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest mb-3 border-b border-t-border pb-1.5">
-					{format(new Date(label), "dd MMMM yyyy", { locale: pl })}
-				</p>
-				<div className="space-y-2.5">
-					<div className="flex justify-between items-center text-xs gap-4">
-						<div className="flex items-center gap-2">
-							<span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse shadow-[0_0_8px_rgba(59,130,246,0.5)]" />
-							<span className="text-t-text-secondary">
-								{mode === "PERCENTAGE" ? "Zwrot:" : "Wycena:"}
+				{mode === "VALUE" && (
+					<>
+						<div className="flex justify-between items-center text-xs gap-4">
+							<div className="flex items-center gap-2">
+								<span className="w-2 h-2 rounded-full bg-t-text-tertiary shrink-0" />
+								<span className="text-t-text-secondary">Zainwestowano:</span>
+							</div>
+							<span className="font-bold text-t-text-primary tabular-nums">
+								{formatVal(invested)}
 							</span>
 						</div>
+						<div className="pt-2 mt-2 border-t border-t-border-subtle flex justify-between items-center">
+							<span className="text-[11px] font-bold text-t-text-tertiary uppercase">
+								Zysk / Strata:
+							</span>
+							<span
+								className={cn(
+									"text-sm font-black tabular-nums",
+									isProfit ? "text-emerald-500" : "text-rose-500",
+								)}
+							>
+								{isProfit ? "+" : ""}
+								{formatVal(difference)}
+							</span>
+						</div>
+					</>
+				)}
+			</div>
+			{totalTxs === 1 && (
+				<div className="mt-3 pt-3 border-t border-t-border-subtle flex flex-col gap-1.5">
+					<span className="text-[9px] font-black text-t-text-tertiary uppercase tracking-widest mb-1">
+						Zdarzenie (Szczegóły)
+					</span>
+					<div className="flex justify-between items-center text-xs">
+						<span className="text-t-text-tertiary">Typ</span>
 						<span
 							className={
-								mode === "PERCENTAGE" && isProfit
-									? "font-bold text-emerald-500"
-									: mode === "PERCENTAGE" && !isProfit
-										? "font-bold text-rose-500"
-										: "font-bold text-t-text-primary"
+								txs[0].type === "BUY" || txs[0].type === "DEPOSIT"
+									? "text-emerald-500 font-bold"
+									: "text-rose-500 font-bold"
 							}
 						>
-							{formatVal(value)}
+							{txs[0].type === "BUY" || txs[0].type === "DEPOSIT"
+								? "Kupno / Wpłata"
+								: "Sprzedaż / Wypłata"}
 						</span>
 					</div>
-					{mode === "VALUE" && (
-						<>
-							<div className="flex justify-between items-center text-xs gap-4">
-								<div className="flex items-center gap-2">
-									<span className="w-2 h-2 rounded-full bg-t-text-tertiary" />
-									<span className="text-t-text-secondary">Zainwestowano:</span>
-								</div>
-								<span className="font-bold text-t-text-primary">
-									{formatVal(invested)}
-								</span>
-							</div>
-							<div className="pt-2 mt-2 border-t border-t-border-subtle flex justify-between items-center">
-								<span className="text-[11px] font-bold text-t-text-tertiary uppercase">
-									Zysk / Strata:
-								</span>
-								<span
-									className={`text-sm font-black tabular-nums ${isProfit ? "text-emerald-500" : "text-rose-500"}`}
-								>
-									{isProfit ? "+" : ""}
-									{formatVal(difference)}
-								</span>
-							</div>
-						</>
-					)}
+					<div className="flex justify-between items-center text-xs">
+						<span className="text-t-text-tertiary">Walor</span>
+						<span
+							className="font-medium truncate max-w-[120px]"
+							title={txs[0].assetName || txs[0].ticker || ""}
+						>
+							{txs[0].assetName || txs[0].ticker || "-"}
+						</span>
+					</div>
+					<div className="flex justify-between items-center text-xs">
+						<span className="text-t-text-tertiary">Kwota</span>
+						<span className="font-mono font-bold text-t-text-primary tabular-nums">
+							{formatCurrency(convertPLN(Math.abs(txs[0].executedValue || 0)))}{" "}
+							{currencySymbol}
+						</span>
+					</div>
 				</div>
-				{totalTxs === 1 && (
-					<div className="mt-3 pt-3 border-t border-t-border-subtle flex flex-col gap-1.5">
-						<span className="text-[9px] font-black text-t-text-tertiary uppercase tracking-widest mb-1">
-							Zdarzenie (Szczegóły)
-						</span>
-						<div className="flex justify-between items-center text-xs">
-							<span className="text-t-text-tertiary">Typ</span>
-							<span
-								className={
-									txs[0].type === "BUY" || txs[0].type === "DEPOSIT"
-										? "text-emerald-500 font-bold"
-										: "text-rose-500 font-bold"
-								}
-							>
-								{txs[0].type === "BUY" || txs[0].type === "DEPOSIT"
-									? "Wpłata / Kupno"
-									: "Wypłata / Sprzedaż"}
-							</span>
-						</div>
-						<div className="flex justify-between items-center text-xs">
-							<span className="text-t-text-tertiary">Walor</span>
-							<span
-								className="font-medium truncate max-w-[120px]"
-								title={txs[0].assetName || txs[0].ticker || ""}
-							>
-								{txs[0].assetName || txs[0].ticker || "-"}
-							</span>
-						</div>
-						<div className="flex justify-between items-center text-xs">
-							<span className="text-t-text-tertiary">Kwota</span>
-							<span className="font-mono font-bold text-t-text-primary">
-								{formatCurrency(
-									convertPLN(Math.abs(txs[0].executedValue || 0)),
-								)}{" "}
-								{currencySymbol}
-							</span>
-						</div>
-					</div>
-				)}
-				{totalTxs > 1 && (
+			)}
+			{totalTxs > 1 && (
+				<>
 					<div className="mt-3 pt-3 border-t border-t-border-subtle flex items-center justify-between mb-2">
 						<span className="text-xs font-bold text-t-text-secondary">
 							Wiele zdarzeń
 						</span>
-						<span className="text-[10px] font-bold bg-t-bg-base border border-t-border px-1.5 py-0.5 rounded">
+						<span className="text-[10px] font-bold bg-t-bg-base border border-t-border px-1.5 py-0.5 rounded tabular-nums">
 							{totalTxs} ×
 						</span>
 					</div>
-				)}
-				{totalTxs > 1 && (
 					<div className="text-center text-[9px] text-t-text-tertiary uppercase tracking-widest bg-t-bg-base/50 py-1.5 rounded font-bold">
 						Kliknij w kółko W na wykresie, aby rozwinąć
 					</div>
-				)}
-			</div>
-		);
-	}
-	return null;
+				</>
+			)}
+		</div>
+	);
 }

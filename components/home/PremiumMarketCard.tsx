@@ -7,7 +7,7 @@ import Image from "next/image";
 import { cn } from "@/lib/utils";
 
 /* =========================================
-   SPARKLINE (monochrome line + subtle fill)
+   SPARKLINE (monochrome line + radar endpoint dot)
    ========================================= */
 function Sparkline({
 	data,
@@ -38,20 +38,21 @@ function Sparkline({
 		.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`)
 		.join(" ");
 	const area = `${line} L${W},${H} L0,${H} Z`;
+	const last = coords[coords.length - 1];
 
 	return (
 		<svg
 			viewBox={`0 0 ${W} ${H}`}
 			preserveAspectRatio="none"
 			className={cn(
-				"w-full h-10 overflow-visible text-t-text-tertiary",
+				"w-full h-10 overflow-visible text-t-text-tertiary group-hover:text-theme-primary transition-colors duration-300",
 				className,
 			)}
 			aria-hidden="true"
 		>
 			<defs>
 				<linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-					<stop offset="0%" stopColor="currentColor" stopOpacity="0.14" />
+					<stop offset="0%" stopColor="currentColor" stopOpacity="0.16" />
 					<stop offset="100%" stopColor="currentColor" stopOpacity="0" />
 				</linearGradient>
 			</defs>
@@ -65,6 +66,8 @@ function Sparkline({
 				strokeLinejoin="round"
 				vectorEffect="non-scaling-stroke"
 			/>
+			{/* Subtle crosshair endpoint echoing HeaderTexture center dot */}
+			<circle cx={last[0]} cy={last[1]} r="2.2" fill="currentColor" />
 		</svg>
 	);
 }
@@ -180,6 +183,7 @@ export function PremiumMarketCard({
 	logo,
 	historyData,
 	variant,
+	isSelected = false,
 }: {
 	name: string;
 	ticker?: string | null;
@@ -191,6 +195,7 @@ export function PremiumMarketCard({
 	logo?: string | null;
 	historyData?: number[];
 	variant?: "index" | "asset";
+	isSelected?: boolean;
 }) {
 	const resolvedVariant =
 		variant ?? (historyData && historyData.length > 1 ? "index" : "asset");
@@ -207,22 +212,40 @@ export function PremiumMarketCard({
 				? "text-loss"
 				: "text-t-text-tertiary";
 
-	const cardBase =
-		"border-t-text-tertiary/50 bg-t-bg-base/80 group-hover:border-t-text-tertiary/50 group-hover:bg-t-bg-panel transition-colors duration-200";
+	const cardState = isSelected
+		? "border-theme-border bg-t-bg-panel shadow-sm"
+		: "border-t-border bg-t-bg-panel hover:border-theme-border/75 hover:bg-t-hover/25";
 
 	const subtitleText = [ticker, sessionLabel].filter(Boolean).join(" • ");
+
+	/* Ambient corner glow shared by both variants */
+	const radarGlow = (
+		<div
+			aria-hidden="true"
+			className={cn(
+				"pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full transition-opacity duration-300",
+				isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-80",
+			)}
+			style={{
+				background:
+					"radial-gradient(circle, color-mix(in oklab, var(--theme-primary) 18%, transparent) 0%, transparent 70%)",
+			}}
+		/>
+	);
 
 	/* ---------- VARIANT: INDEX ---------- */
 	if (resolvedVariant === "index") {
 		return (
 			<div
 				className={cn(
-					"relative flex flex-col gap-3 w-full min-w-0 overflow-hidden rounded-2xl border border-t-border bg-t-bg-panel p-3.5 sm:p-4",
-					cardBase,
+					"relative flex flex-col gap-3 w-full min-w-0 overflow-hidden rounded-2xl border p-3.5 sm:p-4 transition-all duration-200",
+					cardState,
 				)}
 			>
+				{radarGlow}
+
 				{/* Header */}
-				<div className="flex items-center gap-2.5 min-w-0">
+				<div className="relative z-10 flex items-center gap-2.5 min-w-0">
 					<AssetLogo logo={logo} name={name} />
 					<div className="flex flex-col min-w-0 flex-1">
 						<p
@@ -237,11 +260,18 @@ export function PremiumMarketCard({
 							</p>
 						)}
 					</div>
-					<ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-t-text-tertiary opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
+					<ArrowUpRight
+						className={cn(
+							"w-3.5 h-3.5 shrink-0 transition-all duration-200",
+							isSelected
+								? "text-theme-primary opacity-100"
+								: "text-t-text-tertiary opacity-0 group-hover:opacity-100",
+						)}
+					/>
 				</div>
 
 				{/* Change % + Current Quote */}
-				<div className="flex items-baseline justify-between gap-2">
+				<div className="relative z-10 flex items-baseline justify-between gap-2">
 					<p
 						className={cn(
 							"font-mono num text-xl sm:text-2xl font-semibold tracking-tight",
@@ -260,13 +290,13 @@ export function PremiumMarketCard({
 
 				{/* Sparkline with Range Tag */}
 				{historyData && historyData.length > 1 && (
-					<div className="relative -mx-1 mt-auto">
+					<div className="relative z-10 -mx-1 mt-auto">
 						{sparklineRangeLabel && (
 							<span className="pointer-events-none absolute top-0 right-1 z-10 px-1.5 py-0.5 rounded bg-t-bg-panel/90 border border-t-border-subtle text-[8px] font-mono font-semibold uppercase tracking-wider text-t-text-tertiary">
 								{sparklineRangeLabel}
 							</span>
 						)}
-						<div className="opacity-60">
+						<div className={cn(isSelected ? "opacity-95" : "opacity-65")}>
 							<Sparkline data={historyData} />
 						</div>
 					</div>
@@ -281,11 +311,13 @@ export function PremiumMarketCard({
 	return (
 		<div
 			className={cn(
-				"relative flex flex-col gap-2.5 w-full min-w-0 overflow-hidden rounded-xl border border-t-border bg-t-bg-panel p-2.5 sm:p-3",
-				cardBase,
+				"relative flex flex-col gap-2.5 w-full min-w-0 overflow-hidden rounded-xl border p-2.5 sm:p-3 transition-all duration-200",
+				cardState,
 			)}
 		>
-			<div className="flex items-center gap-2 min-w-0">
+			{radarGlow}
+
+			<div className="relative z-10 flex items-center gap-2 min-w-0">
 				<AssetLogo logo={logo} name={name} className="w-7 h-7 p-1.5" />
 				<div className="flex flex-col min-w-0 flex-1">
 					<div className="flex items-center gap-1.5 min-w-0">
@@ -307,10 +339,16 @@ export function PremiumMarketCard({
 						</p>
 					)}
 				</div>
+				{isSelected && (
+					<span
+						className="h-1.5 w-1.5 rounded-full bg-theme-primary shrink-0"
+						aria-hidden="true"
+					/>
+				)}
 			</div>
 
 			{/* Change % + Unit Price */}
-			<div className="flex items-baseline justify-between gap-2">
+			<div className="relative z-10 flex items-baseline justify-between gap-2">
 				<p
 					className={cn(
 						"font-mono num text-sm font-semibold tracking-tight",
@@ -329,18 +367,18 @@ export function PremiumMarketCard({
 
 			{/* Mini-sparkline with Range Tag (or neutral fallback bar) */}
 			{historyData && historyData.length > 1 ? (
-				<div className="relative -mx-1 mt-auto">
+				<div className="relative z-10 -mx-1 mt-auto">
 					{sparklineRangeLabel && (
 						<span className="pointer-events-none absolute -top-0.5 right-1 z-10 px-1 py-0.2 rounded bg-t-bg-panel/90 border border-t-border-subtle text-[8px] font-mono font-semibold uppercase tracking-wider text-t-text-tertiary">
 							{sparklineRangeLabel}
 						</span>
 					)}
-					<div className="opacity-60">
+					<div className={cn(isSelected ? "opacity-95" : "opacity-65")}>
 						<Sparkline data={historyData} className="h-5" />
 					</div>
 				</div>
 			) : (
-				<div className="h-0.5 w-full rounded-full bg-t-border-subtle overflow-hidden">
+				<div className="relative z-10 h-0.5 w-full rounded-full bg-t-border-subtle overflow-hidden">
 					<div
 						className="h-full rounded-full bg-t-text-tertiary/40 transition-all duration-500"
 						style={{ width: `${Math.max(meterWidth, 4)}%` }}

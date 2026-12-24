@@ -7,7 +7,6 @@ interface SectionLayoutProps {
 	titleIcon?: LucideIcon;
 	subtitle: string;
 	description: string;
-	subtitleIcon?: React.ElementType;
 	action?: React.ReactNode;
 	children: React.ReactNode;
 }
@@ -20,9 +19,8 @@ export const SectionLayout = ({
 	action,
 	children,
 }: SectionLayoutProps) => (
-	// 🚀 ZASTOSOWANA KLASA: .section-padding
-	<section className="flex flex-col section-padding w-full ">
-		{/* Prawidłowe podejście Mobile-First: domyślnie kolumna (flex-col), na dużych ekranach (xl:) wiersz */}
+	// Shared section spacing wrapper (.section-padding)
+	<section className="flex flex-col section-padding w-full">
 		<div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 lg:gap-6">
 			<div className="flex-1 min-w-0">
 				<SectionHeader title={title} icon={titleIcon} className="mb-1.5" />
@@ -34,10 +32,29 @@ export const SectionLayout = ({
 			</div>
 
 			{action && (
-				<div className="shrink-0 self-end  sm:w-auto mt-2 xl:mt-0 ">
+				<div className="shrink-0 w-full sm:w-auto sm:self-end mt-1 xl:mt-0">
 					{action}
 				</div>
 			)}
+		</div>
+
+		{/* Radar-inspired axis hairline divider tying sections back to HeaderTexture */}
+		<div className="relative flex items-center mt-4" aria-hidden="true">
+			<span
+				className="h-1.5 w-1.5 rounded-full shrink-0"
+				style={{
+					backgroundColor:
+						"color-mix(in oklab, var(--theme-primary) 65%, white 20%)",
+					opacity: 0.65,
+				}}
+			/>
+			<div
+				className="h-px flex-1"
+				style={{
+					background:
+						"linear-gradient(to right, color-mix(in oklab, var(--theme-primary) 34%, transparent) 0%, var(--t-border-subtle) 28%, transparent 100%)",
+				}}
+			/>
 		</div>
 
 		<div className="w-full content-mt">{children}</div>

@@ -1,19 +1,6 @@
 "use client";
 
-import {
-	Activity,
-	Banknote,
-	Briefcase,
-	ChevronDown,
-	Globe,
-	Layers,
-	LineChart,
-	Loader2,
-	Plus,
-	RefreshCw,
-	Settings,
-	WalletCards,
-} from "lucide-react";
+import { Banknote, Globe, LineChart, Loader2, WalletCards } from "lucide-react";
 import { GLOBAL_INDICES, inferCurrencyFromTicker } from "@/lib/market-symbols";
 import {
 	MarketRadarItem,
@@ -22,24 +9,19 @@ import {
 import { SimulatedSnapshot, useDashboardData } from "./ui/useDashboardData";
 import { cn, getStockLogo } from "@/lib/utils";
 import { differenceInMinutes, format } from "date-fns";
-import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { useEffect, useMemo, useState } from "react";
 
 import { AbsoluteDailyPnLChart } from "./dashboard/AbsoluteDailyPnLChart";
 import AccordionInfo from "./shared/AccordionInfo";
 import { DashboardHelpAndPlans } from "./dashboard/DashboardHelpAndPlans";
 import { GlobalDashboardHeader } from "./dashboard/GlobalDashboardHeader";
-import Link from "next/link";
-import { MarketDetailChart } from "./dashboard/MarketDetailChart";
-// import { MarketDetailChart } from "./dashboard/MarketDetailChart";
 import { PortfolioBenchmarkChart } from "./dashboard/PortfolioBenchmarkChart";
 import { PortfolioChart } from "./dashboard/PortfolioChart";
 import { PortfolioWithAssets } from "@/lib/types";
 import { PortfoliosComparisonChart } from "./dashboard/PortfoliosComparisonChart";
-import { PremiumMarketCard } from "./home/PremiumMarketCard";
-import { SafeActionButton } from "./ui/SafeActionButton";
 import { SectionLayout } from "./shared/SectionLayout";
 import { StrategyAllocationSection } from "./dashboard/StrategyAllocationSection";
+import { getCurrencySymbol } from "@/lib/utils/format-currency";
 import { pl } from "date-fns/locale";
 import { refreshAllUserPortfolios } from "@/lib/actions/refresh-prices";
 import { toast } from "sonner";
@@ -121,8 +103,6 @@ export function UserDashboard(props: UserDashboardProps) {
 	const [itemsPerPage, setItemsPerPage] = useState(3);
 	const [isRefreshing, setIsRefreshing] = useState(false);
 	const isPremium = props.role === "ADMIN" || props.role === "SUBSCRIBER";
-	const [visibleAssetsCount, setVisibleAssetsCount] = useState(6);
-	const [selectedMarketId, setSelectedMarketId] = useState<string | null>(null);
 
 	// Taby analityczne
 	const [activeChartTab, setActiveChartTab] = useState<
@@ -190,8 +170,6 @@ export function UserDashboard(props: UserDashboardProps) {
 	);
 	const radarBest = radarSorted[0];
 	const radarWorst = radarSorted[radarSorted.length - 1];
-	const formatRadarChange = (value: number) =>
-		`${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
 
 	const handleGlobalRefresh = async () => {
 		setIsRefreshing(true);
@@ -362,6 +340,34 @@ export function UserDashboard(props: UserDashboardProps) {
 				})
 			: [];
 
+	const kpiMetrics = [
+		{
+			label: "Stopa TWR (Całość)",
+			value: performanceMetrics.twrTotal,
+			className: "",
+		},
+		{
+			label: "Stopa MWR (XIRR)",
+			value: performanceMetrics.mwrXirr,
+			className: "",
+		},
+		{
+			label: "Ostatnie 30 dni",
+			value: performanceMetrics.return30d,
+			className: "",
+		},
+		{
+			label: "Ostatnie 12 miesięcy",
+			value: performanceMetrics.return12m,
+			className: "",
+		},
+		{
+			label: "Śr. roczna (CAGR)",
+			value: performanceMetrics.cagr,
+			className: "col-span-2 sm:col-span-1",
+		},
+	];
+
 	return (
 		<div className="space-y-8 pb-12">
 			<GlobalDashboardHeader
@@ -383,8 +389,9 @@ export function UserDashboard(props: UserDashboardProps) {
 				selectedIds={selectedIds}
 			/>
 			{/* =========================================
-                 MARKET RADAR (MONOCHROME / INSTITUTIONAL)
-            ========================================= */}
+          MARKET RADAR (MONOCHROME / INSTITUTIONAL)
+      ========================================= */}
+
 			<MarketRadarSection
 				indices={radarIndices}
 				assets={radarAssets}
@@ -402,256 +409,227 @@ export function UserDashboard(props: UserDashboardProps) {
 				onRefresh={handleGlobalRefresh}
 			/>
 			{/* =========================================
-				CENTRUM ANALIZY (TAB VIEW)      
-			========================================= */}
-			<div className="relative space-y-8">
+	CENTRUM ANALIZY (TAB VIEW)
+========================================= */}
+
+			<div className="relative space-y-6">
 				<SectionLayout
 					title="Centrum Analizy"
 					titleIcon={LineChart}
 					subtitle="Szczegółowe dane o Twoich inwestycjach"
-					description="Przełączaj się między modułami analitycznymi za pomocą poniższych ikon, aby zbadać różne aspekty swojego portfela."
+					description="Przełączaj się między modułami analitycznymi, aby zbadać wartość kapitału, dzienny wynik, porównanie strategii i benchmark."
 				>
-					{/* NAWIGACJA Z IKONAMI POŁĄCZONYMI LINIĄ */}
-					<div className="relative w-full max-w-3xl mx-auto my-8 md:my-10 px-4 sm:px-12">
-						<div className="absolute top-[24px] left-[10%] right-[10%] h-[2px] bg-t-border-subtle z-0" />
-						<div className="relative z-10 flex justify-between items-start">
+					<div className="space-y-4">
+						<div
+							role="tablist"
+							aria-label="Moduły analityczne portfela"
+							className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-t-bg-base/70 border border-t-border"
+						>
 							{CHART_TABS.map((tab) => {
 								const isActive = activeChartTab === tab.id;
+
 								return (
 									<button
 										key={tab.id}
+										type="button"
+										role="tab"
+										aria-selected={isActive}
+										aria-controls={`panel-${tab.id}`}
 										onClick={() => setActiveChartTab(tab.id)}
-										className="group flex flex-col items-center gap-3 w-1/4 outline-none"
+										className={cn(
+											"group flex items-center justify-center sm:justify-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-all duration-200 outline-none cursor-pointer border",
+											isActive
+												? "bg-theme-soft border-theme-border text-theme-primary shadow-xs"
+												: "border-transparent text-t-text-tertiary hover:text-t-text-primary hover:bg-t-hover",
+										)}
 									>
-										<div
+										<span
 											className={cn(
-												"w-12 h-12 rounded-full flex items-center justify-center border-2 transition-all duration-300",
+												"w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-colors",
 												isActive
-													? "bg-blue-500 border-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.4)]"
-													: "bg-t-bg-panel border-t-border text-t-text-tertiary group-hover:border-blue-500/50 group-hover:text-blue-400",
+													? "bg-t-bg-panel/80 border-theme-border text-theme-primary"
+													: "bg-t-bg-panel/50 border-t-border-subtle text-t-text-tertiary group-hover:text-t-text-primary",
 											)}
 										>
-											<tab.icon className="w-5 h-5" />
-										</div>
-										<div className="flex flex-col items-center text-center">
-											<span
-												className={cn(
-													"text-[11px] sm:text-xs font-bold transition-colors uppercase tracking-wider",
-													isActive
-														? "text-t-text-primary"
-														: "text-t-text-tertiary group-hover:text-t-text-secondary",
-												)}
-											>
-												{tab.label}
-											</span>
-										</div>
+											<tab.icon className="w-4 h-4" />
+										</span>
+
+										<span
+											className={cn(
+												"text-[11px] sm:text-xs font-bold uppercase tracking-wider truncate transition-colors",
+												isActive
+													? "text-theme-primary"
+													: "text-t-text-secondary group-hover:text-t-text-primary",
+											)}
+										>
+											{tab.label}
+										</span>
 									</button>
 								);
 							})}
 						</div>
-					</div>
+						{/* Shared KPI strip visible across all analytical tabs */}
+						<div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+							{kpiMetrics.map((metric) => {
+								const hasValue =
+									metric.value !== null && metric.value !== undefined;
+								const isPositive = (metric.value ?? 0) >= 0;
 
-					{/* KONTENER NA AKTYWNY WYKRES */}
-					<div className="mt-8 transition-all duration-300 animate-in fade-in zoom-in-95">
-						{activeChartTab === "PORTFOLIO" && (
-							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
-								<div className="relative h-[680px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
-									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
-									{chartLoader}
-									<PortfolioChart
-										data={portfolioChartData}
-										transactions={filteredTransactions}
-										mode={chartMode}
-										setMode={setChartMode}
-										dataMode="REAL"
-										activeRange={activeRange}
-										onRangeChange={handleRangeChange}
-										showBrush={true}
-										titleInside="Analiza Wartości Kapitału"
-										subtitleInside={chartSubtitle}
-										portfolios={props.portfolios}
-										onPortfolioToggle={togglePortfolio}
-										activeIds={selectedIds}
-										isRangeDisabled={isRangeDisabled}
-									/>
-								</div>
-								{/* 🚀 BANER INFORMACYJNY - PORTFOLIO */}
-								{/* ROZWIJANY BANER INFORMACYJNY */}
-								<AccordionInfo
-									des={
-										"Wykres prezentuje historyczną wartość kapitału dla wybranych	portfeli. <strong>W trybie wyceny (PLN/EUR/USD)</strong> widoczne są dwie główne linie: zsumowana, całkowita wartość aktywów (gruba,falista) oraz wkład własny (przerywana), a odstęp między nimi to wygenerowany wynik. Zdarzenia inwestycyjne (np. wpłaty i wypłaty) nanoszone są punktowo, by pomóc Ci powiązać nagłe skoki portfela z	Twoją faktyczną aktywnością na koncie."
-									}
-								/>
-							</div>
-						)}
+								return (
+									<div
+										key={metric.label}
+										className={cn(
+											"bg-t-bg-panel border border-t-border rounded-xl px-3.5 py-3 flex flex-col justify-between",
+											metric.className,
+										)}
+									>
+										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+											{metric.label}
+										</p>
+										<p
+											className={cn(
+												"text-base font-black tabular-nums mt-1",
+												!hasValue
+													? "text-t-text-tertiary"
+													: isPositive
+														? "text-emerald-500"
+														: "text-rose-500",
+											)}
+										>
+											{hasValue
+												? `${isPositive ? "+" : ""}${metric.value!.toFixed(2)}%`
+												: "—"}
+										</p>
+									</div>
+								);
+							})}
+						</div>
+						{/* Active chart panel */}
+						<div
+							key={activeChartTab}
+							id={`panel-${activeChartTab}`}
+							role="tabpanel"
+							className="flex flex-col gap-3 animate-in fade-in duration-200 w-full"
+						>
+							{activeChartTab === "PORTFOLIO" && (
+								<>
+									<div className="relative h-[640px] sm:h-[660px] w-full flex flex-col">
+										{chartLoader}
+										<PortfolioChart
+											data={portfolioChartData}
+											transactions={filteredTransactions}
+											mode={chartMode}
+											setMode={setChartMode}
+											dataMode="REAL"
+											activeRange={activeRange}
+											onRangeChange={handleRangeChange}
+											showBrush={true}
+											titleInside="Analiza Wartości Kapitału"
+											subtitleInside={chartSubtitle}
+											portfolios={props.portfolios}
+											onPortfolioToggle={togglePortfolio}
+											activeIds={selectedIds}
+											isRangeDisabled={isRangeDisabled}
+										/>
+									</div>
+									<AccordionInfo>
+										Wykres prezentuje historyczną wartość kapitału dla wybranych
+										portfeli. <strong>W trybie wyceny (PLN/EUR/USD)</strong>{" "}
+										widoczne są dwie główne linie: całkowita wartość aktywów
+										(ciągła) oraz wkład własny (przerywana), a odstęp między
+										nimi to wygenerowany wynik. Zdarzenia inwestycyjne
+										(kupno/wpłaty i sprzedaż/wypłaty) nanoszone są punktowo, by
+										powiązać skoki portfela z Twoją aktywnością na koncie.
+									</AccordionInfo>
+								</>
+							)}
 
-						{activeChartTab === "DAILY_PNL" && (
-							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
-								<div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5">
-										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
-											Stopa TWR (Całość)
-										</p>
-										<p
-											className={cn(
-												"text-base font-black tabular-nums mt-1",
-												performanceMetrics.twrTotal >= 0
-													? "text-emerald-500"
-													: "text-rose-500",
-											)}
-										>
-											{performanceMetrics.twrTotal >= 0 ? "+" : ""}
-											{performanceMetrics.twrTotal.toFixed(2)}%
-										</p>
+							{activeChartTab === "DAILY_PNL" && (
+								<>
+									<div className="relative h-[560px] sm:h-[600px] w-full flex flex-col">
+										{chartLoader}
+										<AbsoluteDailyPnLChart
+											data={absoluteChartData}
+											portfolios={props.portfolios}
+											activeIds={selectedIds}
+											onPortfolioToggle={togglePortfolio}
+											activeRange={activeRange}
+											onRangeChange={handleRangeChange}
+											dataMode="REAL"
+											isRangeDisabled={isRangeDisabled}
+										/>
 									</div>
-									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5">
-										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
-											Stopa MWR (XIRR)
-										</p>
-										<p
-											className={cn(
-												"text-base font-black tabular-nums mt-1",
-												(performanceMetrics.mwrXirr ?? 0) >= 0
-													? "text-emerald-500"
-													: "text-rose-500",
-											)}
-										>
-											{performanceMetrics.mwrXirr !== null
-												? `${performanceMetrics.mwrXirr >= 0 ? "+" : ""}${performanceMetrics.mwrXirr.toFixed(2)}%`
-												: "—"}
-										</p>
-									</div>
-									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5">
-										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
-											Ostatnie 30 dni
-										</p>
-										<p
-											className={cn(
-												"text-base font-black tabular-nums mt-1",
-												(performanceMetrics.return30d ?? 0) >= 0
-													? "text-emerald-500"
-													: "text-rose-500",
-											)}
-										>
-											{performanceMetrics.return30d !== null
-												? `${performanceMetrics.return30d >= 0 ? "+" : ""}${performanceMetrics.return30d.toFixed(2)}%`
-												: "—"}
-										</p>
-									</div>
-									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5">
-										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
-											Ostatnie 12 miesięcy
-										</p>
-										<p
-											className={cn(
-												"text-base font-black tabular-nums mt-1",
-												(performanceMetrics.return12m ?? 0) >= 0
-													? "text-emerald-500"
-													: "text-rose-500",
-											)}
-										>
-											{performanceMetrics.return12m !== null
-												? `${performanceMetrics.return12m >= 0 ? "+" : ""}${performanceMetrics.return12m.toFixed(2)}%`
-												: "—"}
-										</p>
-									</div>
-									<div className="bg-t-bg-panel border border-t-border rounded-xl p-3.5 col-span-2 sm:col-span-1">
-										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
-											Śr. roczna (CAGR)
-										</p>
-										<p
-											className={cn(
-												"text-base font-black tabular-nums mt-1",
-												(performanceMetrics.cagr ?? 0) >= 0
-													? "text-emerald-500"
-													: "text-rose-500",
-											)}
-										>
-											{performanceMetrics.cagr !== null
-												? `${performanceMetrics.cagr >= 0 ? "+" : ""}${performanceMetrics.cagr.toFixed(2)}%`
-												: "—"}
-										</p>
-									</div>
-								</div>
-								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
-									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
-									{chartLoader}
-									<AbsoluteDailyPnLChart
-										data={absoluteChartData}
-										// portfolios={activeTestPortfolios} // FOR TEST ONLY
-										portfolios={props.portfolios} //activeTestPortfolios (lub SEED_PORTFOLIOS)
-										activeIds={selectedIds}
-										onPortfolioToggle={togglePortfolio}
-										activeRange={activeRange}
-										onRangeChange={handleRangeChange}
-										dataMode="REAL"
-										isRangeDisabled={isRangeDisabled}
-									/>
-								</div>
-								{/* 🚀 BANER INFORMACYJNY - DAILY PNL */}
-								<AccordionInfo
-									des={
-										"Przedstawia on bezwzględną, codzienną zmianę wartości Twoich portfeli ujętą jako słupek wygenerowanego zysku (na	zielono) lub straty (na czerwono) dla konkretnego dnia na rynku. Linia kropek reprezentuje strumień wpłat (Net Cash	Flow) oddzielony od wyniku wygenerowanego bezpośrednio ze	wzrostów na giełdzie, abyś dokładnie widział, jak	wypracowany zysk ma się do kapitału, który zasila konto."
-									}
-								/>
-							</div>
-						)}
-						{activeChartTab === "COMPARISON" && (
-							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
-								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
-									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
-									{chartLoader}
-									<PortfoliosComparisonChart
-										key={`compare-${chartMode}`}
-										data={portfoliosComparisonData}
-										portfolios={props.portfolios}
-										activeIds={selectedIds}
-										chartMode={chartMode}
-										setChartMode={setChartMode}
-										dataMode="REAL"
-										activeRange={activeRange}
-										onRangeChange={handleRangeChange}
-										titleInside="Zbiorczy wykres portfeli"
-										subtitleInside={chartSubtitle}
-									/>
-								</div>{" "}
-								{/* 🚀 BANER INFORMACYJNY - COMPARISON */}
-								<AccordionInfo
-									des={
-										"	To arena walki wszystkich Twoich strategii inwestycyjnych. Śledzi zachowanie każdego subportfela niezależnie na	jednej wspólnej osi, odcinając sumaryczną wartość inwestycji. Wykorzystaj ten tryb z przyciskiem procentowym(%), by łatwo sprawdzić i porównać stopy zwrotu każdego	koszyka i zobaczyć, która strategia aktualnie wygrywa z	pozostałymi w ujęciu procentowym."
-									}
-								/>
-							</div>
-						)}
+									<AccordionInfo>
+										Przedstawia bezwzględną, codzienną zmianę wartości portfeli
+										jako słupek wygenerowanego zysku (na zielono) lub straty (na
+										czerwono) dla konkretnego dnia. Linia z kropkami to strumień
+										wpłat i wypłat (<strong>Net Cash Flow</strong>), oddzielony
+										od wyniku wygenerowanego przez rynek.
+									</AccordionInfo>
+								</>
+							)}
 
-						{activeChartTab === "BENCHMARK" && (
-							<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
-								<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
-									{/* Render loader as a sibling overlay anchored to the relative wrapper */}
-									{chartLoader}
-									<PortfolioBenchmarkChart
-										data={benchmarkChartData}
-										portfolios={props.portfolios}
-										activeIds={selectedIds}
-										chartMode={chartMode}
-										setChartMode={setChartMode}
-										userIndices={props.userIndices || []}
-										activeRange={activeRange}
-										onRangeChange={handleRangeChange}
-										subtitleInside={chartSubtitle}
-										sumPortfolioIds={effectiveBenchmarkSumIds}
-										isCustomSum={benchmarkSumIds !== null}
-										onSumPortfolioIdsChange={setBenchmarkSumIds}
-									/>
-								</div>
-								{/* Info banner matching PME benchmark logic */}
-								<AccordionInfo
-									des={
-										"Wykres porównuje wybraną sumę portfeli z wybranymi indeksami rynkowymi (np. S&P 500, Bitcoin). W trybie kwotowym (PLN) stosowana jest <strong>symulacja PME</strong>: indeksy startują z tej samej wyceny początkowej co Twój portfel, a każda kolejna wpłata i wypłata kupuje lub sprzedaje wirtualne jednostki indeksu po bieżącej cenie. W trybie <strong>%</strong> obie serie pokazują czystą stopę zwrotu w wybranym oknie czasowym, niezależną od wpłat. Możesz dowolnie zmieniać skład linii „Suma Portfeli” przyciskiem suwaków obok jej etykiety."
-									}
-								/>
-							</div>
-						)}
+							{activeChartTab === "COMPARISON" && (
+								<>
+									<div className="relative h-[560px] sm:h-[600px] w-full flex flex-col">
+										{chartLoader}
+										<PortfoliosComparisonChart
+											data={portfoliosComparisonData}
+											portfolios={props.portfolios}
+											activeIds={selectedIds}
+											chartMode={chartMode}
+											setChartMode={setChartMode}
+											dataMode="REAL"
+											activeRange={activeRange}
+											onRangeChange={handleRangeChange}
+											isRangeDisabled={isRangeDisabled}
+											titleInside="Zbiorczy wykres portfeli"
+											subtitleInside={chartSubtitle}
+										/>
+									</div>
+									<AccordionInfo>
+										Śledzi zachowanie każdego subportfela niezależnie na jednej
+										wspólnej osi. Przełącz na tryb <strong>%</strong>, aby
+										porównać stopy zwrotu poszczególnych koszyków niezależnie od
+										ich wielkości.
+									</AccordionInfo>
+								</>
+							)}
+
+							{activeChartTab === "BENCHMARK" && (
+								<>
+									<div className="relative h-[560px] sm:h-[600px] w-full flex flex-col">
+										{chartLoader}
+										<PortfolioBenchmarkChart
+											data={benchmarkChartData}
+											portfolios={props.portfolios}
+											activeIds={selectedIds}
+											chartMode={chartMode}
+											setChartMode={setChartMode}
+											userIndices={props.userIndices || []}
+											activeRange={activeRange}
+											onRangeChange={handleRangeChange}
+											isRangeDisabled={isRangeDisabled}
+											subtitleInside={chartSubtitle}
+											sumPortfolioIds={effectiveBenchmarkSumIds}
+											isCustomSum={benchmarkSumIds !== null}
+											onSumPortfolioIdsChange={setBenchmarkSumIds}
+										/>
+									</div>
+									<AccordionInfo>
+										Wykres porównuje wybraną sumę portfeli z wybranymi indeksami
+										rynkowymi (np. S&amp;P 500, Bitcoin). W trybie kwotowym
+										stosowana jest <strong>symulacja PME</strong>: indeksy
+										startują z tej samej wyceny początkowej co portfel, a każda
+										wpłata i wypłata kupuje lub sprzedaje wirtualne jednostki
+										indeksu. W trybie <strong>%</strong> obie serie pokazują
+										czystą stopę zwrotu w wybranym oknie czasowym. Skład linii
+										„Suma Portfeli” zmienisz przyciskiem suwaków obok jej
+										etykiety.
+									</AccordionInfo>
+								</>
+							)}
+						</div>
 					</div>
 				</SectionLayout>
 			</div>

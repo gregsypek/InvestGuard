@@ -918,7 +918,7 @@ function BenchmarkTooltip({
 								</div>
 							</div>
 							<div className="text-right shrink-0">
-								<p
+								<span
 									className={cn(
 										"text-sm font-bold tabular-nums whitespace-nowrap",
 										chartMode === "VALUE"
@@ -931,7 +931,7 @@ function BenchmarkTooltip({
 									{chartMode === "PERCENTAGE"
 										? `${isPositive ? "+" : ""}${Number(entry.value).toFixed(2)}%`
 										: `${formatCurrency(convertPLN(entry.value))} ${currencySymbol}`}
-								</p>
+								</span>
 								{diffFromTotal !== null && (
 									<p className="text-[9px] font-medium tabular-nums text-t-text-tertiary whitespace-nowrap">
 										vs portfel: {diffFromTotal >= 0 ? "+" : ""}

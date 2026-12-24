@@ -193,7 +193,13 @@ export function AbsoluteDailyPnLChart({
 					</div>
 				)}
 				<div className="flex items-center gap-1.5">
-					<span className="w-2.5 h-2.5 rounded-full bg-linear-to-br from-blue-400 to-blue-600 shadow-[0_0_8px_rgba(59,130,246,0.6)] shrink-0" />
+					<span
+						className="w-2.5 h-2.5 rounded-full shrink-0"
+						style={{
+							backgroundColor: "var(--theme-primary)",
+							boxShadow: "0 0 8px var(--theme-soft)",
+						}}
+					/>
 					<span className="text-[9px] sm:text-[10px] uppercase font-bold tracking-widest text-t-text-secondary">
 						Transfery
 					</span>
@@ -322,9 +328,15 @@ export function AbsoluteDailyPnLChart({
 							fontWeight: 500,
 						}}
 						tickMargin={12}
-						tickFormatter={(val) =>
-							format(new Date(val), "dd MMM", { locale: pl })
-						}
+						tickFormatter={(val) => {
+							const date = new Date(val);
+							const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
+								activeRange || "",
+							);
+							return format(date, isShortRange ? "dd MMM" : "MMM yy", {
+								locale: pl,
+							});
+						}}
 						minTickGap={25}
 					/>
 
@@ -562,7 +574,7 @@ function AbsolutePnLTooltip({ active, payload, label }: CustomTooltipProps) {
 						{format(date, "dd MMMM yyyy", { locale: pl })}
 					</p>
 					{isLive && (
-						<span className="bg-blue-500/10 text-blue-500 border border-blue-500/20 px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider animate-pulse">
+						<span className="bg-theme-soft text-theme-primary border-theme-border border  px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider animate-pulse">
 							Na żywo
 						</span>
 					)}

@@ -174,7 +174,7 @@ export function ChartCardLayout({
 				<div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 opacity-[0.06] dark:opacity-[0.08]">
 					<div className="flex items-center gap-2 grayscale select-none">
 						<Image
-							src="/logo-static.svg"
+							src="/logo.svg"
 							alt=""
 							width={48}
 							height={48}
@@ -182,7 +182,7 @@ export function ChartCardLayout({
 							className="block dark:hidden object-contain w-10 h-10 sm:w-12 sm:h-12"
 						/>
 						<Image
-							src="/logo-light-static.svg"
+							src="/logo-light.svg"
 							alt=""
 							width={48}
 							height={48}

@@ -95,13 +95,18 @@ function formatMarketPrice(price: number, currency?: string | null): string {
 }
 
 function formatAssetName(rawName: string, isIndex: boolean) {
-	const baseName = String(rawName || "");
+	const baseName = String(rawName || "").trim();
 	if (isIndex) {
 		return { cleanName: baseName, isETF: false };
 	}
 
 	let cleanName = baseName;
-	const isETF = cleanName.includes("ETF") || cleanName.includes("UCITS");
+	const isETF =
+		cleanName.includes("ETF") ||
+		cleanName.includes("UCITS") ||
+		/\bportfelowy\s+(?:fundusz\s+inwestycyjny\s+zamkni[eę]ty|fiz)\b/i.test(
+			cleanName,
+		);
 	const providers = [
 		"iShares",
 		"Vanguard",
@@ -119,6 +124,9 @@ function formatAssetName(rawName: string, isIndex: boolean) {
 	}
 
 	cleanName = cleanName
+		.replace(/\bPortfelowy\s+Fundusz\s+Inwestycyjny\s+Zamkni[eę]ty\b/gi, "")
+		.replace(/\bPortfelowy\s+FIZ\b/gi, "")
+		.replace(/\bFundusz\s+Inwestycyjny\s+(?:Zamkni[eę]ty|Otwarty)\b/gi, "")
 		.replace(/UCITS/g, "")
 		.replace(/ETF/g, "")
 		.replace(/USD/g, "")
@@ -128,6 +136,7 @@ function formatAssetName(rawName: string, isIndex: boolean) {
 		.replace(/\(Dist\)/gi, "")
 		.replace(/\(PLN Hedged\)/gi, "")
 		.replace(/\s+/g, " ")
+		.replace(/[\s,–-]+$/g, "")
 		.trim();
 
 	return { cleanName: cleanName || baseName, isETF };
@@ -220,22 +229,22 @@ function MarketRadarTable({
 }) {
 	return (
 		<div className="w-full overflow-x-auto no-scrollbar rounded-2xl border border-t-border bg-t-bg-panel animate-in fade-in duration-300">
-			<Table className="min-w-[460px] sm:min-w-[600px]">
+			<Table className="w-full sm:min-w-[600px]">
 				<TableHeader>
 					<TableRow className="border-b border-t-border-subtle hover:bg-transparent">
-						<TableHead className="sticky left-0 z-20 rounded-tl-2xl bg-t-bg-sticky min-w-[185px] text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary py-3.5 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.1)] dark:shadow-[4px_0_12px_-4px_rgba(0,0,0,0.5)] border-none">
+						<TableHead className="sticky left-0 z-20 rounded-tl-2xl bg-t-bg-sticky px-2.5 sm:px-4 sm:min-w-[220px] text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary py-3.5 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.1)] dark:shadow-[4px_0_12px_-4px_rgba(0,0,0,0.5)] border-none">
 							{variant === "index" ? "Indeks" : "Walor"}
 						</TableHead>
 						<TableHead className="hidden sm:table-cell w-28 text-center text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary border-none">
 							Trend
 						</TableHead>
-						<TableHead className="text-right text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary border-none">
+						<TableHead className="px-2 sm:px-4 text-right text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary border-none whitespace-nowrap">
 							Kurs
 						</TableHead>
-						<TableHead className="text-right text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary border-none pr-2">
+						<TableHead className="px-2 pr-3 sm:px-4 sm:pr-2 text-right text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary border-none whitespace-nowrap">
 							Zmiana
 						</TableHead>
-						<TableHead className="w-9 border-none px-0" />
+						<TableHead className="hidden sm:table-cell w-9 border-none px-0" />
 					</TableRow>
 				</TableHeader>
 				<TableBody>
@@ -272,17 +281,18 @@ function MarketRadarTable({
 								{/* Sticky Asset / Index Name Cell */}
 								<TableCell
 									className={cn(
-										"sticky left-0 z-10 py-3 bg-t-bg-sticky shadow-[4px_0_12px_-4px_rgba(0,0,0,0.1)] dark:shadow-[4px_0_12px_-4px_rgba(0,0,0,0.5)] border-none transition-colors",
+										"sticky left-0 z-10 px-2.5 sm:px-4 py-3 bg-t-bg-sticky shadow-[4px_0_12px_-4px_rgba(0,0,0,0.1)] dark:shadow-[4px_0_12px_-4px_rgba(0,0,0,0.5)] border-none transition-colors",
 										isSelected
 											? "bg-t-bg-sticky-hover"
 											: "group-hover:bg-t-bg-sticky-hover",
 										isLast && "rounded-bl-2xl",
 									)}
 								>
-									<div className="flex items-center gap-2.5 pl-1 min-w-0">
+									{/* Jawny max-w na kontenerze blokuje rozpychanie kolumny sticky */}
+									<div className="flex items-center gap-2 sm:gap-2.5 pl-0.5 sm:pl-1 max-w-[152px] sm:max-w-[250px] lg:max-w-[330px] min-w-0 overflow-hidden">
 										<div
 											className={cn(
-												"shrink-0 w-7 h-7 rounded-full bg-t-bg-base border flex items-center justify-center overflow-hidden p-1.5 transition-colors",
+												"shrink-0 w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-t-bg-base border flex items-center justify-center overflow-hidden p-1 sm:p-1.5 transition-colors",
 												isSelected ? "border-theme-border" : "border-t-border",
 											)}
 										>
@@ -300,7 +310,7 @@ function MarketRadarTable({
 												</span>
 											)}
 										</div>
-										<div className="min-w-0">
+										<div className="min-w-0 flex-1">
 											<div className="flex items-center gap-1.5 min-w-0">
 												{isSelected && (
 													<span
@@ -310,17 +320,17 @@ function MarketRadarTable({
 												)}
 												<span
 													className={cn(
-														"font-bold text-xs md:text-sm truncate transition-colors",
+														"block font-bold text-xs md:text-sm truncate transition-colors",
 														isSelected
 															? "text-theme-primary"
 															: "text-t-text-primary group-hover:text-theme-primary",
 													)}
-													title={cleanName}
+													title={item.name}
 												>
 													{cleanName}
 												</span>
 												{isETF && (
-													<span className="shrink-0 px-1 rounded bg-t-bg-base border border-t-border-subtle text-[7px] font-bold uppercase text-t-text-tertiary tracking-widest">
+													<span className="hidden sm:inline-flex shrink-0 px-1 rounded bg-t-bg-base border border-t-border-subtle text-[7px] font-bold uppercase text-t-text-tertiary tracking-widest">
 														ETF
 													</span>
 												)}
@@ -351,7 +361,7 @@ function MarketRadarTable({
 								</TableCell>
 
 								{/* Price Cell */}
-								<TableCell className="text-right font-mono num border-none">
+								<TableCell className="px-2 sm:px-4 text-right font-mono num border-none whitespace-nowrap">
 									{item.price != null && item.price > 0 ? (
 										<span className="text-xs md:text-sm font-bold text-t-text-primary whitespace-nowrap">
 											{formatMarketPrice(item.price, item.currency)}
@@ -362,10 +372,10 @@ function MarketRadarTable({
 								</TableCell>
 
 								{/* Daily Change Cell */}
-								<TableCell className="text-right border-none pr-2">
+								<TableCell className="px-2 pr-3 sm:px-4 sm:pr-2 text-right border-none whitespace-nowrap">
 									<span
 										className={cn(
-											"inline-flex items-center justify-end px-2 py-0.5 rounded-sm font-mono num text-xs font-bold whitespace-nowrap",
+											"inline-flex items-center justify-end px-1.5 sm:px-2 py-0.5 rounded-sm font-mono num text-xs font-bold whitespace-nowrap",
 											item.change > 0
 												? "bg-emerald-500/10 text-gain"
 												: item.change < 0
@@ -378,7 +388,7 @@ function MarketRadarTable({
 								</TableCell>
 
 								{/* Expand Chart Indicator */}
-								<TableCell className="border-none px-1 pr-3 text-right">
+								<TableCell className="hidden sm:table-cell border-none px-1 pr-3 text-right">
 									<ArrowUpRight
 										className={cn(
 											"w-3.5 h-3.5 inline-block transition-all duration-200",
@@ -541,7 +551,10 @@ export function MarketRadarSection({
 							</span>
 							<div className="flex items-baseline justify-between gap-2 min-w-0">
 								<span className="text-sm font-semibold text-t-text-primary truncate">
-									{summary.best?.ticker ?? summary.best?.name ?? "—"}
+									{summary.best?.ticker ??
+										(summary.best?.name
+											? formatAssetName(summary.best.name, false).cleanName
+											: "—")}
 								</span>
 								<span className="font-mono num text-xs font-semibold text-gain shrink-0">
 									{formatPercentChange(summary.best?.dailyChange ?? 0)}
@@ -555,7 +568,10 @@ export function MarketRadarSection({
 							</span>
 							<div className="flex items-baseline justify-between gap-2 min-w-0">
 								<span className="text-sm font-semibold text-t-text-primary truncate">
-									{summary.worst?.ticker ?? summary.worst?.name ?? "—"}
+									{summary.worst?.ticker ??
+										(summary.worst?.name
+											? formatAssetName(summary.worst.name, false).cleanName
+											: "—")}
 								</span>
 								<span
 									className={cn(

@@ -1,6 +1,17 @@
 "use client";
 
-import { Banknote, Globe, LineChart, Loader2, WalletCards } from "lucide-react";
+import {
+	Activity,
+	Banknote,
+	CalendarDays,
+	CalendarRange,
+	Gauge,
+	Globe,
+	LineChart,
+	Loader2,
+	TrendingUp,
+	WalletCards,
+} from "lucide-react";
 import { GLOBAL_INDICES, inferCurrencyFromTicker } from "@/lib/market-symbols";
 import {
 	MarketRadarItem,
@@ -340,33 +351,57 @@ export function UserDashboard(props: UserDashboardProps) {
 				})
 			: [];
 
+	// Static metric configuration with circular icon motif and contextual captions
 	const kpiMetrics = [
 		{
 			label: "Stopa TWR (Całość)",
 			value: performanceMetrics.twrTotal,
-			className: "",
+			icon: TrendingUp,
+			caption: "Od początku portfela",
+			emptyCaption: "Brak danych",
 		},
 		{
 			label: "Stopa MWR (XIRR)",
 			value: performanceMetrics.mwrXirr,
-			className: "",
+			icon: Gauge,
+			caption: "Ważona kapitałem",
+			emptyCaption: "Wymaga przepływów",
 		},
 		{
 			label: "Ostatnie 30 dni",
 			value: performanceMetrics.return30d,
-			className: "",
+			icon: CalendarDays,
+			caption: "Zmiana krótkoterminowa",
+			emptyCaption: "Min. 30 dni historii",
 		},
 		{
 			label: "Ostatnie 12 miesięcy",
 			value: performanceMetrics.return12m,
-			className: "",
+			icon: CalendarRange,
+			caption: "Zwrot roczny",
+			emptyCaption: "Min. 12 mies. historii",
 		},
 		{
 			label: "Śr. roczna (CAGR)",
 			value: performanceMetrics.cagr,
-			className: "col-span-2 sm:col-span-1",
+			icon: Activity,
+			caption: "Tempo roczne",
+			emptyCaption: "Min. 12 mies. historii",
 		},
 	];
+	// Responsive hairline dividers for 2-column mobile layout and 5-column desktop strip
+	const getMetricBorderClasses = (index: number) => {
+		switch (index) {
+			case 0:
+			case 2:
+				return "border-r border-b border-t-border-subtle lg:border-b-0";
+			case 1:
+			case 3:
+				return "border-b border-t-border-subtle lg:border-b-0 lg:border-r";
+			default:
+				return "col-span-2 lg:col-span-1 border-t-border-subtle";
+		}
+	};
 
 	return (
 		<div className="space-y-8 pb-12">
@@ -409,8 +444,8 @@ export function UserDashboard(props: UserDashboardProps) {
 				onRefresh={handleGlobalRefresh}
 			/>
 			{/* =========================================
-	CENTRUM ANALIZY (TAB VIEW)
-========================================= */}
+				CENTRUM ANALIZY (TAB VIEW)
+			========================================= */}
 
 			<div className="relative space-y-6">
 				<SectionLayout
@@ -420,10 +455,11 @@ export function UserDashboard(props: UserDashboardProps) {
 					description="Przełączaj się między modułami analitycznymi, aby zbadać wartość kapitału, dzienny wynik, porównanie strategii i benchmark."
 				>
 					<div className="space-y-4">
+						{/* Analytical tabs */}
 						<div
 							role="tablist"
 							aria-label="Moduły analityczne portfela"
-							className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-t-bg-base/70 border border-t-border"
+							className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-t-bg-panel border border-t-border"
 						>
 							{CHART_TABS.map((tab) => {
 								const isActive = activeChartTab === tab.id;
@@ -440,7 +476,7 @@ export function UserDashboard(props: UserDashboardProps) {
 											"group flex items-center justify-center sm:justify-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-all duration-200 outline-none cursor-pointer border",
 											isActive
 												? "bg-theme-soft border-theme-border text-theme-primary shadow-xs"
-												: "border-transparent text-t-text-tertiary hover:text-t-text-primary hover:bg-t-hover",
+												: "border-transparent text-t-text-tertiary hover:text-t-text-primary bg-t-hover",
 										)}
 									>
 										<span
@@ -468,43 +504,64 @@ export function UserDashboard(props: UserDashboardProps) {
 								);
 							})}
 						</div>
-						{/* Shared KPI strip visible across all analytical tabs */}
-						<div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-							{kpiMetrics.map((metric) => {
-								const hasValue =
-									metric.value !== null && metric.value !== undefined;
-								const isPositive = (metric.value ?? 0) >= 0;
+						{/* Compact unified read-only KPI strip directly below the tablist */}
+						<div className="rounded-xl ">
+							<dl className="grid grid-cols-2 lg:grid-cols-5">
+								{kpiMetrics.map((metric, index) => {
+									const hasValue =
+										metric.value !== null &&
+										metric.value !== undefined &&
+										Number.isFinite(metric.value);
+									const isPositive = (metric.value ?? 0) >= 0;
+									const Icon = metric.icon;
 
-								return (
-									<div
-										key={metric.label}
-										className={cn(
-											"bg-t-bg-panel border border-t-border rounded-xl px-3.5 py-3 flex flex-col justify-between",
-											metric.className,
-										)}
-									>
-										<p className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
-											{metric.label}
-										</p>
-										<p
+									return (
+										<div
+											key={metric.label}
+											title={hasValue ? metric.caption : metric.emptyCaption}
 											className={cn(
-												"text-base font-black tabular-nums mt-1",
-												!hasValue
-													? "text-t-text-tertiary"
-													: isPositive
-														? "text-emerald-500"
-														: "text-rose-500",
+												"flex items-center gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 min-w-0 select-text",
+												getMetricBorderClasses(index),
 											)}
 										>
-											{hasValue
-												? `${isPositive ? "+" : ""}${metric.value!.toFixed(2)}%`
-												: "—"}
-										</p>
-									</div>
-								);
-							})}
-						</div>
-						{/* Active chart panel */}
+											{/* Compact circular icon badge matching the app pill motif */}
+											<span
+												aria-hidden="true"
+												className={cn(
+													"w-6 h-6 rounded-full border flex items-center justify-center shrink-0",
+													hasValue
+														? "bg-theme-soft border-theme-border text-theme-primary"
+														: "bg-t-bg-base/70 border-t-border-subtle text-t-text-tertiary/60",
+												)}
+											>
+												<Icon className="w-3 h-3" />
+											</span>
+
+											<div className="flex flex-col min-w-0 gap-0.5">
+												<dt className="text-[9px] font-semibold uppercase tracking-wider text-t-text-tertiary leading-none truncate">
+													{metric.label}
+												</dt>
+												<dd
+													className={cn(
+														"text-sm sm:text-[15px] font-black tracking-tight tabular-nums leading-tight",
+														!hasValue
+															? "text-t-text-tertiary/70 font-bold"
+															: isPositive
+																? "text-emerald-600 dark:text-emerald-400"
+																: "text-rose-600 dark:text-rose-400",
+													)}
+												>
+													{hasValue
+														? `${isPositive ? "+" : ""}${metric.value!.toFixed(2)}%`
+														: "—"}
+												</dd>
+											</div>
+										</div>
+									);
+								})}
+							</dl>
+						</div>{" "}
+						{/* Active chart panel (unchanged) */}
 						<div
 							key={activeChartTab}
 							id={`panel-${activeChartTab}`}

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { APP_NAME } from "@/lib/constants";
 import FaqSection from "@/components/home/FaqSection";
 import Link from "next/link";
 import PricingSection from "@/components/home/PricingSection";
@@ -268,7 +269,7 @@ export function DashboardHelpAndPlans({
 									Subskrypcja i Limity
 								</p>
 								<h2 className="text-xl sm:text-2xl font-black tracking-tight text-t-text-primary mt-0.5">
-									Porównanie planów GregFolio
+									Porównanie planów {APP_NAME}
 								</h2>
 							</div>
 							<button

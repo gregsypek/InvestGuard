@@ -92,35 +92,46 @@ function Footer() {
 
 	return (
 		<footer className="page-container relative overflow-hidden w-full rounded-t-2xl shadow-lg border-t border-theme-primary/25 dark:border-t-border-subtle dark:bg-footer-gradient bg-linear-to-r from-theme-primary-dark via-slate-900 to-slate-950 text-slate-200 pt-8 pb-6 sm:pt-10 sm:pb-6">
-			{/* Dekoracyjny znak wodny oparty na podwójnym pierścieniu nowego logo */}
+			{/* Dekoracyjny znak wodny — przycięty fragment podwójnego pierścienia z miękkim fade */}
 			<div
 				aria-hidden="true"
-				className="pointer-events-none select-none absolute -right-16 sm:-right-2 lg:right-0 top-1/2 -translate-y-1/2 w-[260px] h-[260px] sm:w-[320px] sm:h-[320px] lg:w-[340px] lg:h-[340px]"
+				className="pointer-events-none select-none absolute inset-y-0 right-0 w-32 sm:w-40 overflow-hidden"
+				style={{
+					maskImage: "linear-gradient(to left, black 12%, transparent 100%)",
+					WebkitMaskImage:
+						"linear-gradient(to left, black 12%, transparent 100%)",
+				}}
 			>
-				<svg
-					viewBox="0 0 64 64"
-					fill="none"
-					xmlns="http://www.w3.org/2000/svg"
-					className="w-full h-full"
-				>
-					<path d={LOGO_PATHS.left} fill="#e2e8f0" fillOpacity="0.055" />
-					<path d={LOGO_PATHS.bottom} fill="#e2e8f0" fillOpacity="0.047" />
-					<path d={LOGO_PATHS.muted} fill="#94a3b8" fillOpacity="0.088" />
-					<path d={LOGO_PATHS.inner} fill="#e2e8f0" fillOpacity="0.063" />
-					<path
-						d={LOGO_PATHS.topAccent}
-						style={accentFill}
-						fillOpacity="0.18"
-					/>
-					<path d={LOGO_PATHS.crossbar} style={accentFill} fillOpacity="0.18" />
-					<circle
-						cx={LOGO_DOT.cx}
-						cy={LOGO_DOT.cy}
-						r={LOGO_DOT.r}
-						style={accentFill}
-						fillOpacity="0.25"
-					/>
-				</svg>
+				<div className="absolute -right-36 sm:-right-44 lg:-right-56 top-1/2 -translate-y-1/2 w-[260px] h-[260px] sm:w-[320px] sm:h-[320px] lg:w-[380px] lg:h-[380px]">
+					<svg
+						viewBox="0 0 64 64"
+						fill="none"
+						xmlns="http://www.w3.org/2000/svg"
+						className="w-full h-full"
+					>
+						<path d={LOGO_PATHS.left} fill="#e2e8f0" fillOpacity="0.065" />
+						<path d={LOGO_PATHS.bottom} fill="#e2e8f0" fillOpacity="0.055" />
+						<path d={LOGO_PATHS.muted} fill="#94a3b8" fillOpacity="0.1" />
+						<path d={LOGO_PATHS.inner} fill="#e2e8f0" fillOpacity="0.075" />
+						<path
+							d={LOGO_PATHS.topAccent}
+							style={accentFill}
+							fillOpacity="0.16"
+						/>
+						<path
+							d={LOGO_PATHS.crossbar}
+							style={accentFill}
+							fillOpacity="0.16"
+						/>
+						<circle
+							cx={LOGO_DOT.cx}
+							cy={LOGO_DOT.cy}
+							r={LOGO_DOT.r}
+							style={accentFill}
+							fillOpacity="0.22"
+						/>
+					</svg>
+				</div>
 			</div>
 
 			<div className="relative z-10">

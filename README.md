@@ -1,10 +1,10 @@
-# InvestGuard
+# GregFolio
 
 ![alt tag](./public/logo.svg)
 
 ## Advanced Investment Portfolio & Treasury Bond Manager
 
-**InvestGuard** is a high-performance web application designed for long-term investors. Built with **Next.js 15** and **Tailwind CSS 4**, it offers a sophisticated suite of tools to manage diverse asset classes, with a specialized focus on **Polish Treasury Bonds (EDO, DOS)**, advanced historical simulations, and a unique **Smart Sales System**.
+**GregFolio** is a high-performance web application designed for long-term investors. Built with **Next.js 15** and **Tailwind CSS 4**, it offers a sophisticated suite of tools to manage diverse asset classes, with a specialized focus on **Polish Treasury Bonds (EDO, DOS)**, advanced historical simulations, and a unique **Smart Sales System**.
 
 [https://invest-guard-blue.vercel.app/](https://invest-guard-blue.vercel.app/)
 
@@ -22,7 +22,7 @@
 * **Smart Time Filters:** Dynamic period filters (1W, 1M, YTD, MAX) that intelligently adjust their availability based on the age of your real data and aggregate transactions using a time-windowing algorithm.
 
 ### 🛡️ Specialized Treasury Bond Module
-Unlike generic portfolio trackers, InvestGuard features a dedicated engine for government bonds:
+Unlike generic portfolio trackers, GregFolio features a dedicated engine for government bonds:
 * **Separation Logic:** Automated visual separation for historical and active bond entries.
 * **Accrual Tracking:** Real-time visualization of interest accumulation.
 * **Portfolio Balancing:** Monitors the "55% Bond Safety Buffer" strategy.
@@ -79,7 +79,7 @@ Unlike generic portfolio trackers, InvestGuard features a dedicated engine for g
 1. **Clone the repository:**
   
    ```bash
-   git clone https://github.com/gregsypek/InvestGuard.git
+   git clone https://github.com/gregsypek/GregFolio.git
    ```
 
 2. **Install dependencies:**

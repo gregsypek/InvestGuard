@@ -36,13 +36,13 @@ export default function FeatureBentoGrid() {
 						<div className="absolute inset-0 bg-gradient-to-t from-t-bg-base/90 via-transparent to-transparent z-10 pointer-events-none" />
 						<Image
 							src="/screenshots/GuestBoard/xtb_light.png"
-							alt="InvestGuard Dashboard"
+							alt="GregFolio Dashboard"
 							fill
 							className="block dark:hidden object-cover object-top-left transition-transform duration-700 group-hover:scale-[1.02]"
 						/>
 						<Image
 							src="/screenshots/GuestBoard/xtb_dark.png"
-							alt="InvestGuard Dashboard"
+							alt="GregFolio Dashboard"
 							fill
 							className="hidden dark:block object-cover object-top-left transition-transform duration-700 group-hover:scale-[1.02]"
 						/>

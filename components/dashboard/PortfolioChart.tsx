@@ -119,7 +119,7 @@ export function PortfolioChart({
 	});
 
 	// Persist drawdown visibility in localStorage
-	const DRAWDOWN_STORAGE_KEY = "investguard:showDrawdown";
+	const DRAWDOWN_STORAGE_KEY = "GregFolio:showDrawdown";
 	const [showDrawdown, setShowDrawdown] = useState(true);
 	const [drawdownReady, setDrawdownReady] = useState(false);
 

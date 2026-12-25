@@ -19,7 +19,7 @@ import {
 
 import { cn } from "./utils";
 
-export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || "Invest Guard";
+export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || "GregFolio";
 export const APP_DESCRIPTION =
 	process.env.NEXT_PUBLIC_APP_DESC ||
 	"A modern  platform for managage investments.";

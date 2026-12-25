@@ -75,7 +75,7 @@ export async function runSmartAlerts(forceTest: boolean = false) {
 			await resend.emails.send({
 				from: RESEND_FROM_EMAIL,
 				to: [dbUser.email],
-				subject: `🔔 InvestGuard: Raport alertów portfelowych (${alertsToSend.length})`,
+				subject: `🔔 GregFolio: Raport alertów portfelowych (${alertsToSend.length})`,
 				html: `
 					<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 25px; border: 1px solid #e2e8f0; border-radius: 12px;">
 						<h2 style="color: #334155; margin-top: 0;">Raport Alokacji i Zdarzeń Portfela</h2>

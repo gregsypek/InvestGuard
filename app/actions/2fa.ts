@@ -15,7 +15,7 @@ export async function setupTwoFactor() {
 
 	// Tworzymy nową instancję TOTP
 	const totp = new OTPAuth.TOTP({
-		issuer: APP_NAME || "Invest Guard",
+		issuer: APP_NAME || "Greg Folio",
 		label: session.user.email,
 		algorithm: "SHA1",
 		digits: 6,

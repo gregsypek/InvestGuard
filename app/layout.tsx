@@ -14,7 +14,7 @@ const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
 	title: {
-		template: `%s | Invest Guard`,
+		template: `%s | Greg Folio`,
 		default: APP_NAME,
 	},
 	// icons: {
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
 	manifest: "/site.webmanifest",
 	// Odpowiednik <meta name="apple-mobile-web-app-title" ... />
 	appleWebApp: {
-		title: "InvestGuard",
+		title: "GregFolio",
 		statusBarStyle: "default",
 		capable: true,
 	},

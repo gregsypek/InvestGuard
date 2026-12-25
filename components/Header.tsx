@@ -189,7 +189,7 @@ export default function Header({
 									<div className="w-10 h-10 flex items-center justify-center ">
 										<Image
 											src="/logo.svg"
-											alt="InvestGuard"
+											alt="GregFolio"
 											width={32}
 											height={32}
 											className="block dark:hidden"
@@ -197,7 +197,7 @@ export default function Header({
 										/>
 										<Image
 											src="/logo-light.svg"
-											alt="InvestGuard"
+											alt="GregFolio"
 											width={32}
 											height={32}
 											className="hidden dark:block"

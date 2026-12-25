@@ -60,7 +60,7 @@ export function ChartCardLayout({
 				},
 			});
 			const link = document.createElement("a");
-			link.download = `InvestGuard-${format(new Date(), "yyyy-MM-dd")}.png`;
+			link.download = `GregFolio-${format(new Date(), "yyyy-MM-dd")}.png`;
 			link.href = dataUrl;
 			link.click();
 			toast.success("Wykres zapisany jako obraz.", { id: toastId });

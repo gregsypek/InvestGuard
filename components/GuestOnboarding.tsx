@@ -139,7 +139,7 @@ export default function GuestOnboarding() {
 							{/* Wersja dla jasnego motywu */}
 							<Image
 								src="/screenshots/investGuard_quest_light.png"
-								alt="InvestGuard Dashboard"
+								alt="GregFolio Dashboard"
 								width={1200}
 								height={1100}
 								priority
@@ -149,7 +149,7 @@ export default function GuestOnboarding() {
 							{/* Wersja dla ciemnego motywu */}
 							<Image
 								src="/screenshots/investGuard_quest_dark.png"
-								alt="InvestGuard Dashboard"
+								alt="GregFolio Dashboard"
 								width={1200}
 								height={1100}
 								priority

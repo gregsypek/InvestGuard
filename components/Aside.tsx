@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 
 import Cookies from "js-cookie";
+import { GregFolioLogo } from "@/public/GregFolioLogo";
 import Image from "next/image";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -66,7 +67,7 @@ export default function Aside({ onClose }: { onClose?: () => void }) {
 					onClick={onClose}
 					className="flex items-center gap-3 group hover:cursor-pointer"
 				>
-					<div className="w-10 h-10 lg:w-12 lg:h-12 rounded-xl flex items-center justify-center">
+					{/* <div className="w-10 h-10 lg:w-12 lg:h-12 rounded-xl flex items-center justify-center">
 						<Image
 							src="/logo.svg"
 							alt="Logo"
@@ -87,7 +88,8 @@ export default function Aside({ onClose }: { onClose?: () => void }) {
 
 					<span className="text-xl font-black tracking-tighter hidden lg:inline-block transition-colors text-t-text-primary">
 						{APP_NAME}.
-					</span>
+					</span> */}
+					<GregFolioLogo className="text-[22px]" />
 				</Link>
 			</div>
 

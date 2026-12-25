@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("InvestGuard Smoke Tests", () => {
+test.describe("GregFolio Smoke Tests", () => {
 	test("landing page responds without runtime errors", async ({ page }) => {
 		const pageErrors: string[] = [];
 		page.on("pageerror", (err) => pageErrors.push(err.message));

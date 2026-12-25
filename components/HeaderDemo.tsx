@@ -144,7 +144,7 @@ export default function HeaderDemo({
 													<div className="w-10 h-10 rounded-xl flex items-center justify-center bg-white dark:bg-black shadow-sm">
 														<Image
 															src="/logo.svg"
-															alt="InvestGuard Logo"
+															alt="GregFolio Logo"
 															width={32}
 															height={32}
 															className="block dark:hidden object-contain"
@@ -152,7 +152,7 @@ export default function HeaderDemo({
 														/>
 														<Image
 															src="/logo-light.svg"
-															alt="InvestGuard Logo"
+															alt="GregFolio Logo"
 															width={32}
 															height={32}
 															className="hidden dark:block object-contain"

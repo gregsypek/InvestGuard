@@ -17,7 +17,7 @@ async function main() {
 
 	console.log("🔐 Generowanie bezpiecznego konta...");
 	// Mocne hasło, żeby przeglądarki nie krzyczały
-	const hashedPassword = await bcrypt.hash("InvestGuard!2026Demo", 10);
+	const hashedPassword = await bcrypt.hash("GregFolio!2026Demo", 10);
 
 	const user = await prisma.user.create({
 		data: {
@@ -116,7 +116,7 @@ async function main() {
 	});
 
 	console.log(
-		"\n🚀 Gotowe! Zaloguj się na testxtb@example.com (hasło: InvestGuard!2026Demo)",
+		"\n🚀 Gotowe! Zaloguj się na testxtb@example.com (hasło: GregFolio!2026Demo)",
 	);
 	console.log(
 		"   i kliknij 'Aktualizuj Kursy', aby przetestować połączenie z Yahoo!",

@@ -268,7 +268,7 @@ export function DashboardHelpAndPlans({
 									Subskrypcja i Limity
 								</p>
 								<h2 className="text-xl sm:text-2xl font-black tracking-tight text-t-text-primary mt-0.5">
-									Porównanie planów InvestGuard
+									Porównanie planów GregFolio
 								</h2>
 							</div>
 							<button

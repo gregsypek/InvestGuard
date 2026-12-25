@@ -79,7 +79,7 @@ Unlike generic portfolio trackers, GregFolio features a dedicated engine for gov
 1. **Clone the repository:**
   
    ```bash
-   git clone https://github.com/gregsypek/GregFolio.git
+   git clone https://github.com/gregsypek/InvestGuard.git
    ```
 
 2. **Install dependencies:**

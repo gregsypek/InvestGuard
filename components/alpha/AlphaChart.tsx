@@ -12,70 +12,159 @@ import {
 } from "recharts";
 import { Info, TrendingUp, Wallet2 } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import { useMemo, useState } from "react";
 
 import { AlphaPoint } from "../InteractiveChartSection";
 import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
 import { useChartContext } from "../providers/ChartProvider";
-import { useState } from "react";
 
 interface AlphaChartProps {
 	data: AlphaPoint[];
 	isCashOnly?: boolean;
+	isEstimatedReturn?: boolean;
+	defaultYAxisScale?: "FULL" | "CROPPED";
 }
 
-export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
+export function AlphaChart({
+	data,
+	isCashOnly = false,
+	isEstimatedReturn = false,
+	defaultYAxisScale = "FULL",
+}: AlphaChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 	const [mode, setMode] = useState<"VALUE" | "RETURN">("VALUE");
+	const [yAxisScale, setYAxisScale] = useState<"FULL" | "CROPPED">(
+		defaultYAxisScale,
+	);
 	const [isHelpOpen, setIsHelpOpen] = useState(false);
 
-	// Keep all monthly points in cash-only mode so flat balances remain visible
-	const cleanData =
-		!isCashOnly && data && data.length > 1
-			? data.filter((point, i, arr) => {
-					if (i === arr.length - 1) {
-						const prev = arr[i - 1];
-						return (
-							point.wycena !== prev.wycena ||
-							point.wkład !== prev.wkład ||
-							point.stopaZwrotu !== prev.stopaZwrotu
-						);
-					}
-					return true;
-				})
-			: data;
-
-	if (!cleanData || cleanData.length === 0) return null;
-
 	const effectiveMode = isCashOnly ? "VALUE" : mode;
+	const returnShortLabel = isEstimatedReturn ? "Szac. stopa" : "TWR";
 
-	const chartData = cleanData.map((d) => ({
-		...d,
-		wkładConverted: convertPLN(d.wkład),
-		wycenaConverted: convertPLN(d.wycena),
-	}));
+	const chartData = useMemo(
+		() =>
+			(data ?? []).map((d) => ({
+				...d,
+				wkładConverted: convertPLN(d.wkład),
+				wycenaConverted: convertPLN(d.wycena),
+			})),
+		[data, convertPLN],
+	);
+
+	// Compute dynamic Y-axis domain for full vs cropped scale modes
+	const yDomain = useMemo<[number, number]>(() => {
+		const values =
+			isCashOnly || effectiveMode === "VALUE"
+				? chartData.flatMap((d) =>
+						isCashOnly
+							? [d.wycenaConverted]
+							: [d.wkładConverted, d.wycenaConverted],
+					)
+				: chartData.map((d) => d.stopaZwrotu);
+
+		const finite = values.filter((v) => Number.isFinite(v));
+		if (finite.length === 0) return [0, 100];
+
+		const minVal = Math.min(...finite);
+		const maxVal = Math.max(...finite);
+		const span = maxVal - minVal;
+
+		if (yAxisScale === "FULL") {
+			if (effectiveMode === "RETURN") {
+				const low = Math.min(0, minVal);
+				const high = Math.max(0, maxVal);
+				const pad = high - low > 0 ? (high - low) * 0.1 : 1;
+				return [
+					Number((low - pad).toFixed(2)),
+					Number((high + pad).toFixed(2)),
+				];
+			}
+			const top = maxVal > 0 ? Math.ceil(maxVal * 1.08) : 100;
+			return [Math.min(0, Math.floor(minVal)), top];
+		}
+
+		// Cropped scale zooms into the actual min-max range with breathing room
+		const pad =
+			span > 0
+				? span * 0.14
+				: Math.max(
+						Math.abs(maxVal) * 0.05,
+						effectiveMode === "RETURN" ? 0.5 : 100,
+					);
+		const rawMin = minVal - pad;
+		const rawMax = maxVal + pad;
+
+		if (effectiveMode === "RETURN") {
+			return [Number(rawMin.toFixed(2)), Number(rawMax.toFixed(2))];
+		}
+		return [
+			minVal >= 0 ? Math.max(0, Math.floor(rawMin)) : Math.floor(rawMin),
+			Math.ceil(rawMax),
+		];
+	}, [chartData, isCashOnly, effectiveMode, yAxisScale]);
+
+	if (chartData.length === 0) return null;
 
 	const latestPoint = chartData[chartData.length - 1];
 	const latestBalance = latestPoint?.wycenaConverted ?? 0;
 	const latestTwr = latestPoint?.stopaZwrotu ?? 0;
 	const latestProfit =
 		(latestPoint?.wycenaConverted ?? 0) - (latestPoint?.wkładConverted ?? 0);
-	const isPositive = latestTwr >= 0;
+	const isTwrPositive = latestTwr >= 0;
+	const isProfitPositive = latestProfit >= 0;
 
-	const topControls = isCashOnly ? undefined : (
-		<div className="flex items-center gap-1.5">
+	const formatYAxisTick = (v: number): string => {
+		if (effectiveMode === "RETURN") {
+			return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+		}
+		if (Math.abs(v) >= 1000) {
+			const span = yDomain[1] - yDomain[0];
+			if (span > 0 && span < 2000) {
+				return `${Math.round(v)}`;
+			}
+			const decimals = span > 0 && span < 15000 ? 1 : 0;
+			return `${(v / 1000).toFixed(decimals)}k`;
+		}
+		return v.toFixed(0);
+	};
+
+	const topControls = (
+		<div className="flex flex-wrap items-center gap-1.5">
+			{!isCashOnly && (
+				<>
+					<FilterBadge
+						id="VALUE"
+						label={`Wartość (${currencySymbol})`}
+						isSelected={effectiveMode === "VALUE"}
+						onToggle={() => setMode("VALUE")}
+					/>
+					<FilterBadge
+						id="RETURN"
+						label={
+							isEstimatedReturn ? "Szac. stopa (%)" : "Stopa zwrotu (TWR %)"
+						}
+						isSelected={effectiveMode === "RETURN"}
+						onToggle={() => setMode("RETURN")}
+					/>
+					<span
+						aria-hidden="true"
+						className="mx-0.5 hidden sm:inline-block h-4 w-px bg-t-border-subtle"
+					/>
+				</>
+			)}
 			<FilterBadge
-				id="VALUE"
-				label={`Wartość (${currencySymbol})`}
-				isSelected={effectiveMode === "VALUE"}
-				onToggle={() => setMode("VALUE")}
+				id="SCALE_FULL"
+				label="Oś: Pełna"
+				isSelected={yAxisScale === "FULL"}
+				onToggle={() => setYAxisScale("FULL")}
 			/>
 			<FilterBadge
-				id="RETURN"
-				label="Stopa zwrotu (TWR %)"
-				isSelected={effectiveMode === "RETURN"}
-				onToggle={() => setMode("RETURN")}
+				id="SCALE_CROPPED"
+				label="Oś: Przycięta"
+				isSelected={yAxisScale === "CROPPED"}
+				onToggle={() => setYAxisScale("CROPPED")}
 			/>
 		</div>
 	);
@@ -94,24 +183,31 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 			) : (
 				<div
 					className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
-						isPositive
-							? "bg-emerald-500/10 border-emerald-500/20 text-emerald-500"
-							: "bg-rose-500/10 border-rose-500/20 text-rose-500"
+						isTwrPositive
+							? "bg-emerald-500/10 border-emerald-500/20"
+							: "bg-rose-500/10 border-rose-500/20"
 					}`}
 				>
-					<span className="text-t-text-tertiary font-medium">TWR:</span>
-					<span>
-						{isPositive ? "+" : ""}
+					<span className="text-t-text-tertiary font-medium">
+						{returnShortLabel}:
+					</span>
+					<span
+						className={isTwrPositive ? "text-emerald-500" : "text-rose-500"}
+					>
+						{isTwrPositive ? "+" : ""}
 						{latestTwr.toFixed(2)}%
 					</span>
-					<span className="text-[10px] opacity-80">
-						({latestProfit >= 0 ? "+" : ""}
+					<span
+						className={`text-[10px] opacity-85 ${
+							isProfitPositive ? "text-emerald-500" : "text-rose-500"
+						}`}
+					>
+						({isProfitPositive ? "+" : ""}
 						{formatCurrency(latestProfit, 0)} {currencySymbol})
 					</span>
 				</div>
 			)}
 
-			{/* Interactive legend & chart reading guide */}
 			<div
 				className="relative"
 				onMouseEnter={() => setIsHelpOpen(true)}
@@ -147,14 +243,24 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 										Wkład netto vs Wycena:
 									</strong>{" "}
 									Przerywana linia pokazuje kapitał własny (wpłaty minus
-									wypłaty), a ciągła linia bieżącą wartość rynkową aktywów.
+									wypłaty), a ciągła bieżącą wartość rynkową aktywów.
 								</li>
 								<li>
 									<strong className="text-emerald-500">
-										Stopa zwrotu (TWR %):
+										{isEstimatedReturn
+											? "Szacowana stopa (%):"
+											: "Stopa zwrotu (TWR %):"}
 									</strong>{" "}
-									Mierzy czystą skuteczność portfela niezależnie od wielkości i
-									momentu Twoich dopłat (zgodnie ze standardem).
+									{isEstimatedReturn
+										? "Po odfiltrowaniu kategorii wykres estymuje miesięczną stopę ważoną przepływami (zbliżoną do MWR/IRR)."
+										: "Mierzy czystą skuteczność portfela niezależnie od wielkości i momentu Twoich dopłat."}
+								</li>
+								<li>
+									<strong className="text-t-text-primary">
+										Oś Pełna vs Przycięta:
+									</strong>{" "}
+									Pełna startuje od 0 i pokazuje prawdziwą skalę kapitału.
+									Przycięta powiększa zakres zmian między minimum a maksimum.
 								</li>
 							</ul>
 						)}
@@ -185,7 +291,11 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 			) : (
 				<div className="flex items-center gap-1.5">
 					<span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
-					<span>Skumulowana stopa TWR (%)</span>
+					<span>
+						{isEstimatedReturn
+							? "Szacowana stopa zwrotu (%)"
+							: "Skumulowana stopa TWR (%)"}
+					</span>
 				</div>
 			)}
 		</div>
@@ -199,7 +309,9 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 					? `Historia salda gotówkowego w ${currencySymbol}`
 					: effectiveMode === "VALUE"
 						? `Skumulowany wkład vs wycena w ${currencySymbol}`
-						: "Skumulowana stopa zwrotu ważona czasem (TWR %)"
+						: isEstimatedReturn
+							? "Estymowana stopa zwrotu dla wybranych kategorii (%)"
+							: "Skumulowana stopa zwrotu ważona czasem (TWR %)"
 			}
 			icon={isCashOnly ? Wallet2 : TrendingUp}
 			controls={topControls}
@@ -210,7 +322,7 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 				<ResponsiveContainer width="100%" height="100%">
 					<AreaChart
 						data={chartData}
-						margin={{ top: 10, right: 12, left: -10, bottom: 0 }}
+						margin={{ top: 10, right: 12, left: -6, bottom: 0 }}
 					>
 						<defs>
 							<linearGradient id="colorWycena" x1="0" y1="0" x2="0" y2="1">
@@ -243,22 +355,18 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 							fontSize={10}
 							tickLine={false}
 							axisLine={false}
-							tick={{ fill: "#94a3b8" }}
+							tick={{ fill: "var(--t-text-tertiary)" }}
 						/>
 
 						<YAxis
-							width={65}
+							width={68}
 							fontSize={10}
 							tickLine={false}
 							axisLine={false}
-							tickFormatter={(v: number) =>
-								effectiveMode === "RETURN"
-									? `${v > 0 ? "+" : ""}${v.toFixed(1)}%`
-									: Math.abs(v) >= 1000
-										? `${(v / 1000).toFixed(0)}k`
-										: v.toFixed(0)
-							}
-							tick={{ fill: "#94a3b8" }}
+							domain={yDomain}
+							allowDataOverflow={false}
+							tickFormatter={formatYAxisTick}
+							tick={{ fill: "var(--t-text-tertiary)" }}
 						/>
 
 						{effectiveMode === "RETURN" && (
@@ -279,7 +387,8 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 								if (!active || !payload || payload.length === 0) return null;
 								const point = payload[0].payload;
 								const profit = point.wycenaConverted - point.wkładConverted;
-								const isPointPositive = profit >= 0;
+								const isPointProfitPos = profit >= 0;
+								const isPointTwrPos = point.stopaZwrotu >= 0;
 
 								return (
 									<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-3 shadow-xl text-xs space-y-1.5">
@@ -312,15 +421,29 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 												</div>
 												<div className="flex justify-between gap-4 pt-1 border-t border-t-border-subtle">
 													<span className="text-t-text-secondary">
-														Wynik (TWR):
+														Wynik ({returnShortLabel}):
 													</span>
-													<span
-														className={`font-bold ${isPointPositive ? "text-emerald-500" : "text-rose-500"}`}
-													>
-														{isPointPositive ? "+" : ""}
-														{formatCurrency(profit)} {currencySymbol} (
-														{point.stopaZwrotu > 0 ? "+" : ""}
-														{point.stopaZwrotu.toFixed(2)}%)
+													<span className="font-bold tabular-nums">
+														<span
+															className={
+																isPointProfitPos
+																	? "text-emerald-500"
+																	: "text-rose-500"
+															}
+														>
+															{isPointProfitPos ? "+" : ""}
+															{formatCurrency(profit, 0)} {currencySymbol}
+														</span>{" "}
+														<span
+															className={
+																isPointTwrPos
+																	? "text-emerald-500"
+																	: "text-rose-500"
+															}
+														>
+															({isPointTwrPos ? "+" : ""}
+															{point.stopaZwrotu.toFixed(2)}%)
+														</span>
 													</span>
 												</div>
 											</>
@@ -328,12 +451,12 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 											<>
 												<div className="flex justify-between gap-4">
 													<span className="text-t-text-secondary">
-														Stopa TWR:
+														{returnShortLabel}:
 													</span>
 													<span
-														className={`font-black ${point.stopaZwrotu >= 0 ? "text-emerald-500" : "text-rose-500"}`}
+														className={`font-black ${isPointTwrPos ? "text-emerald-500" : "text-rose-500"}`}
 													>
-														{point.stopaZwrotu > 0 ? "+" : ""}
+														{isPointTwrPos ? "+" : ""}
 														{point.stopaZwrotu.toFixed(2)}%
 													</span>
 												</div>
@@ -342,10 +465,10 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 														Zysk / Strata:
 													</span>
 													<span
-														className={`font-bold ${isPointPositive ? "text-emerald-500" : "text-rose-500"}`}
+														className={`font-bold ${isPointProfitPos ? "text-emerald-500" : "text-rose-500"}`}
 													>
-														{isPointPositive ? "+" : ""}
-														{formatCurrency(profit)} {currencySymbol}
+														{isPointProfitPos ? "+" : ""}
+														{formatCurrency(profit, 0)} {currencySymbol}
 													</span>
 												</div>
 											</>
@@ -394,7 +517,7 @@ export function AlphaChart({ data, isCashOnly = false }: AlphaChartProps) {
 							<Area
 								type="monotone"
 								dataKey="stopaZwrotu"
-								name="Stopa zwrotu TWR"
+								name={returnShortLabel}
 								stroke="#10b981"
 								fill="url(#colorStopa)"
 								strokeWidth={3}

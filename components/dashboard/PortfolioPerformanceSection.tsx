@@ -305,7 +305,7 @@ export function PortfolioPerformanceSection({
 			titleIcon={LineChart}
 			subtitle="Wyniki, wzrost i przepływy"
 			description="Analizuj dzienny wynik rynkowy, długoterminowy wzrost kapitału oraz historię wpłat i wypłat w jednym miejscu."
-			className={className}
+			// className={className}
 		>
 			<div className="space-y-4">
 				{/* Analytical tabs matching UserDashboard */}

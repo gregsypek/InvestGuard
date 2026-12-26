@@ -428,7 +428,7 @@ export function PortfolioStrategySection({
 				titleIcon={Layers}
 				subtitle="Alokacja i rebalancing"
 				description="Modelowa alokacja kategorii w zestawieniu z rzeczywistym stanem portfela."
-				className={className}
+				// className={className}
 			>
 				<div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-t-border bg-t-bg-panel py-12 px-4 text-center">
 					<div className="flex h-11 w-11 items-center justify-center rounded-full border border-t-border bg-t-bg-base">
@@ -452,7 +452,7 @@ export function PortfolioStrategySection({
 			titleIcon={Layers}
 			subtitle="Alokacja i rebalancing"
 			description="Porównuj rzeczywisty udział kategorii z modelem, edytuj cele wagowe i symuluj podział nowej wpłaty w jednym miejscu."
-			className={className}
+			// className={className}
 			action={
 				<div className="flex items-center gap-2 w-full sm:w-auto justify-end">
 					{hasChanges ? (

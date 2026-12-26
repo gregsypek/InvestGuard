@@ -1,4 +1,5 @@
 import { SimulatedSnapshot } from "@/components/ui/useDashboardData";
+import { format } from "date-fns";
 import { useChartContext } from "@/components/providers/ChartProvider";
 import { useMemo } from "react";
 
@@ -113,9 +114,12 @@ export function useAbsoluteDailyPnL(
 						? entry.investedValue
 						: entry.investedValue - prevInvestedValue;
 
+			// Guard day 0 so an existing portfolio snapshot does not spike as a 1-day gain
 			const exactChangePLN =
 				idx === 0
-					? entry.totalValue - netCashFlow
+					? entry.externalCashFlow !== undefined && entry.externalCashFlow > 0
+						? entry.totalValue - entry.externalCashFlow
+						: 0
 					: entry.totalValue - prevTotalValue - netCashFlow;
 
 			prevTotalValue = entry.totalValue;
@@ -178,19 +182,24 @@ export function useAbsoluteDailyPnL(
 				cutoff = shiftMonthsUtc(60);
 				break;
 			case "CUSTOM":
-				cutoff = fromDate ? new Date(fromDate) : new Date(0);
-				break;
 			case "MAX":
 			default:
 				cutoff = new Date(0);
 				break;
 		}
 
-		const cutoffStr = cutoff.toISOString().slice(0, 10);
+		// Use local calendar day keys for CUSTOM range dates picked via the date picker
+		const toLocalDayKey = (d: Date): string => format(d, "yyyy-MM-dd");
+
+		const cutoffStr =
+			activeRange === "CUSTOM"
+				? fromDate
+					? toLocalDayKey(fromDate)
+					: "1970-01-01"
+				: cutoff.toISOString().slice(0, 10);
+
 		const toStr =
-			activeRange === "CUSTOM" && toDate
-				? new Date(toDate).toISOString().slice(0, 10)
-				: null;
+			activeRange === "CUSTOM" && toDate ? toLocalDayKey(toDate) : null;
 
 		return fullSeries.filter((point) => {
 			if (point.date < cutoffStr) return false;

@@ -47,7 +47,7 @@ interface AbsoluteDailyPnLChartProps {
 	tabLayout?: boolean;
 }
 
-const TIME_RANGES = ["1W", "1M", "3M", "YTD", "1Y", "3Y", "5Y", "MAX"];
+const TIME_RANGES = ["1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"];
 
 export function AbsoluteDailyPnLChart({
 	data,
@@ -106,14 +106,16 @@ export function AbsoluteDailyPnLChart({
 	});
 
 	const pnlPercent = (twrMultiplier - 1) * 100;
-	const isPeriodPositive = totalPnL >= 0;
+	// Separate sign flags for TWR% badge and nominal PLN profit
+	const isTwrPositive = pnlPercent >= 0;
+	const isNominalPositive = totalPnL >= 0;
 
 	const trendBadge = (
 		<div className="flex flex-wrap justify-center md:justify-start items-center gap-2 md:gap-3">
 			<div
 				className={cn(
 					"flex items-center gap-1.5 rounded-full border px-1.5 sm:px-2.5 sm:py-1",
-					isPeriodPositive
+					isTwrPositive
 						? "bg-emerald-500/10 border-emerald-500/20"
 						: "bg-rose-500/10 border-rose-500/20",
 				)}
@@ -121,20 +123,21 @@ export function AbsoluteDailyPnLChart({
 				<span
 					className={cn(
 						"text-[11px] font-bold tabular-nums",
-						isPeriodPositive ? "text-emerald-500" : "text-rose-500",
+						isTwrPositive ? "text-emerald-500" : "text-rose-500",
 					)}
 				>
 					<span className="text-t-text-tertiary mr-1 font-medium">TWR:</span>
-					{isPeriodPositive ? "+" : ""}
+					{isTwrPositive ? "+" : ""}
 					{pnlPercent.toFixed(2)}%
 				</span>
 				<span
 					className={cn(
 						"text-[10px] font-semibold tabular-nums opacity-80",
-						isPeriodPositive ? "text-emerald-500" : "text-rose-500",
+						isNominalPositive ? "text-emerald-500" : "text-rose-500",
 					)}
 				>
-					({formatCurrency(convertPLN(totalPnL), 0)}
+					({isNominalPositive ? "+" : ""}
+					{formatCurrency(convertPLN(totalPnL), 0)}
 					<span className="text-[8px] font-medium ml-0.5">
 						{currencySymbol}
 					</span>
@@ -574,7 +577,7 @@ function AbsolutePnLTooltip({ active, payload, label }: CustomTooltipProps) {
 						{format(date, "dd MMMM yyyy", { locale: pl })}
 					</p>
 					{isLive && (
-						<span className="bg-theme-soft text-theme-primary border-theme-border border  px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider animate-pulse">
+						<span className="bg-theme-soft text-theme-primary border-theme-border border px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider animate-pulse">
 							Na żywo
 						</span>
 					)}

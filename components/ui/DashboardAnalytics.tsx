@@ -23,6 +23,8 @@ import AssetLedger from "../AssetLedgerTable";
 import { CATEGORY_LABELS } from "@/lib/constants";
 import { InteractiveChartSection } from "../InteractiveChartSection";
 import PortfolioCharts from "../PortfolioPieCharts";
+import { PortfolioPerformanceSection } from "../dashboard/PortfolioPerformanceSection";
+import { PortfolioStrategySection } from "../dashboard/PortfolioStrategySection";
 import RecentActivityCard from "./assets/RecentActivityCard";
 import { SafeActionButton } from "./SafeActionButton";
 import { SectionLayout } from "../shared/SectionLayout";
@@ -46,14 +48,14 @@ interface Props {
 	oldestRealSnapshotDate?: Date;
 }
 
-const DASHBOARD_SECTIONS: SectionTab[] = [
-	{ id: "section-rebalance", label: "Rebalans", icon: Calculator },
-	{ id: "section-daily-pnl", label: "Wynik", icon: Banknote },
-	{ id: "section-cards", label: "Aktywa", icon: History },
-	{ id: "section-allocation", label: "Alokacja", icon: PieChart },
-	{ id: "section-growth", label: "Wzrost", icon: ChartArea },
-	{ id: "section-ledger", label: "Rejestr", icon: ListOrdered },
-];
+// const DASHBOARD_SECTIONS: SectionTab[] = [
+// 	{ id: "section-rebalance", label: "Rebalans", icon: Calculator },
+// 	{ id: "section-daily-pnl", label: "Wynik", icon: Banknote },
+// 	{ id: "section-cards", label: "Aktywa", icon: History },
+// 	{ id: "section-allocation", label: "Alokacja", icon: PieChart },
+// 	{ id: "section-growth", label: "Wzrost", icon: ChartArea },
+// 	{ id: "section-ledger", label: "Rejestr", icon: ListOrdered },
+// ];
 
 const DashboardAnalytics = ({
 	portfolio,
@@ -188,10 +190,10 @@ const DashboardAnalytics = ({
 
 	return (
 		<div className="flex flex-col">
-			<SectionNavTabs sections={DASHBOARD_SECTIONS} />
+			{/* <SectionNavTabs sections={DASHBOARD_SECTIONS} /> */}
 
 			{/* 1. REBALANCING SECTION */}
-			<div id="section-rebalance" className="scroll-mt-20">
+			{/* <div id="section-rebalance" className="scroll-mt-20">
 				<SectionLayout
 					title="Przewodnik rebalansowania"
 					titleIcon={Calculator}
@@ -213,10 +215,14 @@ const DashboardAnalytics = ({
 						portfolioId={portfolio.id}
 					/>
 				</SectionLayout>
-			</div>
-
+			</div> */}
+			<PortfolioStrategySection
+				portfolioId={portfolio.id}
+				data={portfolioStatus}
+				isDemo={isDemo}
+			/>
 			{/* 2. NOMINAL DAILY P&L SECTION */}
-			<div id="section-daily-pnl" className="scroll-mt-20">
+			{/* <div id="section-daily-pnl" className="scroll-mt-20">
 				<SectionLayout
 					title="Nominalny Wynik Dzienny"
 					titleIcon={Banknote}
@@ -245,6 +251,20 @@ const DashboardAnalytics = ({
 						/>
 					</div>
 				</SectionLayout>
+			</div> */}
+
+			<div id="section-analysis" className="scroll-mt-20">
+				<PortfolioPerformanceSection
+					absoluteChartData={absoluteChartData}
+					transactions={transactions}
+					assets={portfolio.assets.filter((a) => a.category !== "CASH")}
+					snapshots={
+						fullSnapshots && fullSnapshots.length > 0
+							? fullSnapshots
+							: realSnapshots
+					}
+					isRangeDisabled={isRangeDisabled}
+				/>
 			</div>
 
 			{/* 3. ASSET CARDS SECTION */}
@@ -334,7 +354,7 @@ const DashboardAnalytics = ({
 			</div>
 
 			{/* 4. ALLOCATION CHARTS SECTION */}
-			<div id="section-allocation" className="scroll-mt-20">
+			{/* <div id="section-allocation" className="scroll-mt-20">
 				<SectionLayout
 					title="Strategia Alokacji"
 					titleIcon={PieChart}
@@ -354,10 +374,10 @@ const DashboardAnalytics = ({
 				>
 					<PortfolioCharts data={portfolioStatus} />
 				</SectionLayout>
-			</div>
+			</div> */}
 
 			{/* 5. GROWTH & DEPOSITS CHART SECTION */}
-			<div id="section-growth" className="scroll-mt-20">
+			{/* <div id="section-growth" className="scroll-mt-20">
 				<SectionLayout
 					title="Analiza Wzrostu i Depozytów"
 					titleIcon={ChartArea}
@@ -375,7 +395,7 @@ const DashboardAnalytics = ({
 						}
 					/>
 				</SectionLayout>
-			</div>
+			</div> */}
 
 			{/* 6. ASSET LEDGER TABLE SECTION */}
 			<div id="section-ledger" className="scroll-mt-20">

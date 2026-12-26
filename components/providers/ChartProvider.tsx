@@ -6,7 +6,7 @@ import React, {
 	useState,
 	useTransition,
 } from "react";
-import { format, isValid } from "date-fns";
+import { format, isValid, parse } from "date-fns";
 import { usePathname, useSearchParams } from "next/navigation";
 
 import Cookies from "js-cookie";
@@ -100,18 +100,22 @@ export function ChartProvider({
 	const [activeRange, setActiveRange] = useState<string>(
 		() => searchParams.get("range") || "1M",
 	);
-	const [fromDate, setFromDate] = useState<Date | undefined>(() => {
-		const rawFrom = searchParams.get("from") || "";
-		if (!rawFrom || rawFrom === "overview") return undefined;
-		const parsed = new Date(rawFrom);
+
+	// Helper: parse YYYY-MM-DD in local timezone instead of UTC midnight
+	const parseLocalDateParam = (raw: string | null): Date | undefined => {
+		if (!raw || raw === "overview") return undefined;
+		const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+			? parse(raw, "yyyy-MM-dd", new Date())
+			: new Date(raw);
 		return isValid(parsed) ? parsed : undefined;
-	});
-	const [toDate, setToDate] = useState<Date | undefined>(() => {
-		const rawTo = searchParams.get("to") || "";
-		if (!rawTo) return undefined;
-		const parsed = new Date(rawTo);
-		return isValid(parsed) ? parsed : undefined;
-	});
+	};
+
+	const [fromDate, setFromDate] = useState<Date | undefined>(() =>
+		parseLocalDateParam(searchParams.get("from")),
+	);
+	const [toDate, setToDate] = useState<Date | undefined>(() =>
+		parseLocalDateParam(searchParams.get("to")),
+	);
 
 	const syncUrlParams = (updater: (params: URLSearchParams) => void) => {
 		if (typeof window === "undefined") return;

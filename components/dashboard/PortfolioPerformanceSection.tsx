@@ -15,6 +15,7 @@ import {
 	TrendingUp,
 } from "lucide-react";
 import { DashboardAsset, Transaction } from "@/lib/types";
+import { KpiStrip, type KpiStripItem } from "../shared/KpiStrip";
 import {
 	SnapshotAnalyticsInput,
 	prepareCashBalanceAnalytics,
@@ -22,7 +23,6 @@ import {
 	prepareSnapshotAreaAnalytics,
 } from "@/lib/chart-helpers";
 import { format, parse } from "date-fns";
-import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { useMemo, useState } from "react";
 
 import AccordionInfo from "@/components/shared/AccordionInfo";
@@ -32,7 +32,9 @@ import { CATEGORY_LABELS } from "@/lib/constants";
 import { FilterBadge } from "@/components/shared/FilterBadge";
 import { MonthlyDepositsChart } from "@/components/alpha/MonthlyDepositChart";
 import { SectionLayout } from "@/components/shared/SectionLayout";
+import { SectionTabs } from "../shared/SectionTabs";
 import { cn } from "@/lib/utils";
+import { getCurrencySymbol } from "@/lib/utils/format-currency";
 import { pl } from "date-fns/locale";
 import { useChartContext } from "@/components/providers/ChartProvider";
 
@@ -48,8 +50,18 @@ interface PortfolioPerformanceSectionProps {
 }
 
 const TABS = [
-	{ id: "DAILY_PNL", icon: Banknote, label: "Wynik Dzienny" },
-	{ id: "GROWTH", icon: ChartArea, label: "Wzrost Kapitału" },
+	{
+		id: "DAILY_PNL",
+		icon: Banknote,
+		label: "Wynik dzienny",
+		shortLabel: "Dzienny",
+	},
+	{
+		id: "GROWTH",
+		icon: ChartArea,
+		label: "Wzrost kapitału",
+		shortLabel: "Wzrost",
+	},
 	{ id: "CASHFLOWS", icon: ArrowUpDown, label: "Przepływy" },
 ] as const;
 
@@ -61,18 +73,19 @@ function formatDayCaption(dateStr: string): string {
 	return format(parsed, "d MMM yyyy", { locale: pl });
 }
 
-// Responsive hairline dividers for 2-column mobile and 4-column desktop KPI strip
-function getMetricBorderClasses(index: number): string {
-	switch (index) {
-		case 0:
-			return "border-r border-b border-t-border-subtle lg:border-b-0";
-		case 1:
-			return "border-b border-t-border-subtle lg:border-b-0 lg:border-r";
-		case 2:
-			return "border-r border-t-border-subtle";
-		default:
-			return "";
-	}
+// Format signed integer currency values with consistent grouping and tight sign spacing
+function formatSignedAmount(
+	amountPLN: number,
+	convertPLN: (value: number) => number,
+): string {
+	const rounded = Math.round(convertPLN(amountPLN));
+	if (rounded === 0) return "0";
+	const sign = rounded > 0 ? "+" : "\u2212";
+	const grouped = new Intl.NumberFormat("pl-PL", {
+		maximumFractionDigits: 0,
+		useGrouping: "always",
+	} as Intl.NumberFormatOptions).format(Math.abs(rounded));
+	return `${sign}${grouped}`;
 }
 
 export function PortfolioPerformanceSection({
@@ -233,54 +246,96 @@ export function PortfolioPerformanceSection({
 		};
 	}, [absoluteChartData]);
 
-	const kpiItems = [
+	const kpiItems: KpiStripItem[] = [
 		{
 			key: "twr",
 			label: `Stopa TWR (${activeRange})`,
 			icon: TrendingUp,
-			hasValue: periodStats.hasData,
-			isPositive: periodStats.twrPct >= 0,
-			caption: `Zwrot ważony czasem · ${activeRange}`,
-			value: `${periodStats.twrPct >= 0 ? "+" : ""}${periodStats.twrPct.toFixed(2)}%`,
-			isCurrency: false,
+			value: periodStats.hasData
+				? `${periodStats.twrPct >= 0 ? "+" : "\u2212"}${Math.abs(periodStats.twrPct).toFixed(2)}%`
+				: "—",
+			caption: "Zwrot ważony czasem",
+			tone: !periodStats.hasData
+				? "muted"
+				: periodStats.twrPct >= 0
+					? "positive"
+					: "negative",
 		},
 		{
 			key: "pnl",
-			label: `Wynik nominalny (${activeRange})`,
+			label: `Wynik (${activeRange})`,
 			icon: Banknote,
-			hasValue: periodStats.hasData,
-			isPositive: periodStats.totalPnL >= 0,
-			caption: `Zmiana rynkowa bez wpłat · ${currencySymbol}`,
-			value: `${periodStats.totalPnL >= 0 ? "+" : ""}${formatCurrency(convertPLN(periodStats.totalPnL), 0)}`,
-			isCurrency: true,
+			value: periodStats.hasData ? (
+				<AnimatedStat
+					animationKey={`perf-pnl-${activeRange}`}
+					unitKey={currencySymbol}
+					sensitive={true}
+					maskText="••• •••"
+				>
+					{formatSignedAmount(periodStats.totalPnL, convertPLN)}
+				</AnimatedStat>
+			) : (
+				"—"
+			),
+			unit: periodStats.hasData ? currencySymbol : undefined,
+			caption: "Zmiana rynkowa bez wpłat",
+			tone: !periodStats.hasData
+				? "muted"
+				: periodStats.totalPnL >= 0
+					? "positive"
+					: "negative",
 		},
 		{
 			key: "best",
 			label: "Najlepszy dzień",
 			icon: ArrowUpRight,
-			hasValue: Boolean(periodStats.bestDay),
-			isPositive: (periodStats.bestDay?.exactChangePLN ?? 0) >= 0,
+			value: periodStats.bestDay ? (
+				<AnimatedStat
+					animationKey={`perf-best-${activeRange}`}
+					unitKey={currencySymbol}
+					sensitive={true}
+					maskText="••• •••"
+				>
+					{formatSignedAmount(periodStats.bestDay.exactChangePLN, convertPLN)}
+				</AnimatedStat>
+			) : (
+				"—"
+			),
+			unit: periodStats.bestDay ? currencySymbol : undefined,
 			caption: periodStats.bestDay
 				? formatDayCaption(periodStats.bestDay.date)
 				: "Brak danych",
-			value: periodStats.bestDay
-				? `${periodStats.bestDay.exactChangePLN >= 0 ? "+" : ""}${formatCurrency(convertPLN(periodStats.bestDay.exactChangePLN), 0)}`
-				: "—",
-			isCurrency: true,
+			tone: !periodStats.bestDay
+				? "muted"
+				: periodStats.bestDay.exactChangePLN >= 0
+					? "positive"
+					: "negative",
 		},
 		{
 			key: "worst",
 			label: "Najgorszy dzień",
 			icon: ArrowDownRight,
-			hasValue: Boolean(periodStats.worstDay),
-			isPositive: (periodStats.worstDay?.exactChangePLN ?? 0) >= 0,
+			value: periodStats.worstDay ? (
+				<AnimatedStat
+					animationKey={`perf-worst-${activeRange}`}
+					unitKey={currencySymbol}
+					sensitive={true}
+					maskText="••• •••"
+				>
+					{formatSignedAmount(periodStats.worstDay.exactChangePLN, convertPLN)}
+				</AnimatedStat>
+			) : (
+				"—"
+			),
+			unit: periodStats.worstDay ? currencySymbol : undefined,
 			caption: periodStats.worstDay
 				? formatDayCaption(periodStats.worstDay.date)
 				: "Brak danych",
-			value: periodStats.worstDay
-				? `${periodStats.worstDay.exactChangePLN >= 0 ? "+" : ""}${formatCurrency(convertPLN(periodStats.worstDay.exactChangePLN), 0)}`
-				: "—",
-			isCurrency: true,
+			tone: !periodStats.worstDay
+				? "muted"
+				: periodStats.worstDay.exactChangePLN >= 0
+					? "positive"
+					: "negative",
 		},
 	];
 
@@ -300,238 +355,137 @@ export function PortfolioPerformanceSection({
 	);
 
 	return (
-		<SectionLayout
-			title="Centrum Analizy"
-			titleIcon={LineChart}
-			subtitle="Wyniki, wzrost i przepływy"
-			description="Analizuj dzienny wynik rynkowy, długoterminowy wzrost kapitału oraz historię wpłat i wypłat w jednym miejscu."
-			// className={className}
-		>
-			<div className="space-y-4">
-				{/* Analytical tabs matching UserDashboard */}
-				<div
-					role="tablist"
-					aria-label="Moduły analityczne portfela"
-					className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-t-bg-panel border border-t-border"
-				>
-					{TABS.map((tab, idx) => {
-						const isActive = activeTab === tab.id;
-						return (
-							<button
-								key={tab.id}
-								type="button"
-								role="tab"
-								aria-selected={isActive}
-								aria-controls={`portfolio-panel-${tab.id}`}
-								onClick={() => setActiveTab(tab.id)}
-								className={cn(
-									"group flex items-center justify-center sm:justify-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-all duration-200 outline-none cursor-pointer border",
-									idx === 2 && "col-span-2 sm:col-span-1",
-									isActive
-										? "bg-theme-soft border-theme-border text-theme-primary shadow-xs"
-										: "border-transparent text-t-text-tertiary hover:text-t-text-primary bg-t-hover",
-								)}
-							>
-								<span
-									className={cn(
-										"w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-colors",
-										isActive
-											? "bg-t-bg-panel/80 border-theme-border text-theme-primary"
-											: "bg-t-bg-panel/50 border-t-border-subtle text-t-text-tertiary group-hover:text-t-text-primary",
-									)}
-								>
-									<tab.icon className="w-4 h-4" />
-								</span>
-								<span
-									className={cn(
-										"text-[11px] sm:text-xs font-bold uppercase tracking-wider truncate transition-colors",
-										isActive
-											? "text-theme-primary"
-											: "text-t-text-secondary group-hover:text-t-text-primary",
-									)}
-								>
-									{tab.label}
-								</span>
-							</button>
-						);
-					})}
-				</div>
-
-				{/* Compact KPI strip below tablist */}
-				<div className="rounded-xl">
-					<dl className="grid grid-cols-2 lg:grid-cols-4">
-						{kpiItems.map((metric, index) => {
-							const Icon = metric.icon;
-							return (
-								<div
-									key={metric.key}
-									title={metric.caption}
-									className={cn(
-										"flex items-center gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 min-w-0 select-text",
-										getMetricBorderClasses(index),
-									)}
-								>
-									<span
-										aria-hidden="true"
-										className={cn(
-											"w-6 h-6 rounded-full border flex items-center justify-center shrink-0",
-											metric.hasValue
-												? "bg-theme-soft border-theme-border text-theme-primary"
-												: "bg-t-bg-base/70 border-t-border-subtle text-t-text-tertiary/60",
-										)}
-									>
-										<Icon className="w-3 h-3" />
-									</span>
-
-									<div className="flex flex-col min-w-0 gap-0.5">
-										<dt className="text-[9px] font-semibold uppercase tracking-wider text-t-text-tertiary leading-none truncate">
-											{metric.label}
-										</dt>
-										<dd
-											className={cn(
-												"text-sm sm:text-[15px] font-black tracking-tight tabular-nums leading-tight truncate",
-												!metric.hasValue
-													? "text-t-text-tertiary/70 font-bold"
-													: metric.isPositive
-														? "text-emerald-600 dark:text-emerald-400"
-														: "text-rose-600 dark:text-rose-400",
-											)}
-										>
-											{!metric.hasValue ? (
-												"—"
-											) : metric.isCurrency ? (
-												<>
-													<AnimatedStat
-														animationKey={`perf-${metric.key}-${activeRange}`}
-														unitKey={currencySymbol}
-														sensitive={true}
-														maskText="••• •••"
-													>
-														{metric.value}
-													</AnimatedStat>{" "}
-													<span className="text-[10px] font-bold opacity-80">
-														{currencySymbol}
-													</span>
-												</>
-											) : (
-												metric.value
-											)}
-										</dd>
-										<span className="text-[10px] text-t-text-tertiary truncate">
-											{metric.caption}
-										</span>
-									</div>
-								</div>
-							);
-						})}
-					</dl>
-				</div>
-
-				{/* Category filters apply strictly to monthly tabs */}
-				{activeTab !== "DAILY_PNL" && availableCategories.length > 0 && (
-					<div className="flex flex-wrap items-center gap-2 py-0.5">
-						{availableCategories.map((cat) => (
-							<FilterBadge
-								key={cat}
-								id={cat}
-								label={
-									CATEGORY_LABELS[cat as keyof typeof CATEGORY_LABELS] || cat
-								}
-								isSelected={selectedCats.includes(cat)}
-								onToggle={toggleCategory}
-							/>
-						))}
-						<span className="text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary ml-auto">
-							Cała historia miesięczna
+		<div className={cn("w-full", className)}>
+			<SectionLayout
+				title="Centrum Analizy"
+				titleIcon={LineChart}
+				subtitle="Wyniki, wzrost i przepływy"
+				description="Analizuj dzienny wynik rynkowy, długoterminowy wzrost kapitału oraz historię wpłat i wypłat w jednym miejscu."
+			>
+				<div className="space-y-4">
+					{/* Control bar: recessed segmented tabs + quiet context label */}
+					<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+						<SectionTabs
+							tabs={TABS}
+							value={activeTab}
+							onChange={setActiveTab}
+							ariaLabel="Moduły analityczne portfela"
+							panelIdPrefix="portfolio-panel"
+						/>
+						<span className="hidden sm:inline-flex items-center text-[10px] font-bold uppercase tracking-wider text-t-text-tertiary">
+							{activeTab === "DAILY_PNL"
+								? `Zakres: ${activeRange}`
+								: "Cała historia miesięczna"}
 						</span>
 					</div>
-				)}
 
-				{/* Active chart panel */}
-				<div
-					key={activeTab}
-					id={`portfolio-panel-${activeTab}`}
-					role="tabpanel"
-					className="flex flex-col gap-3 animate-in fade-in duration-200 w-full"
-				>
-					{activeTab === "DAILY_PNL" && (
-						<>
-							<div className="relative h-[540px] sm:h-[600px] w-full flex flex-col">
-								{chartLoader}
-								<AbsoluteDailyPnLChart
-									data={absoluteChartData}
-									activeRange={activeRange}
-									onRangeChange={handleRangeChange}
-									dataMode={dataMode}
-									isRangeDisabled={isRangeDisabled}
+					{/* Compact KPI summary strip */}
+					<KpiStrip items={kpiItems} columns={4} />
+
+					{/* Category filters apply strictly to monthly tabs */}
+					{activeTab !== "DAILY_PNL" && availableCategories.length > 0 && (
+						<div className="flex flex-wrap items-center gap-2 py-0.5">
+							{availableCategories.map((cat) => (
+								<FilterBadge
+									key={cat}
+									id={cat}
+									label={
+										CATEGORY_LABELS[cat as keyof typeof CATEGORY_LABELS] || cat
+									}
+									isSelected={selectedCats.includes(cat)}
+									onToggle={toggleCategory}
 								/>
-							</div>
-							<AccordionInfo>
-								Przedstawia dzienną zmianę wartości portfela bez wpływu wpłat i
-								wypłat. Przełącznik zakresu (np. 1M, 3M, YTD, MAX) aktualizuje
-								jednocześnie pasek wskaźników nad wykresem.
-							</AccordionInfo>
-						</>
+							))}
+						</div>
 					)}
 
-					{activeTab === "GROWTH" && (
-						<>
-							{hasHistoryForGrowth && areaPoints.length > 0 ? (
-								<div className="relative h-[500px] sm:h-[540px] w-full flex flex-col">
+					{/* Active chart panel */}
+					<div
+						key={activeTab}
+						id={`portfolio-panel-${activeTab}`}
+						role="tabpanel"
+						className="flex flex-col gap-3 animate-in fade-in duration-200 w-full"
+					>
+						{activeTab === "DAILY_PNL" && (
+							<>
+								<div className="relative h-[540px] sm:h-[600px] w-full flex flex-col">
 									{chartLoader}
-									<AlphaChart
-										data={areaPoints}
-										isCashOnly={isCashOnlyView}
-										isEstimatedReturn={!isCashOnlyView && !isUsingSnapshotTwr}
+									<AbsoluteDailyPnLChart
+										data={absoluteChartData}
+										activeRange={activeRange}
+										onRangeChange={handleRangeChange}
+										dataMode={dataMode}
+										isRangeDisabled={isRangeDisabled}
 									/>
 								</div>
-							) : (
-								<div className="w-full bg-t-bg-panel border border-t-border p-12 rounded-2xl flex flex-col items-center justify-center text-center space-y-2">
-									<p className="text-sm font-semibold text-t-text-primary">
-										Brak historii transakcji dla wybranych kategorii
-									</p>
-									<p className="text-xs text-t-text-tertiary max-w-md">
-										Zaznacz przynajmniej jedną kategorię lub dodaj transakcje,
-										aby wyświetlić krzywą wzrostu kapitału.
-									</p>
-								</div>
-							)}
-							<AccordionInfo>
-								Porównuje skumulowany wkład netto z bieżącą wyceną lub stopą
-								zwrotu dla całej historii miesięcznej portfela. Przełącznik{" "}
-								<strong>Oś: Pełna / Przycięta</strong> pozwala zobaczyć realną
-								skalę od zera albo powiększyć wahania między minimum a maksimum.
-							</AccordionInfo>
-						</>
-					)}
+								<AccordionInfo>
+									Przedstawia dzienną zmianę wartości portfela bez wpływu wpłat
+									i wypłat. Przełącznik zakresu (np. 1M, 3M, YTD, MAX)
+									aktualizuje jednocześnie pasek wskaźników nad wykresem.
+								</AccordionInfo>
+							</>
+						)}
 
-					{activeTab === "CASHFLOWS" && (
-						<>
-							{hasHistoryForGrowth && barPoints.length > 0 ? (
-								<div className="relative h-[500px] sm:h-[540px] w-full flex flex-col">
-									{chartLoader}
-									<MonthlyDepositsChart data={barPoints} />
-								</div>
-							) : (
-								<div className="w-full bg-t-bg-panel border border-t-border p-12 rounded-2xl flex flex-col items-center justify-center text-center space-y-2">
-									<p className="text-sm font-semibold text-t-text-primary">
-										Brak przepływów dla wybranych kategorii
-									</p>
-									<p className="text-xs text-t-text-tertiary max-w-md">
-										Zaznacz kategorie powyżej lub zarejestruj wpłaty/wypłaty w
-										rejestrze transakcji.
-									</p>
-								</div>
-							)}
-							<AccordionInfo>
-								Pokazuje miesięczne wpłaty i wypłaty zewnętrzne z wyłączeniem
-								wewnętrznych rotacji w ramach tego samego miesiąca (np. zakup ze
-								sprzedaży innego waloru).
-							</AccordionInfo>
-						</>
-					)}
+						{activeTab === "GROWTH" && (
+							<>
+								{hasHistoryForGrowth && areaPoints.length > 0 ? (
+									<div className="relative h-[500px] sm:h-[540px] w-full flex flex-col">
+										{chartLoader}
+										<AlphaChart
+											data={areaPoints}
+											isCashOnly={isCashOnlyView}
+											isEstimatedReturn={!isCashOnlyView && !isUsingSnapshotTwr}
+										/>
+									</div>
+								) : (
+									<div className="w-full bg-t-bg-panel border border-t-border p-12 rounded-2xl flex flex-col items-center justify-center text-center space-y-2">
+										<p className="text-sm font-semibold text-t-text-primary">
+											Brak historii transakcji dla wybranych kategorii
+										</p>
+										<p className="text-xs text-t-text-tertiary max-w-md">
+											Zaznacz przynajmniej jedną kategorię lub dodaj transakcje,
+											aby wyświetlić krzywą wzrostu kapitału.
+										</p>
+									</div>
+								)}
+								<AccordionInfo>
+									Porównuje skumulowany wkład netto z bieżącą wyceną lub stopą
+									zwrotu dla całej historii miesięcznej portfela. Przełącznik{" "}
+									<strong>Oś: Pełna / Przycięta</strong> pozwala zobaczyć realną
+									skalę od zera albo powiększyć wahania między minimum a
+									maksimum.
+								</AccordionInfo>
+							</>
+						)}
+
+						{activeTab === "CASHFLOWS" && (
+							<>
+								{hasHistoryForGrowth && barPoints.length > 0 ? (
+									<div className="relative h-[500px] sm:h-[540px] w-full flex flex-col">
+										{chartLoader}
+										<MonthlyDepositsChart data={barPoints} />
+									</div>
+								) : (
+									<div className="w-full bg-t-bg-panel border border-t-border p-12 rounded-2xl flex flex-col items-center justify-center text-center space-y-2">
+										<p className="text-sm font-semibold text-t-text-primary">
+											Brak przepływów dla wybranych kategorii
+										</p>
+										<p className="text-xs text-t-text-tertiary max-w-md">
+											Zaznacz kategorie powyżej lub zarejestruj wpłaty/wypłaty w
+											rejestrze transakcji.
+										</p>
+									</div>
+								)}
+								<AccordionInfo>
+									Pokazuje miesięczne wpłaty i wypłaty zewnętrzne z wyłączeniem
+									wewnętrznych rotacji w ramach tego samego miesiąca (np. zakup
+									ze sprzedaży innego waloru).
+								</AccordionInfo>
+							</>
+						)}
+					</div>
 				</div>
-			</div>
-		</SectionLayout>
+			</SectionLayout>
+		</div>
 	);
 }

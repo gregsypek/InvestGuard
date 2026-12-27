@@ -96,7 +96,7 @@
 		#020617
 	);
 	--color-theme-soft: var(--theme-soft);
-	--color-theme-border: var(--theme-border);
+	/* --color-theme-border: var(--theme-border); */
 	--color-theme-primary: color-mix(
 		in oklab,
 		var(--theme-primary) var(--theme-chroma),

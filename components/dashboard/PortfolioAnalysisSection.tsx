@@ -634,37 +634,6 @@ export function PortfoliosAnalysisSection({
 									sortBy={chartsSortBy}
 									filterCategory={effectiveChartsFilterCategory}
 								/>
-
-								{/* <div className="flex flex-col gap-3 pt-1">
-									<div className="flex flex-wrap items-center justify-between gap-2">
-										<div>
-											<h3 className="text-sm font-bold tracking-tight text-t-text-primary">
-												Szczegółowy skład kategorii
-											</h3>
-											<p className="text-xs text-t-text-tertiary">
-												Posortowano według filtra wybranego powyżej (bez pustych
-												sald zerowych).
-											</p>
-										</div>
-										{addAssetPortfolioId && (
-											<SafeActionButton
-												label="Dodaj Aktywo"
-												icon={Plus}
-												isDemo={isDemo}
-												variant="outline"
-												href={`/dashboard/${addAssetPortfolioId}/add-asset`}
-												className="border-t-border bg-t-bg-panel text-t-text-primary hover:text-theme-primary"
-											/>
-										)}
-									</div>
-
-									<CategoryTable
-										data={categoryStats}
-										totalValue={selectedTotalValue}
-										sortBy={chartsSortBy}
-										hideSortControl={true}
-									/>
-								</div> */}
 							</div>
 						)}
 					</div>

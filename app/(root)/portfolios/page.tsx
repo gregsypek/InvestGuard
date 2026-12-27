@@ -71,14 +71,15 @@ export default async function PortfoliosPage({ searchParams }: Props) {
 	const { totalValue, portfoliosCount, assetsCount, categoryTotals } =
 		getGlobalStats(portfolios as any);
 
-	const { simulatedSnapshots, realSnapshots, oldestRealSnapshotDate } =
-		await getPortfolioSnapshotsHistory(portfolios, historySearchParams, userId);
-
-	// Fetch full snapshot history across all user portfolios (independent of ?range= filter)
+	// Fetch range-scoped history and full snapshot series concurrently
 	const portfolioIds = portfolios.map((p) => p.id);
-	const fullSnapshots =
+	const [
+		{ simulatedSnapshots, realSnapshots, oldestRealSnapshotDate },
+		fullSnapshots,
+	] = await Promise.all([
+		getPortfolioSnapshotsHistory(portfolios, historySearchParams, userId),
 		portfolioIds.length > 0
-			? await db.portfolioSnapshot.findMany({
+			? db.portfolioSnapshot.findMany({
 					where: { portfolioId: { in: portfolioIds } },
 					orderBy: { date: "asc" },
 					select: {
@@ -92,7 +93,8 @@ export default async function PortfoliosPage({ searchParams }: Props) {
 						twrIndex: true,
 					},
 				})
-			: [];
+			: Promise.resolve([]),
+	]);
 
 	return (
 		<div className="space-y-10">

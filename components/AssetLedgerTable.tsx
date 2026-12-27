@@ -10,7 +10,6 @@ import {
 	HandCoins,
 	LayoutGrid,
 	LayoutList,
-	Lock,
 	MoreHorizontal,
 	PlusCircle,
 	Scale,
@@ -25,7 +24,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import React, { useEffect, useMemo, useState, useTransition } from "react";
+import React, { useMemo, useState, useTransition } from "react";
 import {
 	Table,
 	TableBody,
@@ -37,8 +36,9 @@ import {
 import {
 	adjustAssetAction,
 	sellAssetAction,
-	updateAssetValues,
 } from "@/lib/actions/asset-actions";
+import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { AdjustAssetModal } from "./AdjustAssetModal";
 import { AssetFilterPanel } from "./shared/AssetFilterPanel";
@@ -49,40 +49,29 @@ import Link from "next/link";
 import PaginatedBar from "./shared/PaginatedBar";
 import PremiumDeleteModal from "./shared/PremiumDeleteModal";
 import { Progress } from "@/components/ui/progress";
-import QuickAdjustCell from "./QuickAdjustCell";
 import { QuickDepositForm } from "./ui/QuickDepositForm";
 import { SellAssetModal } from "./SellAssetModal";
 import { calculateAssetPL } from "@/lib/calculations";
 import { cn } from "@/lib/utils";
 import { deleteAsset } from "@/lib/actions/portfolio.actions";
-import { formatCurrency } from "@/lib/utils/format-currency";
-import { getCurrencySymbol } from "@/lib/utils/format-currency";
 import { toast } from "sonner";
 import { useChartContext } from "@/components/providers/ChartProvider";
-import { useRouter } from "next/navigation";
-import { useSearchParams } from "next/navigation";
 import { useSortedAssets } from "@/lib/hooks/useSortedAssets";
 
 interface Props {
 	portfolio: PortfolioWithAssets;
 	isDemo?: boolean;
 	allPortfoliosWithCash: { id: string; name: string }[];
+	highlightedId?: string | null;
 }
 
 type ChartPoint = { date: string; amount: number };
 
-// EN: Helper function to clean up messy ETF/Asset names into a premium, readable format
+// Clean up verbose ETF/asset names into a compact, readable format
 function formatAssetName(rawName: string) {
 	let cleanName = String(rawName || "Nieznane Aktywo");
-	let isETF = false;
-	let provider = null;
+	let provider: string | null = null;
 
-	// 1. Check if it's an ETF
-	if (cleanName.includes("ETF") || cleanName.includes("UCITS")) {
-		isETF = true;
-	}
-
-	// 2. Extract provider names
 	const providers = [
 		"iShares",
 		"Vanguard",
@@ -99,7 +88,6 @@ function formatAssetName(rawName: string) {
 		}
 	}
 
-	// 3. Remove typical ETF clutter and currency tags
 	cleanName = cleanName
 		.replace(/UCITS/g, "")
 		.replace(/ETF/g, "")
@@ -112,34 +100,64 @@ function formatAssetName(rawName: string) {
 		.replace(/\s+/g, " ")
 		.trim();
 
-	// 4. Fallback if the name was entirely composed of removed tags
 	if (cleanName.length === 0) {
 		cleanName = rawName;
 	}
 
-	return { cleanName, isETF, provider };
+	return { cleanName, provider };
+}
+
+// Format signed numbers with a proper typographic minus and no "-0.00" output
+function formatSignedCurrency(amount: number, decimals = 2): string {
+	const threshold = decimals > 0 ? 0.5 / Math.pow(10, decimals) : 0.5;
+	const normalized = Math.abs(amount) < threshold ? 0 : amount;
+	const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+	return `${sign}${formatCurrency(Math.abs(normalized), decimals)}`;
+}
+
+function formatSignedPercent(value: number): string {
+	const normalized = Math.abs(value) < 0.005 ? 0 : value;
+	const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+	return `${sign}${Math.abs(normalized).toFixed(2)}%`;
+}
+
+function getAssetTransactions(
+	histories: TransactionHistory[],
+	asset: { id: string; ticker: string | null; category: string },
+): TransactionHistory[] {
+	const isAggregatedBond = asset.id === "bonds-summary-id";
+	return (
+		isAggregatedBond
+			? histories.filter((tx) => tx.category === "BONDS")
+			: histories.filter(
+					(tx) => tx.ticker === asset.ticker && tx.category === asset.category,
+				)
+	).sort(
+		(a, b) =>
+			new Date(b.executedAt).getTime() - new Date(a.executedAt).getTime(),
+	);
 }
 
 const AssetLedgerTable = ({
 	portfolio,
 	allPortfoliosWithCash,
 	isDemo,
+	highlightedId: highlightedIdProp,
 }: Props) => {
 	const router = useRouter();
-
-	// 🚀 POBIERAMY GLOBALNĄ WALUTĘ I PRZELICZNIK
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 	const { assets } = portfolio;
 	const searchParams = useSearchParams();
-	const highlightedId = searchParams.get("newAssetId");
+	const highlightedId = highlightedIdProp ?? searchParams.get("newAssetId");
+
 	const [showFullHistory, setShowFullHistory] = useState(false);
 	const [expandedAssetId, setExpandedAssetId] = useState<string | null>(null);
 	const [currentPage, setCurrentPage] = useState(1);
 	const [filterCategory, setFilterCategory] = useState("ALL");
-
-	// 🚀 EN: Premium UX - View Mode State (Table vs Mobile Cards)
 	const [viewMode, setViewMode] = useState<"table" | "cards">("table");
+	const [hideClosed, setHideClosed] = useState(true);
+	const [sortBy, setSortBy] = useState("ACTIVITY");
 
 	const [assetToSell, setAssetToSell] = useState<AssetWithUI | null>(null);
 	const [assetToAdjust, setAssetToAdjust] = useState<AssetWithUI | null>(null);
@@ -147,7 +165,31 @@ const AssetLedgerTable = ({
 	const [isDepositModalOpen, setIsDepositModalOpen] = useState(false);
 	const [isPending, startTransition] = useTransition();
 
-	// --- LOGIC AGGREGATION & DATA ENRICHMENT ---
+	// Reset pagination and collapsed state whenever filters or sorting change
+	const handleToggleHideClosed = () => {
+		setHideClosed((prev) => !prev);
+		setCurrentPage(1);
+		setExpandedAssetId(null);
+	};
+
+	const handleSortChange = (nextSort: string) => {
+		setSortBy(nextSort);
+		setCurrentPage(1);
+		setExpandedAssetId(null);
+	};
+
+	const handleCategoryChange = (nextCategory: string) => {
+		setFilterCategory(nextCategory);
+		setCurrentPage(1);
+		setExpandedAssetId(null);
+	};
+
+	const handlePageChange = (nextPage: number) => {
+		setCurrentPage(nextPage);
+		setExpandedAssetId(null);
+		setShowFullHistory(false);
+	};
+
 	const assetsWithPL = useMemo(() => {
 		const standardAssets = assets.filter((a) => a.category !== "BONDS");
 		const bondAssets = assets.filter((a) => a.category === "BONDS");
@@ -200,17 +242,12 @@ const AssetLedgerTable = ({
 				currentValue: asset.currentValue ?? 0,
 			});
 			const cleanTicker = asset.ticker ? asset.ticker.split("_")[0] : "ASSET";
+			const { cleanName, provider } = formatAssetName(asset.name || "");
 
-			// EN: Clean up names via the new formatter function
-			const { cleanName, isETF, provider } = formatAssetName(asset.name || "");
-
-			// 🚀 EN: Advanced analytics calculations (PLN - 4 decimals precision)
 			const avgPrice =
 				asset.quantity > 0 ? (asset.investedCapital ?? 0) / asset.quantity : 0;
 			const currentPrice =
 				asset.quantity > 0 ? (asset.currentValue ?? 0) / asset.quantity : 0;
-
-			// 🚀 FIX: Usunięto "* 100", zakładając że API zapisuje odchylenie bezpośrednio (np. 4.17 jako 4.17%)
 			const dailyChangePct = asset.dailyChange ?? 0;
 
 			return {
@@ -219,17 +256,13 @@ const AssetLedgerTable = ({
 				profitPercent,
 				cleanTicker,
 				cleanName,
-				isETF,
 				provider,
 				avgPrice,
 				currentPrice,
 				dailyChangePct,
 			};
 		});
-	}, [assets, portfolio]);
-
-	const [hideClosed, setHideClosed] = useState(true);
-	const [sortBy, setSortBy] = useState("ACTIVITY");
+	}, [assets, portfolio.id]);
 
 	const filteredAndSortedAssets = useSortedAssets(
 		assetsWithPL,
@@ -239,7 +272,13 @@ const AssetLedgerTable = ({
 		filterCategory,
 	);
 
-	const startIndex = (currentPage - 1) * PAGE_ITEMS;
+	// Clamp active page so deleting items on the last page never leaves an empty view
+	const totalPages = Math.max(
+		1,
+		Math.ceil(filteredAndSortedAssets.length / PAGE_ITEMS),
+	);
+	const safePage = Math.min(currentPage, totalPages);
+	const startIndex = (safePage - 1) * PAGE_ITEMS;
 	const endIndex = startIndex + PAGE_ITEMS;
 	const paginatedAssets = filteredAndSortedAssets.slice(startIndex, endIndex);
 
@@ -248,7 +287,6 @@ const AssetLedgerTable = ({
 		[assets],
 	);
 
-	// --- HANDLERS ---
 	const handleConfirmSell = (data: {
 		quantity: number;
 		price: number;
@@ -314,16 +352,129 @@ const AssetLedgerTable = ({
 		}));
 	}, [assets]);
 
+	const renderRowActions = (asset: AssetWithUI) => {
+		const isAggregatedBond = asset.id === "bonds-summary-id";
+		if (isAggregatedBond) {
+			if (isDemo) return null;
+			return (
+				<Link
+					href="/bond-reports"
+					className="inline-flex items-center justify-center p-1.5 rounded-md text-t-text-tertiary hover:text-theme-primary hover:bg-theme-soft transition-colors"
+					title="Raport obligacji"
+				>
+					<ExternalLink className="w-3.5 h-3.5" />
+				</Link>
+			);
+		}
+
+		return (
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<button
+						type="button"
+						aria-label={`Akcje dla ${asset.cleanName}`}
+						className="inline-flex items-center justify-center p-1.5 rounded-md text-t-text-tertiary hover:text-t-text-primary hover:bg-t-hover transition-colors outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/40 cursor-pointer"
+					>
+						<MoreHorizontal className="w-4 h-4" />
+					</button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent
+					align="end"
+					className="w-44 bg-t-bg-panel border-t-border text-t-text-primary"
+				>
+					{asset.category === "CASH" && (
+						<DropdownMenuItem
+							className="cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover text-emerald-600 dark:text-emerald-400"
+							onClick={(e) => {
+								e.stopPropagation();
+								if (isDemo) return toast.error("Akcja zablokowana");
+								setIsDepositModalOpen(true);
+							}}
+						>
+							<PlusCircle className="mr-2 h-4 w-4" />
+							Zasil portfel
+						</DropdownMenuItem>
+					)}
+
+					<DropdownMenuItem
+						className="cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover"
+						disabled={asset.quantity === 0 && asset.category !== "CASH"}
+						onClick={(e) => {
+							e.stopPropagation();
+							if (isDemo) return toast.error("Akcja zablokowana");
+							setAssetToSell(asset);
+						}}
+					>
+						<HandCoins className="mr-2 h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+						{asset.category === "CASH" ? "Wypłać gotówkę" : "Sprzedaj"}
+					</DropdownMenuItem>
+
+					{asset.category !== "CASH" && (
+						<DropdownMenuItem
+							className="cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover"
+							disabled={asset.quantity === 0}
+							onClick={(e) => {
+								e.stopPropagation();
+								if (isDemo) return toast.error("Akcja zablokowana");
+								setAssetToAdjust(asset);
+							}}
+						>
+							<Scale className="mr-2 h-4 w-4 text-theme-primary" />
+							Korekta pozycji
+						</DropdownMenuItem>
+					)}
+
+					{asset.category !== "CASH" && (
+						<>
+							<DropdownMenuSeparator className="bg-t-border-subtle" />
+							<DropdownMenuItem
+								className="cursor-pointer font-medium text-rose-600 dark:text-rose-400 focus:text-rose-600 dark:focus:text-rose-400 hover:bg-rose-500/10 focus:bg-rose-500/10"
+								onClick={(e) => {
+									e.stopPropagation();
+									if (isDemo) return toast.error("Akcja zablokowana");
+									setAssetToDelete(asset);
+								}}
+							>
+								<Trash2 className="mr-2 h-4 w-4" />
+								Usuń
+							</DropdownMenuItem>
+						</>
+					)}
+				</DropdownMenuContent>
+			</DropdownMenu>
+		);
+	};
+
+	const renderDailyBadge = (pct: number) => {
+		const toneClass =
+			pct > 0
+				? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+				: pct < 0
+					? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+					: "bg-black/[0.04] dark:bg-white/[0.05] text-t-text-tertiary";
+
+		return (
+			<span
+				className={cn(
+					"inline-flex items-center justify-end px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums leading-none whitespace-nowrap",
+					toneClass,
+				)}
+			>
+				{formatSignedPercent(pct)}
+			</span>
+		);
+	};
+
 	return (
 		<>
-			{/* EN: Premium Toolbar: Filters + View Mode Toggles */}
-			<div className="flex flex-col md:flex-row gap-4 items-end md:items-center justify-between mb-4 w-full">
-				<div className="flex-1 w-full overflow-x-auto no-scrollbar">
+			{/* Toolbar: filters + recessed segmented view toggle matching SectionTabs */}
+			<div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between mb-3 w-full">
+				<div className="flex-1 w-full min-w-0 overflow-x-auto no-scrollbar">
 					<AssetFilterPanel
 						hideClosed={hideClosed}
-						onToggleHideClosed={() => setHideClosed(!hideClosed)}
+						onToggleHideClosed={handleToggleHideClosed}
 						sortBy={sortBy}
-						onSortChange={setSortBy}
+						onSortChange={handleSortChange}
 						sortOptions={[
 							{ id: "ACTIVITY", label: "Ostatnia aktywność" },
 							{ id: "PROFIT", label: "Zysk" },
@@ -333,858 +484,780 @@ const AssetLedgerTable = ({
 							{ id: "VALUE", label: "Wartość" },
 						]}
 						filterCategory={filterCategory}
-						onCategoryChange={setFilterCategory}
+						onCategoryChange={handleCategoryChange}
 						availableCategories={activeCategories}
 					/>
 				</div>
 
-				{/* EN: View Mode Toggles (Desktop & Mobile) */}
-				<div className="flex items-center gap-1 bg-black/5 dark:bg-white/5 p-1 rounded-lg border border-t-border-subtle shrink-0">
+				<div
+					role="group"
+					aria-label="Tryb widoku rejestru"
+					className="self-end sm:self-auto inline-flex items-center gap-0.5 rounded-lg border border-t-border-subtle bg-black/5 dark:bg-white/5 p-0.5 shrink-0"
+				>
 					<button
+						type="button"
+						aria-pressed={viewMode === "table"}
 						onClick={() => setViewMode("table")}
 						className={cn(
-							"p-1.5 rounded-md transition-all flex items-center justify-center",
+							"inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer",
 							viewMode === "table"
 								? "bg-t-bg-panel text-theme-primary shadow-sm"
 								: "text-t-text-tertiary hover:text-t-text-primary",
 						)}
-						title="Widok Tabeli"
+						title="Widok tabeli"
 					>
-						<LayoutList size={16} />
+						<LayoutList className="w-3.5 h-3.5 shrink-0" />
+						<span className="hidden sm:inline">Tabela</span>
 					</button>
 					<button
+						type="button"
+						aria-pressed={viewMode === "cards"}
 						onClick={() => setViewMode("cards")}
 						className={cn(
-							"p-1.5 rounded-md transition-all flex items-center justify-center",
+							"inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer",
 							viewMode === "cards"
 								? "bg-t-bg-panel text-theme-primary shadow-sm"
 								: "text-t-text-tertiary hover:text-t-text-primary",
 						)}
-						title="Widok Kafelków"
+						title="Widok kafelków"
 					>
-						<LayoutGrid size={16} />
+						<LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+						<span className="hidden sm:inline">Kafelki</span>
 					</button>
 				</div>
 			</div>
 
-			{/* ========================================= */}
-			{/* VIEW MODE 1: TRADITIONAL TABLE */}
-			{/* ========================================= */}
+			{/* VIEW MODE 1: CLEAN PANEL TABLE */}
 			{viewMode === "table" && (
-				<div className="w-full overflow-x-auto no-scrollbar pb-4 animate-in fade-in duration-300">
-					<Table className="min-w-[600px] lg:min-w-[900px] xl:min-w-full">
-						<TableHeader>
-							<TableRow className="border-b border-t-border-subtle hover:bg-transparent ">
-								<TableHead className="sticky left-0 rounded-tl-2xl z-20 bg-t-bg-sticky min-w-[160px] sm:min-w-[220px]  text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary py-4 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.1)] dark:shadow-[4px_0_12px_-4px_rgba(0,0,0,0.5)] border-none">
-									Aktywo
-								</TableHead>
-								<TableHead className="hidden lg:table-cell w-32 xl:w-36 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary border-none">
-									Cena (Śr. / Akt.)
-								</TableHead>
-								<TableHead className="hidden sm:table-cell w-28 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary border-none text-center">
-									24h Zmiana
-								</TableHead>
-								<TableHead className="w-28 sm:w-32 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary text-center border-none">
-									Alokacja (%)
-								</TableHead>
-								<TableHead className="w-28 sm:w-32 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary text-center border-none">
-									Korekta
-								</TableHead>
-								<TableHead className="text-right text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary w-32 border-none">
-									Zysk / Strata
-								</TableHead>
-
-								<TableHead className="text-right text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary w-32 sm:w-36 border-none pr-2">
-									Wartość{" "}
-									<span className="hidden lg:inline-table">Rynkowa</span>
-								</TableHead>
-								<TableHead className="w-10 border-none px-0"></TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{paginatedAssets.length === 0 ? (
-								<TableRow>
-									<TableCell
-										colSpan={8}
-										className="text-center py-16 text-t-text-tertiary font-medium border-none"
-									>
-										Portfel jest pusty lub brak wyników filtrowania.
-									</TableCell>
+				<div className="rounded-xl border border-t-border-subtle bg-t-bg-panel overflow-hidden animate-in fade-in duration-200">
+					<div className="w-full overflow-x-auto no-scrollbar">
+						<Table className="min-w-[540px] lg:min-w-[780px] xl:min-w-full">
+							<TableHeader>
+								<TableRow className="border-b border-t-border-subtle bg-black/[0.02] dark:bg-white/[0.02] hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
+									<TableHead className="sticky left-0 z-20 bg-t-bg-sticky border-r border-t-border-subtle/70 xl:border-r-0 min-w-[170px] sm:min-w-[230px] lg:min-w-[260px] h-10 px-3 text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary">
+										Aktywo
+									</TableHead>
+									<TableHead className="hidden lg:table-cell h-10 px-3 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-32">
+										Cena (Akt. / Śr.)
+									</TableHead>
+									<TableHead className="hidden sm:table-cell h-10 px-3 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-24">
+										24h
+									</TableHead>
+									<TableHead className="h-10 px-3 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-24 sm:w-28">
+										Udział
+									</TableHead>
+									<TableHead className="h-10 px-3 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-28 sm:w-32">
+										Wynik P&amp;L
+									</TableHead>
+									<TableHead className="h-10 px-3 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-32 sm:w-36">
+										Wartość
+									</TableHead>
+									<TableHead className="h-10 w-10 px-2" />
 								</TableRow>
-							) : (
-								paginatedAssets.map((asset, index) => {
-									const isLastRow = index === paginatedAssets.length - 1;
-									const isAggregatedBond = asset.id === "bonds-summary-id";
+							</TableHeader>
+							<TableBody>
+								{paginatedAssets.length === 0 ? (
+									<TableRow className="hover:bg-transparent border-none">
+										<TableCell
+											colSpan={7}
+											className="text-center py-14 text-sm text-t-text-tertiary font-medium"
+										>
+											Portfel jest pusty lub brak wyników filtrowania.
+										</TableCell>
+									</TableRow>
+								) : (
+									paginatedAssets.map((asset, index) => {
+										const isLastRow = index === paginatedAssets.length - 1;
+										const isAggregatedBond = asset.id === "bonds-summary-id";
+										const isCash = asset.category === "CASH";
+										const isClosed =
+											asset.quantity === 0 && !isAggregatedBond && !isCash;
 
-									const assetHistory = (
-										isAggregatedBond
-											? portfolio.transactionHistories.filter(
-													(tx) => tx.category === "BONDS",
-												)
-											: portfolio.transactionHistories.filter(
-													(tx) =>
-														tx.ticker === asset.ticker &&
-														tx.category === asset.category,
-												)
-									).sort(
-										(a, b) =>
-											new Date(b.executedAt).getTime() -
-											new Date(a.executedAt).getTime(),
-									);
+										const assetHistory = getAssetTransactions(
+											portfolio.transactionHistories,
+											asset,
+										);
 
-									const chartData = [...assetHistory]
-										.sort(
-											(a, b) =>
-												new Date(a.executedAt).getTime() -
-												new Date(b.executedAt).getTime(),
-										)
-										.reduce((acc: ChartPoint[], tx) => {
-											let valueToAdd = 0;
+										const chartData = [...assetHistory]
+											.sort(
+												(a, b) =>
+													new Date(a.executedAt).getTime() -
+													new Date(b.executedAt).getTime(),
+											)
+											.reduce((acc: ChartPoint[], tx) => {
+												let valueToAdd = 0;
 
-											// 🚀 FIX: Gotówkę i Obligacje liczymy po WARTOŚCI (executedValue) i uwzględniamy DEPOSIT
-											if (isAggregatedBond || asset.category === "CASH") {
-												const isNegative =
-													tx.type === "SELL" ||
-													(tx.type === "INTEREST" && tx.executedValue < 0);
-												valueToAdd = isNegative
-													? -Math.abs(convertPLN(tx.executedValue))
-													: Math.abs(convertPLN(tx.executedValue));
-											} else {
-												// Zwykłe akcje liczymy po SZTUKACH (quantity)
-												const isNegative = tx.type === "SELL";
-												valueToAdd = isNegative
-													? -Math.abs(tx.quantity)
-													: Math.abs(tx.quantity);
-											}
+												// Track cash and aggregated bonds by monetary value, equities by unit quantity
+												if (isAggregatedBond || isCash) {
+													const isNegative =
+														tx.type === "SELL" ||
+														((tx.type === "INTEREST" || tx.type === "UPDATE") &&
+															tx.executedValue < 0);
+													valueToAdd = isNegative
+														? -Math.abs(convertPLN(tx.executedValue))
+														: Math.abs(convertPLN(tx.executedValue));
+												} else if (tx.type === "UPDATE") {
+													valueToAdd = tx.quantity;
+												} else {
+													const isNegative = tx.type === "SELL";
+													valueToAdd = isNegative
+														? -Math.abs(tx.quantity)
+														: Math.abs(tx.quantity);
+												}
 
-											const lastAmount =
-												acc.length > 0 ? acc[acc.length - 1].amount : 0;
+												const lastAmount =
+													acc.length > 0 ? acc[acc.length - 1].amount : 0;
 
-											acc.push({
-												date: new Date(tx.executedAt).toLocaleDateString(),
-												amount: lastAmount + valueToAdd,
-											});
-											return acc;
-										}, []);
-									const hasHistory = assetHistory.length > 0;
-									const isExpanded = expandedAssetId === asset.id && hasHistory;
-									const isHighlighted = asset.id === highlightedId;
+												acc.push({
+													date: new Date(tx.executedAt).toLocaleDateString(
+														"pl-PL",
+													),
+													amount: lastAmount + valueToAdd,
+												});
+												return acc;
+											}, []);
 
-									const visibleHistory = showFullHistory
-										? assetHistory
-										: assetHistory.slice(0, 3);
+										const hasHistory = assetHistory.length > 0;
+										const isExpanded =
+											expandedAssetId === asset.id && hasHistory;
+										const isHighlighted = asset.id === highlightedId;
+										const visibleHistory = showFullHistory
+											? assetHistory
+											: assetHistory.slice(0, 3);
 
-									const share =
-										totalPortfolioValue <= 0
-											? 0
-											: Number(
-													(
-														((asset.currentValue ?? 0) / totalPortfolioValue) *
-														100
-													).toFixed(1),
-												);
-									const categoryColor =
-										COLORS[asset.category as keyof typeof COLORS] || "#64748b";
+										const share =
+											totalPortfolioValue <= 0
+												? 0
+												: Math.min(
+														100,
+														Math.max(
+															0,
+															Number(
+																(
+																	((asset.currentValue ?? 0) /
+																		totalPortfolioValue) *
+																	100
+																).toFixed(1),
+															),
+														),
+													);
+										const categoryColor =
+											COLORS[asset.category as keyof typeof COLORS] ||
+											"#64748b";
 
-									return (
-										<React.Fragment key={asset.id}>
-											<TableRow
-												className={cn(
-													"border-b border-t-border-subtle transition-colors group",
-													hasHistory
-														? "cursor-pointer hover:bg-t-hover"
-														: "opacity-90",
-													isExpanded && "bg-t-bg-base",
-													isHighlighted && "bg-blue-500/5",
-													asset.quantity === 0 &&
-														!isAggregatedBond &&
-														asset.category !== "CASH" &&
-														"opacity-50 grayscale",
-												)}
-												onClick={() => {
-													if (hasHistory) {
-														setExpandedAssetId(
-															isExpanded ? null : (asset.id as string),
-														);
-														setShowFullHistory(false);
-													}
-												}}
-											>
-												<TableCell
+										// Pass only actual trade/deposit events so UPDATE/INTEREST never plot as SELL
+										const chartTransactions = assetHistory
+											.filter(
+												(tx) =>
+													tx.type === "BUY" ||
+													tx.type === "DEPOSIT" ||
+													tx.type === "SELL",
+											)
+											.map((tx) => ({
+												date: new Date(tx.executedAt)
+													.toISOString()
+													.split("T")[0],
+												type: (tx.type === "SELL" ? "SELL" : "BUY") as
+													| "BUY"
+													| "SELL",
+												price:
+													tx.quantity !== 0
+														? Math.abs(tx.executedValue / tx.quantity)
+														: 0,
+											}));
+
+										return (
+											<React.Fragment key={asset.id}>
+												<TableRow
 													className={cn(
-														"sticky left-0 z-10 py-2 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.1)] dark:shadow-[4px_0_12px_-4px_rgba(0,0,0,0.5)] border-none transition-colors",
-														// 🚀 FIX: Przenosimy ograniczenia szerokości bezpośrednio na komórkę tabeli (td)
-														"w-[180px] sm:w-[240px] md:w-[280px] lg:w-[320px] max-w-[320px]",
-														isExpanded
-															? "bg-t-bg-sticky-hover"
-															: "bg-t-bg-sticky group-hover:bg-t-bg-sticky-hover",
-														isLastRow && !isExpanded && "rounded-bl-xl",
+														"border-t-border-subtle transition-colors group",
+														isLastRow && !isExpanded
+															? "border-b-0"
+															: "border-b",
+														hasHistory && "cursor-pointer hover:bg-t-hover/60",
+														isExpanded && "bg-t-hover/40",
+														isHighlighted && "bg-theme-soft/50",
+														isClosed && "opacity-55 grayscale",
 													)}
+													onClick={() => {
+														if (hasHistory) {
+															setExpandedAssetId(
+																isExpanded ? null : (asset.id as string),
+															);
+															setShowFullHistory(false);
+														}
+													}}
 												>
-													{/* 🚀 FIX: Dodajemy klasę truncate oraz w-full do kontenera z flexem, aby wymusić sztywne ramy */}
-													<div className="flex items-center gap-2 md:gap-3 pl-1 overflow-hidden w-full">
-														{hasHistory && (
-															<ChevronDown
-																className={cn(
-																	"h-4 w-4 shrink-0 text-t-text-tertiary group-hover:text-t-text-secondary transition-all duration-200",
-																	isExpanded ? "rotate-180" : "rotate-0",
-																)}
-															/>
-														)}
-														<AssetLogo
-															ticker={asset.ticker || ""}
-															className="w-6 h-6 md:w-8 md:h-8 drop-shadow-sm shrink-0"
-														/>
-
-														{/* 🚀 FIX: min-w-0 jest kluczowe w flexboxie, żeby element potrafił się zmniejszyć poniżej zawartości */}
-														<div className="flex flex-col justify-center min-w-0 flex-1">
-															<div
-																// 🚀 FIX: Usunąłem długie, sztywne max-w-[...] na rzecz pełnego dopasowania do rodzica w-full z truncate
-																className="font-bold text-xs md:text-sm text-t-text-primary truncate w-full tracking-tight flex items-center gap-1.5"
-																title={asset.cleanName}
-															>
-																{asset.cleanName}
-															</div>
-															<div className="flex items-center gap-1.5 md:mt-0.5 truncate">
-																<div
-																	className="w-1.5 h-1.5 rounded-full opacity-80 shrink-0"
-																	style={{ backgroundColor: categoryColor }}
-																/>
-																{asset.provider && (
-																	<span className="hidden xl:inline text-[9px] font-bold text-t-text-tertiary tracking-wider uppercase border border-t-border-subtle rounded-sm px-1.5">
-																		{asset.provider}
-																	</span>
-																)}
-																<span className="text-[10px] md:text-[9px] font-bold text-t-text-secondary font-mono sm:bg-black/5 dark:sm:bg-white/5 sm:border sm:border-black/10 dark:sm:border-white/10 px-0 sm:px-1.5 py-0.5 rounded-sm uppercase tracking-wider truncate">
-																	{asset.cleanTicker}
-																</span>
-																<span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold tracking-wide shrink-0">
-																	{isAggregatedBond ||
-																		`${formatCurrency(asset.quantity ?? 0, 2)} szt`}
-																</span>
-															</div>
-														</div>
-													</div>
-												</TableCell>
-
-												<TableCell className="border-none hidden lg:table-cell">
-													{isAggregatedBond || asset.category === "CASH" ? (
-														<span className="text-sm text-t-text-tertiary font-bold text-center block">
-															—
-														</span>
-													) : (
-														<div className="flex flex-col gap-0.5 min-w-max">
-															<span className="text-[10px] text-t-text-tertiary font-mono tracking-tight flex justify-center gap-3">
-																<span>Śr:</span>
-																<span className="text-t-text-secondary">
-																	{/* 🚀 FIX: Przepuszczenie średniej ceny przez convertPLN */}
-																	{formatCurrency(
-																		convertPLN(asset.avgPrice as number),
-																		2,
-																	)}
-																	{currencySymbol}
-																</span>
-															</span>
-															<span className="text-[11px] text-t-text-primary font-mono font-bold flex  justify-center border-t border-t-border-subtle pt-0.5 mt-0.5 gap-3">
-																<span>Akt:</span>
-																<span className="text-blue-500 dark:text-blue-400">
-																	{/* 🚀 FIX: Przepuszczenie aktualnej ceny przez convertPLN */}
-																	{formatCurrency(
-																		convertPLN(asset.currentPrice as number),
-																		2,
-																	)}
-																	{currencySymbol}
-																</span>
-															</span>
-														</div>
-													)}
-												</TableCell>
-
-												<TableCell className="border-none hidden sm:table-cell text-center">
-													{isAggregatedBond || asset.category === "CASH" ? (
-														<span className="text-sm text-t-text-tertiary font-bold">
-															—
-														</span>
-													) : (
-														<span
-															className={cn(
-																"px-2 py-1 rounded border font-bold text-[10px] font-mono tracking-wider whitespace-nowrap",
-																(asset.dailyChangePct as number) > 0
-																	? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-																	: (asset.dailyChangePct as number) < 0
-																		? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
-																		: "bg-black/5 dark:bg-white/5 text-t-text-secondary border-t-border-subtle",
-															)}
-														>
-															{(asset.dailyChangePct as number) > 0 ? "+" : ""}
-															{(asset.dailyChangePct as number).toFixed(2)}%
-														</span>
-													)}
-												</TableCell>
-
-												<TableCell className="border-none">
-													<div className="space-y-1.5 pr-2 sm:pr-4">
-														<div className="flex justify-center text-[10px] font-bold">
-															<span className="text-t-text-primary font-mono">
-																{share}%
-															</span>
-														</div>
-														<Progress
-															value={share}
-															indicatorColor={categoryColor}
-															className="h-2 bg-slate-200 dark:bg-slate-800"
-														/>
-													</div>
-												</TableCell>
-
-												<TableCell className="border-none">
-													{isAggregatedBond ? (
-														<span className="text-[9px] text-t-text-tertiary uppercase tracking-widest block text-center font-bold">
-															Auto-kalkulacja
-														</span>
-													) : asset.quantity === 0 &&
-													  asset.category !== "CASH" ? (
-														<span className="text-sm text-t-text-tertiary block text-center font-bold">
-															—
-														</span>
-													) : (
-														<div className="flex justify-center">
-															<QuickAdjustCell
-																assetId={asset.id}
-																currentValue={asset.currentValue}
-																onUpdate={updateAssetValues}
-																isDemo={isDemo}
-															/>
-														</div>
-													)}
-												</TableCell>
-
-												<TableCell className="text-right border-none">
-													{asset.quantity === 0 &&
-													!isAggregatedBond &&
-													asset.category !== "CASH" ? (
-														<div className="inline-flex items-center px-2 py-0.5 rounded-sm border border-t-border bg-t-hover text-[8px] font-bold text-t-text-tertiary uppercase tracking-widest">
-															Zamknięta
-														</div>
-													) : (
-														<div
-															className={cn(
-																"text-xs md:text-sm font-bold font-mono tracking-tight",
-																asset.profitAmount >= 0
-																	? "text-emerald-600 dark:text-emerald-400 drop-shadow-none dark:drop-shadow-[0_0_8px_rgba(52,211,153,0.2)]"
-																	: "text-rose-600 dark:text-rose-500 drop-shadow-none dark:drop-shadow-[0_0_8px_rgba(244,63,94,0.2)]",
-															)}
-														>
-															<div>
-																{asset.profitAmount > 0 ? "+" : ""}
-																{/* 🚀 FIX: Przepuszczenie zysku/straty przez convertPLN */}
-																{formatCurrency(convertPLN(asset.profitAmount))}
-															</div>
-															<div className="text-[9px] md:text-[10px] opacity-80 mt-0.5">
-																{asset.profitPercent > 0 ? "+" : ""}
-																{asset.profitPercent.toFixed(2)}%
-															</div>
-														</div>
-													)}
-												</TableCell>
-
-												<TableCell className="text-right font-mono tabular-nums border-none pr-2">
-													<div className="flex  items-end justify-center">
-														<span className="text-xs md:text-sm font-bold text-t-text-primary ">
-															{/* 🚀 FIX: Przepuszczenie całkowitej wyceny rynkowej przez convertPLN */}
-															{asset.currentValue
-																? formatCurrency(convertPLN(asset.currentValue))
-																: 0}
-														</span>
-														<span className="text-xs font-bold text-t-text-tertiary uppercase tracking-widest mt-0.5">
-															{" "}
-															{currencySymbol}
-														</span>
-													</div>
-												</TableCell>
-
-												<TableCell
-													className="text-right border-none px-0 pr-2"
-													onClick={(e) => e.stopPropagation()}
-												>
-													{isAggregatedBond ? (
-														!isDemo && (
-															<Link
-																href="/bond-reports"
-																className="inline-flex items-center justify-center text-t-text-tertiary hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-500/10 transition-all p-1.5 rounded-md"
-																title="Szczegóły"
-															>
-																<ExternalLink size={14} />
-															</Link>
-														)
-													) : (
-														<DropdownMenu>
-															<DropdownMenuTrigger asChild>
-																<button className="p-1.5 hover:bg-t-hover rounded-md transition-colors outline-none focus:ring-2 focus:ring-blue-500">
-																	<MoreHorizontal className="h-4 w-4 text-t-text-tertiary" />
-																</button>
-															</DropdownMenuTrigger>
-															<DropdownMenuContent
-																align="end"
-																className="w-40 bg-t-bg-panel border-t-border text-t-text-primary"
-															>
-																{asset.category === "CASH" && (
-																	<DropdownMenuItem
-																		className="cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover text-emerald-600 dark:text-emerald-400"
-																		onClick={(e) => {
-																			e.stopPropagation();
-																			if (isDemo)
-																				return toast.error("Akcja zablokowana");
-																			setIsDepositModalOpen(true);
-																		}}
-																	>
-																		<PlusCircle className="mr-2 h-4 w-4" />
-																		Zasil portfel
-																	</DropdownMenuItem>
-																)}
-
-																<DropdownMenuItem
-																	className="cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover"
-																	disabled={
-																		asset.quantity === 0 &&
-																		asset.category !== "CASH"
-																	}
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		if (isDemo)
-																			return toast.error("Akcja zablokowana");
-																		setAssetToSell(asset);
-																	}}
-																>
-																	<HandCoins className="mr-2 h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-																	{asset.category === "CASH"
-																		? "Wypłać gotówkę"
-																		: "Sprzedaj"}
-																</DropdownMenuItem>
-
-																{asset.category !== "CASH" && (
-																	<DropdownMenuItem
-																		className="cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover"
-																		disabled={asset.quantity === 0}
-																		onClick={(e) => {
-																			e.stopPropagation();
-																			if (isDemo)
-																				return toast.error("Akcja zablokowana");
-																			setAssetToAdjust(asset);
-																		}}
-																	>
-																		<Scale className="mr-2 h-4 w-4 text-blue-600 dark:text-blue-400" />
-																		Korekta
-																	</DropdownMenuItem>
-																)}
-
-																{asset.category !== "CASH" && (
-																	<>
-																		<DropdownMenuSeparator className="bg-t-border" />
-																		<div
-																			onClick={(e) => {
-																				e.stopPropagation();
-																				setAssetToDelete(asset);
-																			}}
-																			className="flex w-full items-center gap-2 px-2 py-1.5 cursor-pointer font-medium text-sm text-rose-600 dark:text-rose-500 hover:bg-rose-500/10 transition-colors rounded-sm outline-none"
-																		>
-																			<Trash2 className="mr-2 w-4 h-4" />
-																			<span>Usuń</span>
-																		</div>
-																	</>
-																)}
-															</DropdownMenuContent>
-														</DropdownMenu>
-													)}
-												</TableCell>
-											</TableRow>
-
-											{/* EN: EXPANDED ROW (HISTORY & CHARTS) */}
-											{isExpanded && (
-												<TableRow className="bg-t-bg-base border-b border-t-border-subtle hover:bg-t-bg-base">
+													{/* Asset identity with reserved chevron slot so logos stay aligned */}
 													<TableCell
-														colSpan={8} // 🚀 FIX: Updated colspan for new columns
 														className={cn(
-															"p-0 border-none",
-															isLastRow && "rounded-b-xl",
+															"sticky left-0 z-10 py-2.5 px-3 border-r border-t-border-subtle/70 xl:border-r-0 transition-colors",
+															"w-[170px] sm:w-[230px] lg:w-[260px] xl:w-[310px] max-w-[310px]",
+															isExpanded
+																? "bg-t-bg-sticky-hover"
+																: isHighlighted
+																	? "bg-t-bg-sticky-hover"
+																	: "bg-t-bg-sticky group-hover:bg-t-bg-sticky-hover",
 														)}
 													>
-														<div
-															className={cn(
-																"animate-in fade-in slide-in-from-top-2 duration-300",
-																isLastRow && "rounded-b-xl overflow-hidden",
-															)}
-														>
-															<div className="grid grid-cols-1 lg:grid-cols-12 gap-6 p-4 md:p-6 bg-gradient-to-b from-black/5 dark:from-black/20 to-transparent shadow-inner">
-																<div className="lg:col-span-4 h-48 lg:h-full bg-t-bg-panel rounded-xl border border-t-border p-4 flex flex-col">
-																	<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest mb-4 flex items-center gap-2">
-																		<TrendingUp className="h-3.5 w-3.5" />{" "}
-																		Wzrost kapitału
-																	</p>
-																	<div className="flex flex-col flex-1 w-full min-h-[150px]">
-																		<ChartContainer className="flex-1 w-full">
-																			<ResponsiveContainer
-																				width="100%"
-																				height="100%"
-																			>
-																				<AreaChart data={chartData}>
-																					<defs>
-																						<linearGradient
-																							id={`colorAmount-${asset.id}`}
-																							x1="0"
-																							y1="0"
-																							x2="0"
-																							y2="1"
-																						>
-																							<stop
-																								offset="5%"
-																								stopColor={categoryColor}
-																								stopOpacity={0.4}
-																							/>
-																							<stop
-																								offset="95%"
-																								stopColor={categoryColor}
-																								stopOpacity={0}
-																							/>
-																						</linearGradient>
-																					</defs>
-																					<Tooltip
-																						contentStyle={{
-																							backgroundColor:
-																								"var(--t-bg-panel)",
-																							border:
-																								"1px solid var(--t-border)",
-																							borderRadius: "8px",
-																							fontSize: "11px",
-																							fontWeight: "600",
-																							color: "var(--t-text-primary)",
-																						}}
-																						itemStyle={{ color: categoryColor }}
-																					/>
-																					<Area
-																						type="stepAfter"
-																						dataKey="amount"
-																						stroke={categoryColor}
-																						fillOpacity={1}
-																						fill={`url(#colorAmount-${asset.id})`}
-																						strokeWidth={2}
-																						dot={{
-																							r: 3,
-																							fill: categoryColor,
-																							stroke: "var(--t-bg-panel)",
-																							strokeWidth: 2,
-																						}}
-																					/>
-																				</AreaChart>
-																			</ResponsiveContainer>
-																		</ChartContainer>
-																	</div>
-																</div>
-
-																<div className="lg:col-span-8 space-y-3">
-																	<div className="flex justify-between items-center px-1 mb-2">
-																		<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest">
-																			{isAggregatedBond
-																				? "Historia transz obligacji"
-																				: "Rejestr Zleceń"}
-																		</p>
-
-																		{assetHistory.length > 3 && (
-																			<label className="flex items-center gap-2 cursor-pointer group">
-																				<input
-																					type="checkbox"
-																					checked={showFullHistory}
-																					onChange={() =>
-																						setShowFullHistory(!showFullHistory)
-																					}
-																					className="w-3 h-3 rounded bg-t-bg-panel border-t-border text-blue-600 dark:text-blue-500 focus:ring-blue-500 focus:ring-offset-0"
-																				/>
-																				<span className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest group-hover:text-t-text-primary transition-colors">
-																					Cała historia ({assetHistory.length})
-																				</span>
-																			</label>
+														<div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+															<span className="w-4 shrink-0 flex items-center justify-center">
+																{hasHistory && (
+																	<ChevronDown
+																		className={cn(
+																			"h-3.5 w-3.5 text-t-text-tertiary group-hover:text-theme-primary transition-transform duration-200",
+																			isExpanded &&
+																				"rotate-180 text-theme-primary",
 																		)}
-																	</div>
+																	/>
+																)}
+															</span>
 
-																	<div className="max-h-64 overflow-y-auto pr-2 space-y-2 custom-scrollbar">
-																		{/* NOTE: Śledzenie czystej alokacji rynkowej 
-Użytkownik importuje wyłącznie transakcje kupna/sprzedaży akcji, nie fatygując się wpisywaniem każdej drobnej wpłaty na konto brokera. Wtedy aplikacja oblicza zainwestowany kapitał na akcjach, a pozycję CASH traktuje jako tzw. pozytywne bufery (np. dywidendy, sprzedaż akcji lub ręczne zasilenie). */}
-																		{visibleHistory.map(
-																			(t: TransactionHistory) => {
-																				// 🚀 FIX: Uwzględniamy DEPOSIT jako poprawny typ transakcji (zielony)
-																				const isBuy =
-																					t.type === "BUY" ||
-																					t.type === "DEPOSIT";
-																				const isCorrection =
-																					t.type === "UPDATE";
-																				const isInterest =
-																					t.type === "INTEREST";
-																				const isSell = t.type === "SELL";
-																				return (
-																					<div
-																						key={t.id}
-																						className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[11px] bg-t-bg-panel border border-t-border p-3 rounded-lg hover:bg-t-hover transition-colors"
-																					>
-																						<div className="flex items-center gap-3 md:gap-4">
-																							<span className="text-t-text-secondary font-mono tracking-tighter">
-																								{new Date(
-																									t.executedAt,
-																								).toLocaleDateString()}
-																							</span>
-																							<span
-																								className={cn(
-																									"px-2 py-0.5 rounded-sm font-black text-[9px] uppercase tracking-widest border whitespace-nowrap",
-																									isCorrection
-																										? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
-																										: isBuy
-																											? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-																											: isInterest
-																												? t.executedValue > 0
-																													? "bg-purple-500/10 text-purple-600 border-purple-500/20"
-																													: "bg-orange-500/10 text-orange-600 border-orange-500/20"
-																												: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
-																								)}
-																							>
-																								{isCorrection
-																									? "Korekta"
-																									: isBuy
-																										? t.type === "DEPOSIT"
-																											? "Wpłata"
-																											: "Kupno"
-																										: isInterest
-																											? t.executedValue > 0
-																												? "Dywidenda"
-																												: "Podatek"
-																											: "Sprzedaż"}
-																							</span>
-																							{isAggregatedBond && (
-																								<span className="font-bold text-[10px] text-t-text-tertiary uppercase tracking-widest">
-																									{t.assetName || "Seria"}
-																								</span>
-																							)}
-																						</div>
+															<AssetLogo
+																ticker={asset.ticker || ""}
+																className="w-7 h-7 shrink-0"
+															/>
 
-																						<div className="flex justify-between sm:justify-end gap-6 font-mono text-right items-center">
-																							<div className="flex flex-col">
-																								<span
-																									className={cn(
-																										"font-bold text-xs tracking-tight",
-																										isCorrection
-																											? t.executedValue >= 0
-																												? "text-blue-600 dark:text-blue-400"
-																												: "text-rose-600 dark:text-rose-400"
-																											: isBuy
-																												? "text-emerald-600 dark:text-emerald-400"
-																												: isInterest
-																													? t.executedValue > 0
-																														? "text-purple-600"
-																														: "text-orange-600"
-																													: "text-rose-600 dark:text-rose-400",
-																									)}
-																								>
-																									{isCorrection
-																										? t.executedValue > 0
-																											? "+"
-																											: ""
-																										: isBuy
-																											? "+"
-																											: isInterest
-																												? t.executedValue > 0
-																													? "+"
-																													: "-"
-																												: "-"}
-																									{/* 🚀 FIX: Zoptymalizowane przeliczanie kwoty w historii transakcji */}
-																									{formatCurrency(
-																										convertPLN(
-																											Math.abs(t.executedValue),
-																										),
-																									)}
-																									{currencySymbol}
-																								</span>
-
-																								{!isCorrection &&
-																									!isInterest && (
-																										<span className="text-[9px] text-t-text-tertiary font-medium tracking-tighter mt-0.5 block">
-																											{/* 🚀 FIX: Cena wejściowa przeliczona w locie */}
-																											@
-																											{formatCurrency(
-																												convertPLN(
-																													t.quantity !== 0
-																														? Math.abs(
-																																t.executedValue /
-																																	t.quantity,
-																															)
-																														: 0,
-																												),
-																												4,
-																											)}
-																											{currencySymbol} / szt.
-																											{t.originalCurrency &&
-																												t.originalCurrency !==
-																													"PLN" && (
-																													<span className="ml-1 text-blue-500/90 dark:text-blue-400/70 font-semibold opacity-80">
-																														(Giełda:
-																														{formatCurrency(
-																															t.originalPrice ??
-																																0,
-																															4,
-																														)}
-																														{t.originalCurrency}
-																														)
-																													</span>
-																												)}
-																										</span>
-																									)}
-																							</div>
-
-																							{!isInterest && (
-																								<span className="min-w-[70px] font-bold text-t-text-secondary text-xs">
-																									{isCorrection
-																										? "0.0000"
-																										: (isBuy ? "+" : "-") +
-																											Math.abs(
-																												t.quantity,
-																											).toFixed(4)}
-																									<span className="text-[9px] text-t-text-tertiary ml-1">
-																										szt.
-																									</span>
-																								</span>
-																							)}
-																						</div>
-																					</div>
-																				);
-																			},
-																		)}
-
-																		{!showFullHistory &&
-																			assetHistory.length > 3 && (
-																				<p className="text-[10px] text-center text-t-text-tertiary font-bold tracking-widest uppercase py-3">
-																					... i {assetHistory.length - 3} więcej
-																				</p>
-																			)}
-																	</div>
+															<div className="flex flex-col min-w-0 flex-1 gap-0.5">
+																<span
+																	className="text-[13px] font-semibold text-t-text-primary truncate leading-tight"
+																	title={asset.cleanName}
+																>
+																	{asset.cleanName}
+																</span>
+																<div className="flex items-center gap-1.5 min-w-0">
+																	<span
+																		className="w-1.5 h-1.5 rounded-full shrink-0"
+																		style={{ backgroundColor: categoryColor }}
+																	/>
+																	{asset.provider && (
+																		<span className="hidden xl:inline text-[10px] font-medium text-t-text-tertiary truncate">
+																			{asset.provider}
+																		</span>
+																	)}
+																	<span className="text-[10px] font-semibold font-mono text-t-text-secondary uppercase tracking-wide shrink-0">
+																		{asset.cleanTicker}
+																	</span>
+																	<span className="text-[10px] text-t-text-tertiary tabular-nums truncate">
+																		{isAggregatedBond
+																			? "· Zbiorczy"
+																			: isCash
+																				? "· Gotówka"
+																				: `· ${formatCurrency(asset.quantity ?? 0, 2)} szt.`}
+																	</span>
 																</div>
 															</div>
 														</div>
 													</TableCell>
-												</TableRow>
-											)}
 
-											{/* ZAAWANSOWANY WYKRES GIEŁDOWY */}
-											{expandedAssetId === asset.id &&
-												asset.ticker &&
-												asset.category !== "BONDS" &&
-												asset.category !== "CASH" && (
-													<TableRow className="bg-t-bg-base/80 dark:bg-t-bg-base/50 border-b border-t-border-subtle hover:bg-t-bg-base/80">
-														<TableCell colSpan={8} className="p-0 border-none">
-															<div className="animate-in fade-in slide-in-from-top-2 duration-300 p-4 md:p-6 bg-gradient-to-b from-black/5 dark:from-black/20 to-transparent shadow-inner">
-																<div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 pl-4 md:pl-10 gap-3">
-																	<div>
-																		<h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
-																			Zaawansowana Analiza Techniczna:{" "}
-																			<span className="text-blue-400">
-																				{asset.ticker}
-																			</span>
-																		</h4>
-																		<p className="text-xs text-slate-400 mt-1">
-																			Wykres rynkowy z naniesionymi punktami
-																			wejścia/wyjścia (z Twojej bazy)
+													{/* Current / Average price */}
+													<TableCell className="hidden lg:table-cell py-2.5 px-3 text-right tabular-nums">
+														{isAggregatedBond || isCash ? (
+															<span className="text-xs text-t-text-tertiary">
+																—
+															</span>
+														) : (
+															<div className="flex flex-col items-end gap-0.5">
+																<span className="text-xs font-semibold text-t-text-primary whitespace-nowrap">
+																	{formatCurrency(
+																		convertPLN(asset.currentPrice as number),
+																		2,
+																	)}{" "}
+																	<span className="text-[10px] font-medium text-t-text-tertiary">
+																		{currencySymbol}
+																	</span>
+																</span>
+																<span className="text-[10px] text-t-text-tertiary whitespace-nowrap">
+																	Śr.{" "}
+																	{formatCurrency(
+																		convertPLN(asset.avgPrice as number),
+																		2,
+																	)}
+																</span>
+															</div>
+														)}
+													</TableCell>
+
+													{/* 24h change */}
+													<TableCell className="hidden sm:table-cell py-2.5 px-3 text-right">
+														{isAggregatedBond || isCash ? (
+															<span className="text-xs text-t-text-tertiary">
+																—
+															</span>
+														) : (
+															renderDailyBadge(asset.dailyChangePct as number)
+														)}
+													</TableCell>
+
+													{/* Allocation share */}
+													<TableCell className="py-2.5 px-3 text-right">
+														<div className="flex flex-col items-end gap-1 ml-auto max-w-[92px]">
+															<span className="text-xs font-semibold text-t-text-primary tabular-nums leading-none">
+																{share}%
+															</span>
+															<Progress
+																value={share}
+																indicatorColor={categoryColor}
+																className="h-1 bg-black/[0.07] dark:bg-white/[0.08]"
+															/>
+														</div>
+													</TableCell>
+
+													{/* Profit / Loss */}
+													<TableCell className="py-2.5 px-3 text-right tabular-nums">
+														{isClosed ? (
+															<span className="inline-flex items-center px-1.5 py-0.5 rounded-md border border-t-border-subtle text-[10px] font-semibold uppercase tracking-wide text-t-text-tertiary">
+																Zamknięta
+															</span>
+														) : (
+															<div
+																className={cn(
+																	"flex flex-col items-end gap-0.5 whitespace-nowrap",
+																	asset.profitAmount >= 0
+																		? "text-emerald-600 dark:text-emerald-400"
+																		: "text-rose-600 dark:text-rose-400",
+																)}
+															>
+																<span className="text-xs font-bold leading-tight">
+																	{formatSignedCurrency(
+																		convertPLN(asset.profitAmount),
+																	)}
+																</span>
+																<span className="text-[10px] font-semibold opacity-80 leading-none">
+																	{formatSignedPercent(asset.profitPercent)}
+																</span>
+															</div>
+														)}
+													</TableCell>
+
+													{/* Market value */}
+													<TableCell className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+														<span className="text-[13px] font-bold text-t-text-primary">
+															{asset.currentValue
+																? formatCurrency(convertPLN(asset.currentValue))
+																: "0,00"}
+														</span>
+														<span className="ml-1 text-[10px] font-semibold text-t-text-tertiary uppercase">
+															{currencySymbol}
+														</span>
+													</TableCell>
+
+													{/* Row actions */}
+													<TableCell
+														className="py-2.5 px-2 text-right"
+														onClick={(e) => e.stopPropagation()}
+													>
+														{renderRowActions(asset)}
+													</TableCell>
+												</TableRow>
+
+												{/* Unified expanded panel: capital growth + order log + technical chart */}
+												{isExpanded && (
+													<TableRow
+														className={cn(
+															"bg-t-bg-base/50 hover:bg-t-bg-base/50 border-t-border-subtle",
+															isLastRow ? "border-b-0" : "border-b",
+														)}
+													>
+														<TableCell colSpan={7} className="p-0 border-none">
+															<div className="divide-y divide-t-border-subtle animate-in fade-in slide-in-from-top-1 duration-200">
+																{/* Top half: compact chart + order history */}
+																<div className="grid grid-cols-1 lg:grid-cols-12 gap-4 p-3.5 sm:p-5">
+																	<div className="lg:col-span-4 h-44 lg:h-auto min-h-[176px] rounded-xl border border-t-border-subtle bg-t-bg-panel p-3.5 flex flex-col">
+																		<p className="text-[10px] font-semibold text-t-text-tertiary uppercase tracking-wider mb-3 flex items-center gap-1.5">
+																			<TrendingUp className="w-3.5 h-3.5 text-theme-primary" />
+																			Wzrost kapitału
 																		</p>
+																		<div className="flex flex-col flex-1 w-full min-h-[120px]">
+																			<ChartContainer className="flex-1 w-full">
+																				<ResponsiveContainer
+																					width="100%"
+																					height="100%"
+																				>
+																					<AreaChart data={chartData}>
+																						<defs>
+																							<linearGradient
+																								id={`colorAmount-${asset.id}`}
+																								x1="0"
+																								y1="0"
+																								x2="0"
+																								y2="1"
+																							>
+																								<stop
+																									offset="5%"
+																									stopColor={categoryColor}
+																									stopOpacity={0.35}
+																								/>
+																								<stop
+																									offset="95%"
+																									stopColor={categoryColor}
+																									stopOpacity={0}
+																								/>
+																							</linearGradient>
+																						</defs>
+																						<Tooltip
+																							contentStyle={{
+																								backgroundColor:
+																									"var(--t-bg-panel)",
+																								border:
+																									"1px solid var(--t-border)",
+																								borderRadius: "8px",
+																								fontSize: "11px",
+																								fontWeight: "600",
+																								color: "var(--t-text-primary)",
+																							}}
+																							itemStyle={{
+																								color: categoryColor,
+																							}}
+																							formatter={(value) => {
+																								const num = Number(value ?? 0);
+																								return isAggregatedBond ||
+																									isCash
+																									? [
+																											`${formatCurrency(num)} ${currencySymbol}`,
+																											"Wartość",
+																										]
+																									: [
+																											`${formatCurrency(num, 4)} szt.`,
+																											"Ilość",
+																										];
+																							}}
+																						/>
+																						<Area
+																							type="stepAfter"
+																							dataKey="amount"
+																							stroke={categoryColor}
+																							fillOpacity={1}
+																							fill={`url(#colorAmount-${asset.id})`}
+																							strokeWidth={2}
+																							dot={{
+																								r: 2.5,
+																								fill: categoryColor,
+																								stroke: "var(--t-bg-panel)",
+																								strokeWidth: 1.5,
+																							}}
+																						/>
+																					</AreaChart>
+																				</ResponsiveContainer>
+																			</ChartContainer>
+																		</div>
+																	</div>
+
+																	<div className="lg:col-span-8 flex flex-col gap-2.5 min-w-0">
+																		<div className="flex items-center justify-between gap-2 px-0.5">
+																			<p className="text-[10px] font-semibold text-t-text-tertiary uppercase tracking-wider">
+																				{isAggregatedBond
+																					? "Historia transz obligacji"
+																					: "Rejestr zleceń"}
+																			</p>
+
+																			{assetHistory.length > 3 && (
+																				<label className="inline-flex items-center gap-1.5 cursor-pointer group">
+																					<input
+																						type="checkbox"
+																						checked={showFullHistory}
+																						onChange={() =>
+																							setShowFullHistory(
+																								!showFullHistory,
+																							)
+																						}
+																						className="w-3 h-3 rounded border-t-border accent-current text-theme-primary"
+																					/>
+																					<span className="text-[10px] font-semibold text-t-text-tertiary uppercase tracking-wider group-hover:text-t-text-primary transition-colors">
+																						Cała historia ({assetHistory.length}
+																						)
+																					</span>
+																				</label>
+																			)}
+																		</div>
+
+																		<div className="max-h-60 overflow-y-auto rounded-xl border border-t-border-subtle bg-t-bg-panel divide-y divide-t-border-subtle custom-scrollbar">
+																			{visibleHistory.map(
+																				(t: TransactionHistory) => {
+																					const isBuy =
+																						t.type === "BUY" ||
+																						t.type === "DEPOSIT";
+																					const isCorrection =
+																						t.type === "UPDATE";
+																					const isInterest =
+																						t.type === "INTEREST";
+
+																					return (
+																						<div
+																							key={t.id}
+																							className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 text-xs hover:bg-t-hover/40 transition-colors"
+																						>
+																							<div className="flex items-center gap-2.5 min-w-0">
+																								<span className="text-[11px] text-t-text-tertiary font-mono tabular-nums shrink-0">
+																									{new Date(
+																										t.executedAt,
+																									).toLocaleDateString("pl-PL")}
+																								</span>
+																								<span
+																									className={cn(
+																										"px-1.5 py-0.5 rounded-md font-semibold text-[10px] uppercase tracking-wide border whitespace-nowrap shrink-0",
+																										isCorrection
+																											? "bg-theme-soft text-theme-primary border-theme-border"
+																											: isBuy
+																												? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+																												: isInterest
+																													? t.executedValue > 0
+																														? "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20"
+																														: "bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/20"
+																													: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
+																									)}
+																								>
+																									{isCorrection
+																										? "Korekta"
+																										: isBuy
+																											? t.type === "DEPOSIT"
+																												? "Wpłata"
+																												: "Kupno"
+																											: isInterest
+																												? t.executedValue > 0
+																													? "Dywidenda"
+																													: "Podatek"
+																												: "Sprzedaż"}
+																								</span>
+																								{isAggregatedBond && (
+																									<span className="text-[11px] font-medium text-t-text-secondary truncate">
+																										{t.assetName || "Seria"}
+																									</span>
+																								)}
+																							</div>
+
+																							<div className="flex items-center justify-between sm:justify-end gap-5 tabular-nums text-right">
+																								<div className="flex flex-col items-end">
+																									<span
+																										className={cn(
+																											"font-semibold text-xs",
+																											isCorrection
+																												? t.executedValue >= 0
+																													? "text-theme-primary"
+																													: "text-rose-600 dark:text-rose-400"
+																												: isBuy
+																													? "text-emerald-600 dark:text-emerald-400"
+																													: isInterest
+																														? t.executedValue >
+																															0
+																															? "text-purple-600 dark:text-purple-400"
+																															: "text-orange-600 dark:text-orange-400"
+																														: "text-rose-600 dark:text-rose-400",
+																										)}
+																									>
+																										{isCorrection
+																											? t.executedValue > 0
+																												? "+"
+																												: t.executedValue < 0
+																													? "\u2212"
+																													: ""
+																											: isBuy
+																												? "+"
+																												: isInterest
+																													? t.executedValue > 0
+																														? "+"
+																														: "\u2212"
+																													: "\u2212"}
+																										{formatCurrency(
+																											convertPLN(
+																												Math.abs(
+																													t.executedValue,
+																												),
+																											),
+																										)}{" "}
+																										{currencySymbol}
+																									</span>
+
+																									{!isCorrection &&
+																										!isInterest && (
+																											<span className="text-[10px] text-t-text-tertiary">
+																												@
+																												{formatCurrency(
+																													convertPLN(
+																														t.quantity !== 0
+																															? Math.abs(
+																																	t.executedValue /
+																																		t.quantity,
+																																)
+																															: 0,
+																													),
+																													4,
+																												)}{" "}
+																												{currencySymbol} / szt.
+																												{t.originalCurrency &&
+																													t.originalCurrency !==
+																														"PLN" && (
+																														<span className="ml-1 text-t-text-secondary">
+																															(
+																															{formatCurrency(
+																																t.originalPrice ??
+																																	0,
+																																4,
+																															)}{" "}
+																															{
+																																t.originalCurrency
+																															}
+																															)
+																														</span>
+																													)}
+																											</span>
+																										)}
+																								</div>
+
+																								{!isInterest && (
+																									<span className="min-w-[78px] text-[11px] font-semibold text-t-text-secondary">
+																										{isCorrection
+																											? "0,0000"
+																											: (isBuy
+																													? "+"
+																													: "\u2212") +
+																												Math.abs(
+																													t.quantity,
+																												).toFixed(4)}
+																										<span className="text-[10px] font-normal text-t-text-tertiary ml-1">
+																											szt.
+																										</span>
+																									</span>
+																								)}
+																							</div>
+																						</div>
+																					);
+																				},
+																			)}
+
+																			{!showFullHistory &&
+																				assetHistory.length > 3 && (
+																					<button
+																						type="button"
+																						onClick={(e) => {
+																							e.stopPropagation();
+																							setShowFullHistory(true);
+																						}}
+																						className="w-full py-2 text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary hover:text-theme-primary hover:bg-t-hover/40 transition-colors cursor-pointer"
+																					>
+																						Pokaż pozostałe (
+																						{assetHistory.length - 3})
+																					</button>
+																				)}
+																		</div>
 																	</div>
 																</div>
-																<div className="pl-2 pr-4 md:pl-8 md:pr-8">
-																	<AssetHistoryChart
-																		ticker={asset.ticker}
-																		transactions={assetHistory.map((tx) => ({
-																			date: new Date(tx.executedAt)
-																				.toISOString()
-																				.split("T")[0],
-																			type:
-																				tx.type === "BUY" ||
-																				tx.type === "DEPOSIT"
-																					? "BUY"
-																					: "SELL",
-																			price:
-																				tx.quantity !== 0
-																					? Math.abs(
-																							tx.executedValue / tx.quantity,
-																						)
-																					: 0,
-																		}))}
-																	/>
-																</div>
+
+																{/* Bottom half: advanced technical chart (preserved) */}
+																{asset.ticker &&
+																	!isAggregatedBond &&
+																	!isCash && (
+																		<div className="p-3.5 sm:p-5">
+																			<div className="mb-3">
+																				<h4 className="text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary">
+																					Analiza techniczna:{" "}
+																					<span className="text-theme-primary">
+																						{asset.ticker}
+																					</span>
+																				</h4>
+																				<p className="text-xs text-t-text-tertiary mt-0.5">
+																					Wykres rynkowy z naniesionymi punktami
+																					wejścia i wyjścia z Twojej bazy.
+																				</p>
+																			</div>
+																			<AssetHistoryChart
+																				ticker={asset.ticker}
+																				transactions={chartTransactions}
+																			/>
+																		</div>
+																	)}
 															</div>
 														</TableCell>
 													</TableRow>
 												)}
-										</React.Fragment>
-									);
-								})
-							)}
-						</TableBody>
-					</Table>
-
-					{/* 🚀 PREMIUM UX: Legenda Kategorii */}
-					<div className="flex flex-wrap items-center gap-4 mt-5 px-4 animate-in fade-in">
-						<span className="text-[9px] font-black text-t-text-tertiary uppercase tracking-widest">
-							Legenda Kategorii:
-						</span>
-						{activeCategories.map((cat) => (
-							<div key={cat.id} className="flex items-center gap-1.5">
-								<div
-									className="w-1.5 h-1.5 rounded-full shadow-sm"
-									style={{
-										backgroundColor:
-											COLORS[cat.id as keyof typeof COLORS] || "#64748b",
-									}}
-								/>
-								<span className="text-[10px] font-bold text-t-text-secondary uppercase tracking-wider">
-									{cat.label}
-								</span>
-							</div>
-						))}
+											</React.Fragment>
+										);
+									})
+								)}
+							</TableBody>
+						</Table>
 					</div>
+
+					{/* Subtle category legend anchored inside the table card footer */}
+					{activeCategories.length > 0 && (
+						<div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-t-border-subtle bg-black/[0.015] dark:bg-white/[0.015] px-3.5 py-2.5">
+							<span className="text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary">
+								Kategorie:
+							</span>
+							{activeCategories.map((cat) => (
+								<div key={cat.id} className="flex items-center gap-1.5">
+									<span
+										className="w-1.5 h-1.5 rounded-full shrink-0"
+										style={{
+											backgroundColor:
+												COLORS[cat.id as keyof typeof COLORS] || "#64748b",
+										}}
+									/>
+									<span className="text-[10px] font-semibold text-t-text-secondary uppercase tracking-wide">
+										{cat.label}
+									</span>
+								</div>
+							))}
+						</div>
+					)}
 				</div>
 			)}
 
-			{/* ========================================= */}
-			{/* VIEW MODE 2: RESPONSIVE GRID CARDS (MOBILE OPTIMIZED) */}
-			{/* ========================================= */}
+			{/* VIEW MODE 2: CLEAN RESPONSIVE GRID CARDS */}
 			{viewMode === "cards" && (
-				<div className="flex flex-col gap-4 w-full animate-in fade-in duration-300">
+				<div className="flex flex-col gap-3 w-full animate-in fade-in duration-200">
 					{paginatedAssets.length === 0 && (
-						<div className="py-16 text-center text-t-text-tertiary font-medium">
+						<div className="rounded-xl border border-t-border-subtle bg-t-bg-panel py-14 text-center text-sm text-t-text-tertiary font-medium">
 							Portfel jest pusty lub brak wyników filtrowania.
 						</div>
 					)}
 
-					<div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+					<div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
 						{paginatedAssets.map((asset) => {
 							const isAggregatedBond = asset.id === "bonds-summary-id";
+							const isCash = asset.category === "CASH";
+							const isClosed =
+								asset.quantity === 0 && !isAggregatedBond && !isCash;
+							const isHighlighted = asset.id === highlightedId;
+							const hasHistory =
+								getAssetTransactions(portfolio.transactionHistories, asset)
+									.length > 0;
 							const share =
 								totalPortfolioValue <= 0
 									? 0
-									: Number(
-											(
-												((asset.currentValue ?? 0) / totalPortfolioValue) *
-												100
-											).toFixed(1),
+									: Math.min(
+											100,
+											Math.max(
+												0,
+												Number(
+													(
+														((asset.currentValue ?? 0) / totalPortfolioValue) *
+														100
+													).toFixed(1),
+												),
+											),
 										);
 							const categoryColor =
 								COLORS[asset.category as keyof typeof COLORS] || "#64748b";
+							const lastActivity = asset.lastActivityDate
+								? new Date(asset.lastActivityDate)
+								: null;
+							const hasValidActivityDate =
+								lastActivity !== null && !Number.isNaN(lastActivity.getTime());
 
 							return (
 								<div
 									key={asset.id}
 									className={cn(
-										"flex flex-col bg-t-bg-panel border border-t-border rounded-2xl shadow-sm overflow-hidden hover:border-blue-500/50 transition-colors group cursor-pointer",
-										asset.quantity === 0 &&
-											!isAggregatedBond &&
-											asset.category !== "CASH" &&
-											"opacity-60 grayscale",
+										"relative flex flex-col bg-t-bg-panel border rounded-xl overflow-hidden transition-colors",
+										isHighlighted
+											? "border-theme-border ring-1 ring-theme-border"
+											: "border-t-border-subtle hover:border-t-border",
+										hasHistory && "cursor-pointer",
+										isClosed && "opacity-60 grayscale",
 									)}
 									onClick={() => {
-										if (asset.category !== "BONDS") {
+										if (hasHistory) {
 											setExpandedAssetId(
 												expandedAssetId === asset.id
 													? null
@@ -1193,241 +1266,167 @@ Użytkownik importuje wyłącznie transakcje kupna/sprzedaży akcji, nie fatyguj
 										}
 									}}
 								>
-									{/* CARD TOP: Identity & Actions */}
-									<div className="flex justify-between items-start p-4 border-b border-t-border-subtle bg-black/5 dark:bg-white/5">
-										<div className="flex items-start gap-3 min-w-0">
+									{isHighlighted && (
+										<span className="absolute left-2 top-2 z-10 flex h-2 w-2">
+											<span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-theme-primary opacity-75" />
+											<span className="relative inline-flex rounded-full h-2 w-2 bg-theme-primary" />
+										</span>
+									)}
+
+									{/* Header */}
+									<div className="flex justify-between items-start gap-2 px-3.5 py-3 border-b border-t-border-subtle bg-black/[0.015] dark:bg-white/[0.015]">
+										<div className="flex items-center gap-2.5 min-w-0">
 											<AssetLogo
 												ticker={asset.ticker || ""}
-												className="w-8 h-8 drop-shadow-sm shrink-0"
+												className="w-7 h-7 shrink-0"
 											/>
-											<div className="flex flex-col min-w-0">
+											<div className="flex flex-col min-w-0 gap-0.5">
 												<span
-													className="font-bold text-sm text-t-text-primary truncate"
+													className="font-semibold text-[13px] text-t-text-primary truncate leading-tight"
 													title={asset.cleanName}
 												>
 													{asset.cleanName}
 												</span>
-												<div className="flex items-center gap-1.5 mt-1 flex-wrap">
-													{asset.provider && (
-														<span className="text-[8px] font-bold text-t-text-tertiary tracking-wider uppercase border border-t-border-subtle rounded-sm px-1.5 bg-t-bg-base">
-															{asset.provider}
-														</span>
-													)}
-													<span className="text-[10px] font-bold text-t-text-secondary font-mono uppercase tracking-wider">
+												<div className="flex items-center gap-1.5 min-w-0">
+													<span className="text-[10px] font-semibold text-t-text-secondary font-mono uppercase tracking-wide shrink-0">
 														{asset.cleanTicker}
 													</span>
+													{hasValidActivityDate && (
+														<span className="text-[10px] text-t-text-tertiary tabular-nums border-l border-t-border-subtle pl-1.5 truncate">
+															{lastActivity.toLocaleDateString("pl-PL", {
+																day: "2-digit",
+																month: "short",
+																year: "numeric",
+															})}
+														</span>
+													)}
 												</div>
 											</div>
 										</div>
 
 										<div onClick={(e) => e.stopPropagation()}>
-											{!isAggregatedBond && (
-												<DropdownMenu>
-													<DropdownMenuTrigger asChild>
-														<button className="p-1.5 hover:bg-t-hover rounded-md transition-colors">
-															<MoreHorizontal className="h-5 w-5 text-t-text-tertiary" />
-														</button>
-													</DropdownMenuTrigger>
-													<DropdownMenuContent
-														align="end"
-														className="w-40 bg-t-bg-panel border-t-border text-t-text-primary"
-													>
-														{asset.category === "CASH" && (
-															<DropdownMenuItem
-																className="cursor-pointer font-medium hover:bg-t-hover text-emerald-600"
-																onClick={() => {
-																	if (isDemo)
-																		return toast.error("Akcja zablokowana");
-																	setIsDepositModalOpen(true);
-																}}
-															>
-																<PlusCircle className="mr-2 h-4 w-4" /> Zasil
-																portfel
-															</DropdownMenuItem>
-														)}
-														<DropdownMenuItem
-															className="cursor-pointer font-medium hover:bg-t-hover"
-															disabled={
-																asset.quantity === 0 &&
-																asset.category !== "CASH"
-															}
-															onClick={() => {
-																if (isDemo)
-																	return toast.error("Akcja zablokowana");
-																setAssetToSell(asset);
-															}}
-														>
-															<HandCoins className="mr-2 h-4 w-4 text-emerald-600" />
-															{asset.category === "CASH"
-																? "Wypłać gotówkę"
-																: "Sprzedaj"}
-														</DropdownMenuItem>
-														{asset.category !== "CASH" && (
-															<DropdownMenuItem
-																className="cursor-pointer font-medium hover:bg-t-hover"
-																disabled={asset.quantity === 0}
-																onClick={() => {
-																	if (isDemo)
-																		return toast.error("Akcja zablokowana");
-																	setAssetToAdjust(asset);
-																}}
-															>
-																<Scale className="mr-2 h-4 w-4 text-blue-600" />{" "}
-																Korekta
-															</DropdownMenuItem>
-														)}
-														{asset.category !== "CASH" && (
-															<>
-																<DropdownMenuSeparator className="bg-t-border" />
-																<div
-																	onClick={() => setAssetToDelete(asset)}
-																	className="flex w-full items-center gap-2 px-2 py-1.5 cursor-pointer font-medium text-sm text-rose-600 hover:bg-rose-500/10 rounded-sm"
-																>
-																	<Trash2 className="mr-2 w-4 h-4" />{" "}
-																	<span>Usuń</span>
-																</div>
-															</>
-														)}
-													</DropdownMenuContent>
-												</DropdownMenu>
-											)}
+											{renderRowActions(asset)}
 										</div>
 									</div>
 
-									{/* CARD MIDDLE: Stats & Allocations */}
-									<div className="p-4 flex flex-col gap-4 flex-1">
+									{/* Body */}
+									<div className="px-3.5 py-3 flex flex-col gap-3 flex-1">
 										<div className="flex justify-between items-end gap-2">
-											<div className="flex flex-col gap-1">
-												<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest flex items-center gap-1.5">
-													<div
-														className="w-1.5 h-1.5 rounded-full"
+											<div className="flex flex-col gap-0.5">
+												<span className="text-[10px] font-semibold text-t-text-tertiary uppercase tracking-wider flex items-center gap-1.5">
+													<span
+														className="w-1.5 h-1.5 rounded-full shrink-0"
 														style={{ backgroundColor: categoryColor }}
 													/>
 													{asset.category
 														? CATEGORY_LABELS[asset.category]
 														: ""}
 												</span>
-												<span className="text-xs font-black text-blue-500 font-mono">
+												<span className="text-xs font-semibold text-t-text-primary tabular-nums">
 													{isAggregatedBond
-														? "MULTIPLE"
-														: `${formatCurrency(asset.quantity ?? 0, 4)} szt`}
+														? "Zbiorczy"
+														: isCash
+															? "Gotówka"
+															: `${formatCurrency(asset.quantity ?? 0, 4)} szt.`}
 												</span>
 											</div>
 
-											{/* Price info for cards */}
-											{!isAggregatedBond && asset.category !== "CASH" && (
-												<div className="flex flex-col items-end gap-0.5">
-													<span className="text-[10px] text-t-text-tertiary font-mono tracking-tight flex items-center gap-1">
-														Śr:{" "}
-														<span className="text-t-text-secondary">
-															{/* 🚀 FIX: Karty mobilne - średnia cena */}
-															{formatCurrency(
-																convertPLN(asset.avgPrice as number),
-															)}
+											{!isAggregatedBond && !isCash && (
+												<div className="flex flex-col items-end gap-0.5 tabular-nums">
+													<span className="text-xs font-semibold text-t-text-primary">
+														{formatCurrency(
+															convertPLN(asset.currentPrice as number),
+															2,
+														)}{" "}
+														<span className="text-[10px] font-medium text-t-text-tertiary">
 															{currencySymbol}
 														</span>
 													</span>
-													<span className="text-[11px] text-blue-500 dark:text-blue-400 font-mono font-bold flex items-center gap-1">
-														Akt:{" "}
-														<span>
-															{/* 🚀 FIX: Karty mobilne - aktualna cena */}
-															{formatCurrency(
-																convertPLN(asset.currentPrice as number),
-															)}
-															{currencySymbol}
-														</span>
+													<span className="text-[10px] text-t-text-tertiary">
+														Śr.{" "}
+														{formatCurrency(
+															convertPLN(asset.avgPrice as number),
+															2,
+														)}
 													</span>
 												</div>
 											)}
 										</div>
 
-										<div className="flex flex-col gap-1.5">
-											<div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-widest">
-												<span className="text-t-text-tertiary">Alokacja</span>
-												<span className="text-t-text-primary font-mono">
+										<div className="flex flex-col gap-1">
+											<div className="flex justify-between items-center text-[10px] uppercase tracking-wider">
+												<span className="font-semibold text-t-text-tertiary">
+													Udział
+												</span>
+												<span className="font-semibold text-t-text-primary tabular-nums">
 													{share}%
 												</span>
 											</div>
 											<Progress
 												value={share}
 												indicatorColor={categoryColor}
-												className="h-1.5 bg-slate-200 dark:bg-slate-800"
+												className="h-1 bg-black/[0.07] dark:bg-white/[0.08]"
 											/>
 										</div>
 									</div>
 
-									{/* CARD BOTTOM: Value, Daily Change & Profit */}
-									<div className="p-4 bg-t-bg-base/30 dark:bg-black/20 border-t border-t-border-subtle flex justify-between items-end gap-2">
+									{/* Footer */}
+									<div className="px-3.5 py-3 bg-black/[0.015] dark:bg-white/[0.015] border-t border-t-border-subtle flex justify-between items-end gap-2 tabular-nums">
 										<div className="flex flex-col gap-1">
-											{isAggregatedBond || asset.category === "CASH" ? (
-												<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest">
+											{isAggregatedBond || isCash ? (
+												<span className="text-[10px] text-t-text-tertiary">
 													—
 												</span>
 											) : (
-												<div className="flex items-center gap-2">
-													<span
-														className={cn(
-															"px-1.5 py-0.5 rounded font-bold text-[9px] font-mono tracking-widest whitespace-nowrap",
-															(asset.dailyChangePct as number) > 0
-																? "bg-emerald-500/10 text-emerald-600"
-																: (asset.dailyChangePct as number) < 0
-																	? "bg-rose-500/10 text-rose-600"
-																	: "bg-black/5 text-t-text-secondary",
-														)}
-													>
-														24H:
-														{(asset.dailyChangePct as number) > 0 ? "+" : ""}
-														{(asset.dailyChangePct as number).toFixed(2)}%
-													</span>
-												</div>
+												renderDailyBadge(asset.dailyChangePct as number)
 											)}
 
-											{asset.quantity === 0 &&
-											!isAggregatedBond &&
-											asset.category !== "CASH" ? (
-												<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest mt-1">
+											{isClosed ? (
+												<span className="text-[10px] font-semibold text-t-text-tertiary uppercase tracking-wide">
 													Zamknięta
 												</span>
 											) : (
 												<div
 													className={cn(
-														"text-xs font-bold font-mono tracking-tight mt-1",
+														"text-xs font-bold",
 														asset.profitAmount >= 0
-															? "text-emerald-600"
-															: "text-rose-600",
+															? "text-emerald-600 dark:text-emerald-400"
+															: "text-rose-600 dark:text-rose-400",
 													)}
 												>
-													{asset.profitAmount > 0 ? "+" : ""}
-													{/* 🚀 FIX: Karty mobilne - zysk */}
-													{formatCurrency(convertPLN(asset.profitAmount))}
-													{currencySymbol}
-													<span className="text-[9px] opacity-80 ml-1">
-														({asset.profitPercent > 0 ? "+" : ""}
-														{asset.profitPercent.toFixed(2)}%)
+													{formatSignedCurrency(convertPLN(asset.profitAmount))}{" "}
+													<span className="text-[10px] font-semibold opacity-80">
+														({formatSignedPercent(asset.profitPercent)})
 													</span>
 												</div>
 											)}
 										</div>
 
 										<div className="flex flex-col items-end">
-											<span className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest mb-0.5">
+											<span className="text-[10px] font-semibold text-t-text-tertiary uppercase tracking-wider mb-0.5">
 												Wartość
 											</span>
-											<span className="text-base font-black text-t-text-primary font-mono tracking-tight">
-												{/* 🚀 FIX: Karty mobilne - wycena */}
+											<span className="text-sm font-black text-t-text-primary tracking-tight leading-none">
 												{formatCurrency(convertPLN(asset.currentValue ?? 0))}
-												<span className="text-[10px] text-t-text-tertiary ml-0.5">
+												<span className="text-[10px] font-semibold text-t-text-tertiary ml-1 uppercase">
 													{currencySymbol}
 												</span>
 											</span>
 										</div>
 									</div>
 
-									{/* Quick Expand Hint */}
-									{expandedAssetId === asset.id && !isAggregatedBond && (
-										<div className="p-4 bg-blue-500/5 border-t border-t-border-subtle text-center text-xs font-medium text-blue-600 dark:text-blue-400">
-											Więcej szczegółów technicznych w widoku tabeli.
-										</div>
+									{expandedAssetId === asset.id && hasHistory && (
+										<button
+											type="button"
+											onClick={(e) => {
+												e.stopPropagation();
+												setShowFullHistory(false);
+												setViewMode("table");
+											}}
+											className="px-3.5 py-2 bg-theme-soft border-t border-theme-border text-center text-[10px] font-bold uppercase tracking-wider text-theme-primary hover:opacity-90 transition-opacity cursor-pointer"
+										>
+											Otwórz wykres i historię w tabeli →
+										</button>
 									)}
 								</div>
 							);
@@ -1438,8 +1437,8 @@ Użytkownik importuje wyłącznie transakcje kupna/sprzedaży akcji, nie fatyguj
 
 			<PaginatedBar
 				items={filteredAndSortedAssets}
-				currentPage={currentPage}
-				onClick={setCurrentPage}
+				currentPage={safePage}
+				onClick={handlePageChange}
 			/>
 
 			{/* MODALS */}
@@ -1467,9 +1466,6 @@ Użytkownik importuje wyłącznie transakcje kupna/sprzedaży akcji, nie fatyguj
 				</div>
 			)}
 
-			{/* ======================================================== */}
-			{/* MODAL USUWANIA Z TABELI (Zawsze na samym dole komponentu)*/}
-			{/* ======================================================== */}
 			{assetToDelete && (
 				<PremiumDeleteModal
 					isOpen={!!assetToDelete}
@@ -1489,26 +1485,24 @@ Użytkownik importuje wyłącznie transakcje kupna/sprzedaży akcji, nie fatyguj
 				/>
 			)}
 
-			{/* ======================================================== */}
-			{/* EN: QUICK DEPOSIT MODAL WRAPPER */}
-			{/* ======================================================== */}
 			{isDepositModalOpen && (
 				<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-t-bg-base/80 backdrop-blur-sm p-4">
-					<div className="bg-t-bg-panel border border-t-border rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
-						<div className="flex items-center justify-between p-6 border-b border-t-border-subtle bg-t-bg-panel">
+					<div className="bg-t-bg-panel border border-t-border rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
+						<div className="flex items-center justify-between px-5 py-4 border-b border-t-border-subtle bg-t-bg-panel">
 							<div>
-								<h2 className="text-lg font-black text-t-text-primary tracking-tight">
+								<h2 className="text-base font-black text-t-text-primary tracking-tight">
 									Zasilenie gotówkowe
 								</h2>
-								<p className="text-[11px] text-t-text-tertiary uppercase tracking-widest font-bold mt-0.5">
+								<p className="text-[10px] text-t-text-tertiary uppercase tracking-wider font-semibold mt-0.5">
 									{portfolio.name}
 								</p>
 							</div>
 							<button
+								type="button"
 								onClick={() => setIsDepositModalOpen(false)}
-								className="p-2 text-t-text-tertiary hover:text-rose-500 hover:bg-rose-500/10 rounded-full transition-all"
+								className="p-1.5 text-t-text-tertiary hover:text-rose-500 hover:bg-rose-500/10 rounded-full transition-colors cursor-pointer"
 							>
-								<X className="h-5 w-5" />
+								<X className="h-4 w-4" />
 							</button>
 						</div>
 						<div className="p-2 sm:p-4 bg-t-bg-base/30 dark:bg-black/20">

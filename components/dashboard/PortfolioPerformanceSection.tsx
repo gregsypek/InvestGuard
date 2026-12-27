@@ -384,7 +384,7 @@ export function PortfolioPerformanceSection({
 
 					{/* Category filters apply strictly to monthly tabs */}
 					{activeTab !== "DAILY_PNL" && availableCategories.length > 0 && (
-						<div className="flex flex-wrap items-center gap-2 py-0.5">
+						<div className="flex flex-wrap items-center justify-end gap-2 py-0.5">
 							{availableCategories.map((cat) => (
 								<FilterBadge
 									key={cat}

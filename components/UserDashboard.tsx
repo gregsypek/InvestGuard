@@ -13,6 +13,8 @@ import {
 	WalletCards,
 } from "lucide-react";
 import { GLOBAL_INDICES, inferCurrencyFromTicker } from "@/lib/market-symbols";
+import { KpiStrip, type KpiStripItem } from "./shared/KpiStrip";
+import { SectionTabs } from "./shared/SectionTabs";
 import {
 	MarketRadarItem,
 	MarketRadarSection,
@@ -121,8 +123,18 @@ export function UserDashboard(props: UserDashboardProps) {
 	>("DAILY_PNL");
 
 	const CHART_TABS = [
-		{ id: "DAILY_PNL", icon: Banknote, label: "Wynik Dzienny" },
-		{ id: "PORTFOLIO", icon: LineChart, label: "Wartość Kapitału" },
+		{
+			id: "DAILY_PNL",
+			icon: Banknote,
+			label: "Wynik dzienny",
+			shortLabel: "Dzienny",
+		},
+		{
+			id: "PORTFOLIO",
+			icon: LineChart,
+			label: "Wartość kapitału",
+			shortLabel: "Kapitał",
+		},
 		{ id: "COMPARISON", icon: WalletCards, label: "Strategie" },
 		{ id: "BENCHMARK", icon: Globe, label: "Rynek" },
 	] as const;
@@ -351,9 +363,10 @@ export function UserDashboard(props: UserDashboardProps) {
 				})
 			: [];
 
-	// Static metric configuration with circular icon motif and contextual captions
-	const kpiMetrics = [
+	// Map raw percentage metrics into KpiStripItem shape with empty-state captions
+	const kpiItems: KpiStripItem[] = [
 		{
+			key: "twr-total",
 			label: "Stopa TWR (Całość)",
 			value: performanceMetrics.twrTotal,
 			icon: TrendingUp,
@@ -361,6 +374,7 @@ export function UserDashboard(props: UserDashboardProps) {
 			emptyCaption: "Brak danych",
 		},
 		{
+			key: "mwr-xirr",
 			label: "Stopa MWR (XIRR)",
 			value: performanceMetrics.mwrXirr,
 			icon: Gauge,
@@ -368,6 +382,7 @@ export function UserDashboard(props: UserDashboardProps) {
 			emptyCaption: "Wymaga przepływów",
 		},
 		{
+			key: "return-30d",
 			label: "Ostatnie 30 dni",
 			value: performanceMetrics.return30d,
 			icon: CalendarDays,
@@ -375,6 +390,7 @@ export function UserDashboard(props: UserDashboardProps) {
 			emptyCaption: "Min. 30 dni historii",
 		},
 		{
+			key: "return-12m",
 			label: "Ostatnie 12 miesięcy",
 			value: performanceMetrics.return12m,
 			icon: CalendarRange,
@@ -382,26 +398,41 @@ export function UserDashboard(props: UserDashboardProps) {
 			emptyCaption: "Min. 12 mies. historii",
 		},
 		{
+			key: "cagr",
 			label: "Śr. roczna (CAGR)",
 			value: performanceMetrics.cagr,
 			icon: Activity,
 			caption: "Tempo roczne",
 			emptyCaption: "Min. 12 mies. historii",
 		},
-	];
-	// Responsive hairline dividers for 2-column mobile layout and 5-column desktop strip
-	const getMetricBorderClasses = (index: number) => {
-		switch (index) {
-			case 0:
-			case 2:
-				return "border-r border-b border-t-border-subtle lg:border-b-0";
-			case 1:
-			case 3:
-				return "border-b border-t-border-subtle lg:border-b-0 lg:border-r";
-			default:
-				return "col-span-2 lg:col-span-1 border-t-border-subtle";
+	].map(({ key, label, value, icon, caption, emptyCaption }): KpiStripItem => {
+		const numericValue =
+			typeof value === "number" && Number.isFinite(value) ? value : null;
+
+		if (numericValue === null) {
+			return {
+				key,
+				label,
+				icon,
+				value: "—",
+				caption: emptyCaption,
+				tone: "muted",
+			};
 		}
-	};
+
+		const normalized = Math.abs(numericValue) < 0.005 ? 0 : numericValue;
+		const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+
+		return {
+			key,
+			label,
+			icon,
+			value: `${sign}${Math.abs(normalized).toFixed(2)}%`,
+			caption,
+			tone:
+				normalized > 0 ? "positive" : normalized < 0 ? "negative" : "neutral",
+		};
+	});
 
 	return (
 		<div className="space-y-8 pb-12">
@@ -456,111 +487,22 @@ export function UserDashboard(props: UserDashboardProps) {
 				>
 					<div className="space-y-4">
 						{/* Analytical tabs */}
-						<div
-							role="tablist"
-							aria-label="Moduły analityczne portfela"
-							className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-t-bg-panel border border-t-border"
-						>
-							{CHART_TABS.map((tab) => {
-								const isActive = activeChartTab === tab.id;
-
-								return (
-									<button
-										key={tab.id}
-										type="button"
-										role="tab"
-										aria-selected={isActive}
-										aria-controls={`panel-${tab.id}`}
-										onClick={() => setActiveChartTab(tab.id)}
-										className={cn(
-											"group flex items-center justify-center sm:justify-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-all duration-200 outline-none cursor-pointer border",
-											isActive
-												? "bg-theme-soft border-theme-border text-theme-primary shadow-xs"
-												: "border-transparent text-t-text-tertiary hover:text-t-text-primary bg-t-hover",
-										)}
-									>
-										<span
-											className={cn(
-												"w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-colors",
-												isActive
-													? "bg-t-bg-panel/80 border-theme-border text-theme-primary"
-													: "bg-t-bg-panel/50 border-t-border-subtle text-t-text-tertiary group-hover:text-t-text-primary",
-											)}
-										>
-											<tab.icon className="w-4 h-4" />
-										</span>
-
-										<span
-											className={cn(
-												"text-[11px] sm:text-xs font-bold uppercase tracking-wider truncate transition-colors",
-												isActive
-													? "text-theme-primary"
-													: "text-t-text-secondary group-hover:text-t-text-primary",
-											)}
-										>
-											{tab.label}
-										</span>
-									</button>
-								);
-							})}
+						{/* Control bar: segmented tabs + quiet chart range indicator */}
+						<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+							<SectionTabs
+								tabs={CHART_TABS}
+								value={activeChartTab}
+								onChange={setActiveChartTab}
+								ariaLabel="Moduły analityczne portfela"
+								panelIdPrefix="panel"
+							/>
+							<span className="hidden sm:inline-flex items-center text-[10px] font-bold uppercase tracking-wider text-t-text-tertiary">
+								Zakres wykresu: {activeRange}
+							</span>
 						</div>
-						{/* Compact unified read-only KPI strip directly below the tablist */}
-						<div className="rounded-xl ">
-							<dl className="grid grid-cols-2 lg:grid-cols-5">
-								{kpiMetrics.map((metric, index) => {
-									const hasValue =
-										metric.value !== null &&
-										metric.value !== undefined &&
-										Number.isFinite(metric.value);
-									const isPositive = (metric.value ?? 0) >= 0;
-									const Icon = metric.icon;
 
-									return (
-										<div
-											key={metric.label}
-											title={hasValue ? metric.caption : metric.emptyCaption}
-											className={cn(
-												"flex items-center gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 min-w-0 select-text",
-												getMetricBorderClasses(index),
-											)}
-										>
-											{/* Compact circular icon badge matching the app pill motif */}
-											<span
-												aria-hidden="true"
-												className={cn(
-													"w-6 h-6 rounded-full border flex items-center justify-center shrink-0",
-													hasValue
-														? "bg-theme-soft border-theme-border text-theme-primary"
-														: "bg-t-bg-base/70 border-t-border-subtle text-t-text-tertiary/60",
-												)}
-											>
-												<Icon className="w-3 h-3" />
-											</span>
-
-											<div className="flex flex-col min-w-0 gap-0.5">
-												<dt className="text-[9px] font-semibold uppercase tracking-wider text-t-text-tertiary leading-none truncate">
-													{metric.label}
-												</dt>
-												<dd
-													className={cn(
-														"text-sm sm:text-[15px] font-black tracking-tight tabular-nums leading-tight",
-														!hasValue
-															? "text-t-text-tertiary/70 font-bold"
-															: isPositive
-																? "text-emerald-600 dark:text-emerald-400"
-																: "text-rose-600 dark:text-rose-400",
-													)}
-												>
-													{hasValue
-														? `${isPositive ? "+" : ""}${metric.value!.toFixed(2)}%`
-														: "—"}
-												</dd>
-											</div>
-										</div>
-									);
-								})}
-							</dl>
-						</div>{" "}
+						{/* Unified 5-column KPI strip directly below tabs */}
+						<KpiStrip items={kpiItems} columns={5} />
 						{/* Active chart panel (unchanged) */}
 						<div
 							key={activeChartTab}

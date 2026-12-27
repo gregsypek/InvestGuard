@@ -17,6 +17,7 @@ import { useMemo, useState } from "react";
 import { AlphaPoint } from "../InteractiveChartSection";
 import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
+import { cn } from "@/lib/utils";
 import { useChartContext } from "../providers/ChartProvider";
 
 interface AlphaChartProps {
@@ -24,6 +25,21 @@ interface AlphaChartProps {
 	isCashOnly?: boolean;
 	isEstimatedReturn?: boolean;
 	defaultYAxisScale?: "FULL" | "CROPPED";
+	// Disable header balance/TWR pill when a parent KPI strip already shows the same values
+	showSummaryBadge?: boolean;
+}
+
+function formatSignedCurrency(amount: number, decimals = 0): string {
+	const threshold = decimals > 0 ? 0.5 / Math.pow(10, decimals) : 0.5;
+	const normalized = Math.abs(amount) < threshold ? 0 : amount;
+	const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+	return `${sign}${formatCurrency(Math.abs(normalized), decimals)}`;
+}
+
+function formatSignedPercent(value: number): string {
+	const normalized = Math.abs(value) < 0.005 ? 0 : value;
+	const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+	return `${sign}${Math.abs(normalized).toFixed(2)}%`;
 }
 
 export function AlphaChart({
@@ -31,6 +47,7 @@ export function AlphaChart({
 	isCashOnly = false,
 	isEstimatedReturn = false,
 	defaultYAxisScale = "FULL",
+	showSummaryBadge = true,
 }: AlphaChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -117,7 +134,9 @@ export function AlphaChart({
 
 	const formatYAxisTick = (v: number): string => {
 		if (effectiveMode === "RETURN") {
-			return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+			const normalized = Math.abs(v) < 0.05 ? 0 : v;
+			const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+			return `${sign}${Math.abs(normalized).toFixed(1)}%`;
 		}
 		if (Math.abs(v) >= 1000) {
 			const span = yDomain[1] - yDomain[0];
@@ -170,43 +189,47 @@ export function AlphaChart({
 	);
 
 	const headerBadge = (
-		<div className="relative flex flex-wrap items-center justify-between gap-2">
-			{isCashOnly ? (
-				<div className="inline-flex items-center gap-1.5 rounded-full border border-t-border bg-t-bg-base/60 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-t-text-primary">
-					<span className="text-t-text-tertiary font-medium">
-						Saldo gotówki:
-					</span>
-					<span>
-						{formatCurrency(latestBalance, 0)} {currencySymbol}
-					</span>
-				</div>
-			) : (
-				<div
-					className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
-						isTwrPositive
-							? "bg-emerald-500/10 border-emerald-500/20"
-							: "bg-rose-500/10 border-rose-500/20"
-					}`}
-				>
-					<span className="text-t-text-tertiary font-medium">
-						{returnShortLabel}:
-					</span>
-					<span
-						className={isTwrPositive ? "text-emerald-500" : "text-rose-500"}
-					>
-						{isTwrPositive ? "+" : ""}
-						{latestTwr.toFixed(2)}%
-					</span>
-					<span
-						className={`text-[10px] opacity-85 ${
-							isProfitPositive ? "text-emerald-500" : "text-rose-500"
+		<div
+			className={cn(
+				"relative flex flex-wrap items-center gap-2",
+				showSummaryBadge ? "justify-between" : "justify-end",
+			)}
+		>
+			{showSummaryBadge &&
+				(isCashOnly ? (
+					<div className="inline-flex items-center gap-1.5 rounded-full border border-t-border bg-t-bg-base/60 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-t-text-primary">
+						<span className="text-t-text-tertiary font-medium">
+							Saldo gotówki:
+						</span>
+						<span>
+							{formatCurrency(latestBalance, 0)} {currencySymbol}
+						</span>
+					</div>
+				) : (
+					<div
+						className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+							isTwrPositive
+								? "bg-emerald-500/10 border-emerald-500/20"
+								: "bg-rose-500/10 border-rose-500/20"
 						}`}
 					>
-						({isProfitPositive ? "+" : ""}
-						{formatCurrency(latestProfit, 0)} {currencySymbol})
-					</span>
-				</div>
-			)}
+						<span className="text-t-text-tertiary font-medium">
+							{returnShortLabel}:
+						</span>
+						<span
+							className={isTwrPositive ? "text-emerald-500" : "text-rose-500"}
+						>
+							{formatSignedPercent(latestTwr)}
+						</span>
+						<span
+							className={`text-[10px] opacity-85 ${
+								isProfitPositive ? "text-emerald-500" : "text-rose-500"
+							}`}
+						>
+							({formatSignedCurrency(latestProfit, 0)} {currencySymbol})
+						</span>
+					</div>
+				))}
 
 			<div
 				className="relative"
@@ -280,7 +303,7 @@ export function AlphaChart({
 			) : effectiveMode === "VALUE" ? (
 				<>
 					<div className="flex items-center gap-1.5">
-						<span className="w-3 h-0.5 border-t-2 border-dashed border-slate-400 inline-block" />
+						<span className="w-3 h-0.5 border-t-2 border-dashed border-t-text-tertiary inline-block" />
 						<span>Wkład netto</span>
 					</div>
 					<div className="flex items-center gap-1.5">
@@ -396,7 +419,7 @@ export function AlphaChart({
 											Okres: {label}
 										</p>
 										{isCashOnly ? (
-											<div className="flex justify-between gap-4">
+											<div className="flex justify-between gap-4 tabular-nums">
 												<span className="text-t-text-secondary">Saldo:</span>
 												<span className="font-bold text-[var(--theme-primary)]">
 													{formatCurrency(point.wycenaConverted)}{" "}
@@ -405,25 +428,25 @@ export function AlphaChart({
 											</div>
 										) : effectiveMode === "VALUE" ? (
 											<>
-												<div className="flex justify-between gap-4">
+												<div className="flex justify-between gap-4 tabular-nums">
 													<span className="text-t-text-secondary">Wkład:</span>
 													<span className="font-bold text-t-text-primary">
 														{formatCurrency(point.wkładConverted)}{" "}
 														{currencySymbol}
 													</span>
 												</div>
-												<div className="flex justify-between gap-4">
+												<div className="flex justify-between gap-4 tabular-nums">
 													<span className="text-t-text-secondary">Wycena:</span>
 													<span className="font-bold text-[var(--theme-primary)]">
 														{formatCurrency(point.wycenaConverted)}{" "}
 														{currencySymbol}
 													</span>
 												</div>
-												<div className="flex justify-between gap-4 pt-1 border-t border-t-border-subtle">
+												<div className="flex justify-between gap-4 pt-1 border-t border-t-border-subtle tabular-nums">
 													<span className="text-t-text-secondary">
 														Wynik ({returnShortLabel}):
 													</span>
-													<span className="font-bold tabular-nums">
+													<span className="font-bold">
 														<span
 															className={
 																isPointProfitPos
@@ -431,8 +454,7 @@ export function AlphaChart({
 																	: "text-rose-500"
 															}
 														>
-															{isPointProfitPos ? "+" : ""}
-															{formatCurrency(profit, 0)} {currencySymbol}
+															{formatSignedCurrency(profit, 0)} {currencySymbol}
 														</span>{" "}
 														<span
 															className={
@@ -441,34 +463,31 @@ export function AlphaChart({
 																	: "text-rose-500"
 															}
 														>
-															({isPointTwrPos ? "+" : ""}
-															{point.stopaZwrotu.toFixed(2)}%)
+															({formatSignedPercent(point.stopaZwrotu)})
 														</span>
 													</span>
 												</div>
 											</>
 										) : (
 											<>
-												<div className="flex justify-between gap-4">
+												<div className="flex justify-between gap-4 tabular-nums">
 													<span className="text-t-text-secondary">
 														{returnShortLabel}:
 													</span>
 													<span
 														className={`font-black ${isPointTwrPos ? "text-emerald-500" : "text-rose-500"}`}
 													>
-														{isPointTwrPos ? "+" : ""}
-														{point.stopaZwrotu.toFixed(2)}%
+														{formatSignedPercent(point.stopaZwrotu)}
 													</span>
 												</div>
-												<div className="flex justify-between gap-4 pt-1 border-t border-t-border-subtle">
+												<div className="flex justify-between gap-4 pt-1 border-t border-t-border-subtle tabular-nums">
 													<span className="text-t-text-secondary">
 														Zysk / Strata:
 													</span>
 													<span
 														className={`font-bold ${isPointProfitPos ? "text-emerald-500" : "text-rose-500"}`}
 													>
-														{isPointProfitPos ? "+" : ""}
-														{formatCurrency(profit, 0)} {currencySymbol}
+														{formatSignedCurrency(profit, 0)} {currencySymbol}
 													</span>
 												</div>
 											</>
@@ -495,7 +514,7 @@ export function AlphaChart({
 									type="monotone"
 									dataKey="wkładConverted"
 									name="Wkład"
-									stroke="#94a3b8"
+									stroke="var(--t-text-tertiary)"
 									fill="transparent"
 									strokeWidth={2}
 									strokeDasharray="5 5"

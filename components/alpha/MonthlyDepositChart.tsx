@@ -16,10 +16,33 @@ import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { BarChartPoint } from "@/lib/chart-helpers";
 import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
+import { cn } from "@/lib/utils";
 import { useChartContext } from "../providers/ChartProvider";
 import { useState } from "react";
 
-export function MonthlyDepositsChart({ data }: { data: BarChartPoint[] }) {
+interface MonthlyDepositsChartProps {
+	data: BarChartPoint[];
+	// Disable header total pills when a parent KPI strip already shows the same values
+	showSummaryBadge?: boolean;
+}
+
+function formatCompactAxisTick(converted: number): string {
+	const abs = Math.abs(converted);
+	if (abs < 0.5) return "0";
+	const sign = converted < 0 ? "\u2212" : "";
+	if (abs >= 10_000) {
+		return `${sign}${(abs / 1000).toFixed(0)}k`;
+	}
+	if (abs >= 1_000) {
+		return `${sign}${(abs / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+	}
+	return `${sign}${Math.round(abs)}`;
+}
+
+export function MonthlyDepositsChart({
+	data,
+	showSummaryBadge = true,
+}: MonthlyDepositsChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
@@ -77,30 +100,39 @@ export function MonthlyDepositsChart({ data }: { data: BarChartPoint[] }) {
 	);
 
 	const headerBadges = (
-		<div className="relative flex flex-wrap items-center justify-between gap-2">
-			<div className="flex flex-wrap items-center gap-2">
-				{showDeposits && (
-					<div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-emerald-500">
-						<span className="text-t-text-tertiary font-medium">
-							Suma wpłat:
-						</span>
-						<span>
-							+{formatCurrency(convertPLN(totalDeposits), 0)} {currencySymbol}
-						</span>
-					</div>
-				)}
-				{showWithdrawals && (
-					<div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/20 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-rose-500">
-						<span className="text-t-text-tertiary font-medium">
-							Suma wypłat:
-						</span>
-						<span>
-							-{formatCurrency(convertPLN(totalWithdrawals), 0)}{" "}
-							{currencySymbol}
-						</span>
-					</div>
-				)}
-			</div>
+		<div
+			className={cn(
+				"relative flex flex-wrap items-center gap-2",
+				showSummaryBadge ? "justify-between" : "justify-end",
+			)}
+		>
+			{showSummaryBadge && (
+				<div className="flex flex-wrap items-center gap-2">
+					{showDeposits && (
+						<div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-emerald-500">
+							<span className="text-t-text-tertiary font-medium">
+								Suma wpłat:
+							</span>
+							<span>
+								{totalDeposits > 0 ? "+" : ""}
+								{formatCurrency(convertPLN(totalDeposits), 0)} {currencySymbol}
+							</span>
+						</div>
+					)}
+					{showWithdrawals && (
+						<div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/20 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-rose-500">
+							<span className="text-t-text-tertiary font-medium">
+								Suma wypłat:
+							</span>
+							<span>
+								{totalWithdrawals > 0 ? "\u2212" : ""}
+								{formatCurrency(convertPLN(totalWithdrawals), 0)}{" "}
+								{currencySymbol}
+							</span>
+						</div>
+					)}
+				</div>
+			)}
 
 			{/* Interactive legend & chart reading guide */}
 			<div
@@ -191,35 +223,34 @@ export function MonthlyDepositsChart({ data }: { data: BarChartPoint[] }) {
 				>
 					<BarChart
 						data={data}
-						margin={{ top: 20, right: 10, left: -20, bottom: 0 }}
+						margin={{ top: 20, right: 10, left: 0, bottom: 0 }}
 						barCategoryGap="15%"
 					>
 						<CartesianGrid
 							strokeDasharray="3 3"
 							vertical={false}
-							strokeOpacity={0.1}
+							stroke="var(--t-border-subtle)"
+							strokeOpacity={0.6}
 						/>
 						<XAxis
 							dataKey="month"
 							fontSize={10}
 							tickLine={false}
 							axisLine={false}
-							tick={{ fill: "#94a3b8" }}
+							tick={{ fill: "var(--t-text-tertiary)" }}
 						/>
 						<YAxis
+							width={52}
 							fontSize={10}
 							tickLine={false}
 							axisLine={false}
-							tick={{ fill: "#94a3b8" }}
-							tickFormatter={(v: number) => {
-								const converted = convertPLN(v);
-								return Math.abs(converted) >= 1000
-									? `${(converted / 1000).toFixed(0)}k`
-									: converted.toFixed(0);
-							}}
+							tick={{ fill: "var(--t-text-tertiary)" }}
+							tickFormatter={(v: number) =>
+								formatCompactAxisTick(convertPLN(v))
+							}
 						/>
 						<Tooltip
-							cursor={{ fill: "rgba(255,255,255,0.05)" }}
+							cursor={{ fill: "var(--t-hover)" }}
 							content={({ active, payload, label }) => {
 								if (!active || !payload || payload.length === 0) return null;
 								const row = payload[0].payload as BarChartPoint;
@@ -230,27 +261,29 @@ export function MonthlyDepositsChart({ data }: { data: BarChartPoint[] }) {
 											{label}
 										</p>
 										{showDeposits && (
-											<div className="flex justify-between gap-4">
+											<div className="flex justify-between gap-4 tabular-nums">
 												<span className="text-t-text-secondary">
 													Nowe wpłaty:
 												</span>
 												<span className="font-bold text-emerald-500">
-													+{formatCurrency(convertPLN(row.deposits))}{" "}
+													{row.deposits > 0 ? "+" : ""}
+													{formatCurrency(convertPLN(row.deposits))}{" "}
 													{currencySymbol}
 												</span>
 											</div>
 										)}
 										{showWithdrawals && (
-											<div className="flex justify-between gap-4">
+											<div className="flex justify-between gap-4 tabular-nums">
 												<span className="text-t-text-secondary">Wypłaty:</span>
 												<span className="font-bold text-rose-500">
-													-{formatCurrency(convertPLN(row.withdrawals))}{" "}
+													{row.withdrawals > 0 ? "\u2212" : ""}
+													{formatCurrency(convertPLN(row.withdrawals))}{" "}
 													{currencySymbol}
 												</span>
 											</div>
 										)}
 										{row.purchases > 0 && (
-											<div className="flex justify-between gap-4 pt-1 border-t border-t-border-subtle text-[11px]">
+											<div className="flex justify-between gap-4 pt-1 border-t border-t-border-subtle text-[11px] tabular-nums">
 												<span className="text-t-text-tertiary">
 													Zakupy aktywów:
 												</span>
@@ -287,20 +320,23 @@ export function MonthlyDepositsChart({ data }: { data: BarChartPoint[] }) {
 							/>
 						)}
 
-						<ReferenceLine
-							y={averageAmount}
-							stroke="var(--t-text-tertiary)"
-							strokeDasharray="4 4"
-							strokeOpacity={0.8}
-							label={{
-								position: "insideTopLeft",
-								value: averageLabel,
-								fill: "var(--t-text-primary)",
-								fontSize: 10,
-								fontWeight: "bold",
-								opacity: 1,
-							}}
-						/>
+						{/* Omit reference line when average is zero so the label never overlaps the X-axis */}
+						{averageAmount > 0 && (
+							<ReferenceLine
+								y={averageAmount}
+								stroke="var(--t-text-tertiary)"
+								strokeDasharray="4 4"
+								strokeOpacity={0.8}
+								label={{
+									position: "insideTopLeft",
+									value: averageLabel,
+									fill: "var(--t-text-primary)",
+									fontSize: 10,
+									fontWeight: "bold",
+									opacity: 1,
+								}}
+							/>
+						)}
 					</BarChart>
 				</ResponsiveContainer>
 			</div>

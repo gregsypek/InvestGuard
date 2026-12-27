@@ -14,13 +14,13 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
-import { Minimize2, TrendingUp } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { useEffect, useState } from "react";
 
 import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
 import { PortfolioWithAssets } from "@/lib/types";
+import { TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { pl } from "date-fns/locale";
@@ -43,11 +43,47 @@ interface AbsoluteDailyPnLChartProps {
 	onRangeChange?: (range: string) => void;
 	dataMode?: "REAL" | "SIMULATED";
 	isRangeDisabled?: (range: string) => boolean;
+	// Disable header TWR pill when a parent KPI strip already shows the same values
+	showSummaryBadge?: boolean;
 	// Kept for backwards compatibility with callers like DashboardAnalytics
 	tabLayout?: boolean;
 }
 
+interface CashFlowDotProps {
+	cx?: number;
+	cy?: number;
+	index?: number;
+	payload?: AbsolutePnLDataPoint;
+}
+
 const TIME_RANGES = ["1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"];
+
+// Format Y-axis values compactly to keep dual-axis margins clean
+function formatCompactAxisTick(converted: number): string {
+	const abs = Math.abs(converted);
+	if (abs < 0.5) return "0";
+	const sign = converted < 0 ? "\u2212" : "";
+	if (abs >= 10_000) {
+		return `${sign}${(abs / 1000).toFixed(0)}k`;
+	}
+	if (abs >= 1_000) {
+		return `${sign}${(abs / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+	}
+	return `${sign}${Math.round(abs)}`;
+}
+
+function formatSignedCurrency(amount: number, decimals = 2): string {
+	const threshold = decimals > 0 ? 0.5 / Math.pow(10, decimals) : 0.5;
+	const normalized = Math.abs(amount) < threshold ? 0 : amount;
+	const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+	return `${sign}${formatCurrency(Math.abs(normalized), decimals)}`;
+}
+
+function formatSignedPercent(value: number): string {
+	const normalized = Math.abs(value) < 0.005 ? 0 : value;
+	const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+	return `${sign}${Math.abs(normalized).toFixed(2)}%`;
+}
 
 export function AbsoluteDailyPnLChart({
 	data,
@@ -58,11 +94,10 @@ export function AbsoluteDailyPnLChart({
 	onRangeChange,
 	dataMode,
 	isRangeDisabled,
+	showSummaryBadge = true,
 }: AbsoluteDailyPnLChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
-
-	const [isExpanded, setIsExpanded] = useState(false);
 	const [isMobile, setIsMobile] = useState(false);
 
 	useEffect(() => {
@@ -93,79 +128,79 @@ export function AbsoluteDailyPnLChart({
 	);
 	const cashDomain = maxCashFlow * 1.1;
 
-	let twrMultiplier = 1;
-	let totalPnL = 0;
+	let trendBadge = undefined;
+	if (showSummaryBadge) {
+		let twrMultiplier = 1;
+		let totalPnL = 0;
 
-	data.forEach((d) => {
-		totalPnL += d.exactChangePLN;
-		const startingCapital =
-			d.totalPortfolioValue - d.exactChangePLN - d.netCashFlow;
-		if (startingCapital > 0) {
-			twrMultiplier *= 1 + d.exactChangePLN / startingCapital;
-		}
-	});
+		data.forEach((d) => {
+			totalPnL += d.exactChangePLN;
+			const startingCapital =
+				d.totalPortfolioValue - d.exactChangePLN - d.netCashFlow;
+			if (startingCapital > 0) {
+				twrMultiplier *= 1 + d.exactChangePLN / startingCapital;
+			}
+		});
 
-	const pnlPercent = (twrMultiplier - 1) * 100;
-	// Separate sign flags for TWR% badge and nominal PLN profit
-	const isTwrPositive = pnlPercent >= 0;
-	const isNominalPositive = totalPnL >= 0;
+		const pnlPercent = (twrMultiplier - 1) * 100;
+		const normalizedPct = Math.abs(pnlPercent) < 0.005 ? 0 : pnlPercent;
+		const isTwrPositive = normalizedPct >= 0;
+		const isNominalPositive = totalPnL >= 0;
 
-	const trendBadge = (
-		<div className="flex flex-wrap justify-center md:justify-start items-center gap-2 md:gap-3">
-			<div
-				className={cn(
-					"flex items-center gap-1.5 rounded-full border px-1.5 sm:px-2.5 sm:py-1",
-					isTwrPositive
-						? "bg-emerald-500/10 border-emerald-500/20"
-						: "bg-rose-500/10 border-rose-500/20",
-				)}
-			>
-				<span
+		trendBadge = (
+			<div className="flex flex-wrap justify-center md:justify-start items-center gap-2 md:gap-3">
+				<div
 					className={cn(
-						"text-[11px] font-bold tabular-nums",
-						isTwrPositive ? "text-emerald-500" : "text-rose-500",
+						"flex items-center gap-1.5 rounded-full border px-1.5 sm:px-2.5 sm:py-1",
+						isTwrPositive
+							? "bg-emerald-500/10 border-emerald-500/20"
+							: "bg-rose-500/10 border-rose-500/20",
 					)}
 				>
-					<span className="text-t-text-tertiary mr-1 font-medium">TWR:</span>
-					{isTwrPositive ? "+" : ""}
-					{pnlPercent.toFixed(2)}%
-				</span>
-				<span
-					className={cn(
-						"text-[10px] font-semibold tabular-nums opacity-80",
-						isNominalPositive ? "text-emerald-500" : "text-rose-500",
-					)}
-				>
-					({isNominalPositive ? "+" : ""}
-					{formatCurrency(convertPLN(totalPnL), 0)}
-					<span className="text-[8px] font-medium ml-0.5">
-						{currencySymbol}
+					<span
+						className={cn(
+							"text-[11px] font-bold tabular-nums",
+							isTwrPositive ? "text-emerald-500" : "text-rose-500",
+						)}
+					>
+						<span className="text-t-text-tertiary mr-1 font-medium">TWR:</span>
+						{formatSignedPercent(normalizedPct)}
 					</span>
-					)
-				</span>
-			</div>
-
-			{/* Named group scopes hover state strictly to the tooltip trigger */}
-			<div className="group/tooltip relative hidden sm:flex items-center justify-center w-5 h-5 cursor-help z-50">
-				<div className="w-full h-full rounded-full border border-t-text-tertiary flex items-center justify-center">
-					<span className="text-[10px] font-bold text-t-text-tertiary transition-colors">
-						i
+					<span
+						className={cn(
+							"text-[10px] font-semibold tabular-nums opacity-80",
+							isNominalPositive ? "text-emerald-500" : "text-rose-500",
+						)}
+					>
+						({formatSignedCurrency(convertPLN(totalPnL), 0)}
+						<span className="text-[8px] font-medium ml-0.5">
+							{currencySymbol}
+						</span>
+						)
 					</span>
 				</div>
 
-				{/* Visible only when hovering the named tooltip group */}
-				<div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-56 p-3 bg-t-bg-panel border border-t-border rounded-xl shadow-xl opacity-0 invisible scale-95 group-hover/tooltip:opacity-100 group-hover/tooltip:visible group-hover/tooltip:scale-100 transition-all duration-200 pointer-events-none z-1000">
-					<p className="text-[10px] text-t-text-secondary leading-relaxed normal-case">
-						<strong className="text-t-text-primary block mb-1">
-							Stopa TWR (Time-Weighted Return)
-						</strong>
-						Pokazuje czystą skuteczność portfela. Ignoruje wpływ Twoich wpłat i
-						wypłat w tym okresie, traktując je neutralnie.
-					</p>
+				{/* Named group scopes hover state strictly to the tooltip trigger */}
+				<div className="group/tooltip relative hidden sm:flex items-center justify-center w-5 h-5 cursor-help z-50">
+					<div className="w-full h-full rounded-full border border-t-text-tertiary flex items-center justify-center">
+						<span className="text-[10px] font-bold text-t-text-tertiary transition-colors">
+							i
+						</span>
+					</div>
+
+					<div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-56 p-3 bg-t-bg-panel border border-t-border rounded-xl shadow-xl opacity-0 invisible scale-95 group-hover/tooltip:opacity-100 group-hover/tooltip:visible group-hover/tooltip:scale-100 transition-all duration-200 pointer-events-none z-1000">
+						<p className="text-[10px] text-t-text-secondary leading-relaxed normal-case">
+							<strong className="text-t-text-primary block mb-1">
+								Stopa TWR (Time-Weighted Return)
+							</strong>
+							Pokazuje czystą skuteczność portfela. Ignoruje wpływ Twoich wpłat
+							i wypłat w tym okresie, traktując je neutralnie.
+						</p>
+					</div>
 				</div>
 			</div>
-		</div>
-	);
+		);
+	}
 
 	// Compact chart legend
 	const renderLegend = () => {
@@ -180,7 +215,6 @@ export function AbsoluteDailyPnLChart({
 						Dzienny Wynik
 					</span>
 				</div>
-				{/* Live intraday bar indicator */}
 				{liveEntry && (
 					<div className="flex items-center gap-1.5 animate-in fade-in duration-200">
 						<span
@@ -250,278 +284,6 @@ export function AbsoluteDailyPnLChart({
 			})
 		: null;
 
-	const chartContent = (
-		<div className="w-full flex-1 min-h-75 border-b border-t-border-subtle pb-2 relative h-full">
-			<ResponsiveContainer width="100%" height="100%">
-				<ComposedChart
-					data={data}
-					margin={{
-						top: 10,
-						right: isMobile ? 0 : 10,
-						left: isMobile ? -10 : 10,
-						bottom: isMobile ? 40 : 25,
-					}}
-				>
-					<defs>
-						<linearGradient
-							id="positiveBarGradient"
-							x1="0"
-							y1="0"
-							x2="0"
-							y2="1"
-						>
-							<stop offset="0%" stopColor="#34d399" stopOpacity={0.95} />
-							<stop offset="100%" stopColor="#059669" stopOpacity={0.85} />
-						</linearGradient>
-						<linearGradient
-							id="negativeBarGradient"
-							x1="0"
-							y1="0"
-							x2="0"
-							y2="1"
-						>
-							<stop offset="0%" stopColor="#fb7185" stopOpacity={0.95} />
-							<stop offset="100%" stopColor="#e11d48" stopOpacity={0.85} />
-						</linearGradient>
-						<linearGradient id="cashFlowGradient" x1="0" y1="0" x2="1" y2="0">
-							<stop offset="0%" stopColor="var(--theme-primary)" />
-							<stop offset="50%" stopColor="var(--theme-primary)" />
-							<stop offset="100%" stopColor="var(--theme-primary)" />
-						</linearGradient>
-						<linearGradient
-							id="cashFlowAreaGradient"
-							x1="0"
-							y1="0"
-							x2="0"
-							y2="1"
-						>
-							<stop
-								offset="0%"
-								stopColor="var(--theme-primary)"
-								stopOpacity={0.25}
-							/>
-							<stop
-								offset="100%"
-								stopColor="var(--theme-primary)"
-								stopOpacity={0}
-							/>
-						</linearGradient>
-						<filter id="dotGlow" x="-100%" y="-100%" width="300%" height="300%">
-							<feGaussianBlur stdDeviation="3" result="blur" />
-							<feMerge>
-								<feMergeNode in="blur" />
-								<feMergeNode in="SourceGraphic" />
-							</feMerge>
-						</filter>
-					</defs>
-
-					<CartesianGrid
-						strokeDasharray="2 6"
-						vertical={false}
-						stroke="var(--t-border-subtle)"
-					/>
-
-					<XAxis
-						dataKey="date"
-						axisLine={false}
-						tickLine={false}
-						tick={{
-							fontSize: 9,
-							fill: "var(--t-text-tertiary)",
-							fontWeight: 500,
-						}}
-						tickMargin={12}
-						tickFormatter={(val) => {
-							const date = new Date(val);
-							const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
-								activeRange || "",
-							);
-							return format(date, isShortRange ? "dd MMM" : "MMM yy", {
-								locale: pl,
-							});
-						}}
-						minTickGap={25}
-					/>
-
-					<YAxis
-						yAxisId="left"
-						orientation="left"
-						axisLine={false}
-						tickLine={false}
-						tick={{
-							fontSize: 10,
-							fill: "var(--t-text-tertiary)",
-							fontWeight: 500,
-						}}
-						tickFormatter={(val) => formatCurrency(convertPLN(val))}
-						width={isMobile ? 55 : 85}
-						domain={[-pnlDomain, pnlDomain]}
-					/>
-
-					<YAxis
-						yAxisId="right"
-						orientation="right"
-						axisLine={false}
-						tickLine={false}
-						tick={{
-							fontSize: 10,
-							fill: "var(--theme-primary)",
-							fontWeight: 600,
-						}}
-						tickFormatter={(val) =>
-							val === 0 ? "" : formatCurrency(convertPLN(val))
-						}
-						width={isMobile ? 55 : 85}
-						domain={[-cashDomain, cashDomain]}
-					/>
-
-					<ReferenceLine
-						y={0}
-						yAxisId="left"
-						stroke="var(--t-border)"
-						strokeWidth={1}
-					/>
-
-					<Tooltip
-						content={<AbsolutePnLTooltip />}
-						cursor={{ fill: "var(--t-hover)" }}
-						wrapperStyle={{ zIndex: 1000, outline: "none" }}
-					/>
-
-					<Legend
-						content={renderLegend}
-						wrapperStyle={{ zIndex: 10 }}
-						verticalAlign="bottom"
-					/>
-
-					<Bar
-						yAxisId="left"
-						dataKey="exactChangePLN"
-						name="Dzienny Wynik Rynkowy"
-						radius={[6, 6, 6, 6]}
-						maxBarSize={28}
-					>
-						{data.map((entry, index) => {
-							const isPositive = entry.exactChangePLN >= 0;
-							return (
-								<Cell
-									key={`cell-${index}`}
-									fill={
-										entry.isLive
-											? isPositive
-												? "rgba(16, 185, 129, 0.2)" // Translucent fill for live intraday bar
-												: "rgba(244, 63, 94, 0.2)"
-											: isPositive
-												? "url(#positiveBarGradient)"
-												: "url(#negativeBarGradient)"
-									}
-									stroke={
-										entry.isLive ? (isPositive ? "#10b981" : "#f43f5e") : "none"
-									}
-									// Dashed border highlights the live intraday bar
-									strokeDasharray={entry.isLive ? "4 4" : "none"}
-									strokeWidth={entry.isLive ? 2 : 0}
-								/>
-							);
-						})}
-					</Bar>
-
-					<Area
-						yAxisId="right"
-						type="monotone"
-						dataKey="netCashFlow"
-						stroke="none"
-						fill="url(#cashFlowAreaGradient)"
-						legendType="none"
-						tooltipType="none"
-					/>
-					<Line
-						yAxisId="right"
-						type="monotone"
-						dataKey="netCashFlow"
-						name="Wpłaty / Wypłaty"
-						stroke="url(#cashFlowGradient)"
-						strokeDasharray="5 5"
-						strokeOpacity={0.7}
-						strokeWidth={2.5}
-						dot={(props: any) => {
-							const { cx, cy, payload, index } = props;
-							if (
-								cx == null ||
-								cy == null ||
-								!payload ||
-								payload.netCashFlow === 0
-							) {
-								return <g key={`cashflow-empty-${index}`} />;
-							}
-							return (
-								<circle
-									key={`cashflow-dot-${payload.date}-${index}`}
-									cx={cx}
-									cy={cy}
-									r={4}
-									fill="var(--theme-primary)"
-									stroke="var(--t-bg-panel)"
-									strokeWidth={1.5}
-									filter="url(#dotGlow)"
-								/>
-							);
-						}}
-						activeDot={{
-							r: 6,
-							fill: "var(--theme-primary)",
-							stroke: "var(--t-bg-panel)",
-							strokeWidth: 2,
-							filter: "url(#dotGlow)",
-						}}
-					/>
-				</ComposedChart>
-			</ResponsiveContainer>
-		</div>
-	);
-
-	if (isExpanded) {
-		return (
-			<div className="fixed inset-0 z-999 bg-t-bg-base/95 backdrop-blur-xl p-4 sm:p-8 md:p-12 flex flex-col animate-in fade-in duration-200">
-				<div
-					className="pointer-events-none absolute inset-0 opacity-40"
-					style={{
-						background:
-							"radial-gradient(circle at 15% 10%, var(--theme-soft), transparent 45%)",
-					}}
-				/>
-				<div className="relative flex justify-between items-center mb-6">
-					<div className="flex items-start gap-3 flex-col sm:flex-row">
-						<div className="p-2 rounded-xl bg-blue-500/10 border border-blue-500/20 hidden sm:block">
-							<TrendingUp className="w-5 h-5 text-blue-500" />
-						</div>
-						<div>
-							<h3 className="text-xl sm:text-2xl font-bold text-t-text-primary tracking-tight">
-								Nominalny Wynik Dzienny
-							</h3>
-							<p className="text-xs sm:text-sm text-t-text-secondary">
-								{activeRange ? `Zakres: ${activeRange} • ` : ""}Oś Y przedstawia
-								wynik w {currencySymbol}
-							</p>
-						</div>
-						<div className="mt-2 sm:mt-0 sm:ml-4">{trendBadge}</div>
-					</div>
-					<button
-						type="button"
-						onClick={() => setIsExpanded(false)}
-						aria-label="Zamknij pełny ekran"
-						className="p-2 sm:p-2.5 bg-t-bg-panel hover:bg-rose-500/10 text-t-text-secondary hover:text-rose-500 rounded-xl transition-colors shadow-sm border border-t-border hover:border-rose-500/30"
-					>
-						<Minimize2 className="w-5 h-5 sm:w-6 sm:h-6" />
-					</button>
-				</div>
-				<div className="relative flex flex-col flex-1 min-h-0 bg-t-bg-panel border border-t-border rounded-2xl p-4 shadow-xl">
-					{chartContent}
-				</div>
-			</div>
-		);
-	}
-
 	return (
 		<ChartCardLayout
 			title="Nominalny Wynik Dzienny"
@@ -532,13 +294,254 @@ export function AbsoluteDailyPnLChart({
 			footer={footerRanges}
 		>
 			<div className="w-full flex-1 min-h-0 relative z-10 flex flex-col">
-				{chartContent}
+				<div className="w-full flex-1 min-h-75 border-b border-t-border-subtle pb-2 relative h-full">
+					<ResponsiveContainer width="100%" height="100%">
+						<ComposedChart
+							data={data}
+							margin={{
+								top: 10,
+								right: isMobile ? 0 : 8,
+								left: isMobile ? -8 : 4,
+								bottom: isMobile ? 40 : 25,
+							}}
+						>
+							<defs>
+								<linearGradient
+									id="positiveBarGradient"
+									x1="0"
+									y1="0"
+									x2="0"
+									y2="1"
+								>
+									<stop offset="0%" stopColor="#34d399" stopOpacity={0.95} />
+									<stop offset="100%" stopColor="#059669" stopOpacity={0.85} />
+								</linearGradient>
+								<linearGradient
+									id="negativeBarGradient"
+									x1="0"
+									y1="0"
+									x2="0"
+									y2="1"
+								>
+									<stop offset="0%" stopColor="#fb7185" stopOpacity={0.95} />
+									<stop offset="100%" stopColor="#e11d48" stopOpacity={0.85} />
+								</linearGradient>
+								<linearGradient
+									id="cashFlowGradient"
+									x1="0"
+									y1="0"
+									x2="1"
+									y2="0"
+								>
+									<stop offset="0%" stopColor="var(--theme-primary)" />
+									<stop offset="100%" stopColor="var(--theme-primary)" />
+								</linearGradient>
+								<linearGradient
+									id="cashFlowAreaGradient"
+									x1="0"
+									y1="0"
+									x2="0"
+									y2="1"
+								>
+									<stop
+										offset="0%"
+										stopColor="var(--theme-primary)"
+										stopOpacity={0.25}
+									/>
+									<stop
+										offset="100%"
+										stopColor="var(--theme-primary)"
+										stopOpacity={0}
+									/>
+								</linearGradient>
+								<filter
+									id="dotGlow"
+									x="-100%"
+									y="-100%"
+									width="300%"
+									height="300%"
+								>
+									<feGaussianBlur stdDeviation="3" result="blur" />
+									<feMerge>
+										<feMergeNode in="blur" />
+										<feMergeNode in="SourceGraphic" />
+									</feMerge>
+								</filter>
+							</defs>
+
+							<CartesianGrid
+								strokeDasharray="2 6"
+								vertical={false}
+								stroke="var(--t-border-subtle)"
+							/>
+
+							<XAxis
+								dataKey="date"
+								axisLine={false}
+								tickLine={false}
+								tick={{
+									fontSize: 9,
+									fill: "var(--t-text-tertiary)",
+									fontWeight: 500,
+								}}
+								tickMargin={12}
+								tickFormatter={(val) => {
+									const date = new Date(val);
+									const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
+										activeRange || "",
+									);
+									return format(date, isShortRange ? "dd MMM" : "MMM yy", {
+										locale: pl,
+									});
+								}}
+								minTickGap={25}
+							/>
+
+							<YAxis
+								yAxisId="left"
+								orientation="left"
+								axisLine={false}
+								tickLine={false}
+								tick={{
+									fontSize: 10,
+									fill: "var(--t-text-tertiary)",
+									fontWeight: 500,
+								}}
+								tickFormatter={(val: number) =>
+									formatCompactAxisTick(convertPLN(val))
+								}
+								width={isMobile ? 48 : 64}
+								domain={[-pnlDomain, pnlDomain]}
+							/>
+
+							<YAxis
+								yAxisId="right"
+								orientation="right"
+								axisLine={false}
+								tickLine={false}
+								tick={{
+									fontSize: 10,
+									fill: "var(--theme-primary)",
+									fontWeight: 600,
+								}}
+								tickFormatter={(val: number) =>
+									val === 0 ? "" : formatCompactAxisTick(convertPLN(val))
+								}
+								width={isMobile ? 48 : 64}
+								domain={[-cashDomain, cashDomain]}
+							/>
+
+							<ReferenceLine
+								y={0}
+								yAxisId="left"
+								stroke="var(--t-border)"
+								strokeWidth={1}
+							/>
+
+							<Tooltip
+								content={<AbsolutePnLTooltip />}
+								cursor={{ fill: "var(--t-hover)" }}
+								wrapperStyle={{ zIndex: 1000, outline: "none" }}
+							/>
+
+							<Legend
+								content={renderLegend}
+								wrapperStyle={{ zIndex: 10 }}
+								verticalAlign="bottom"
+							/>
+
+							<Bar
+								yAxisId="left"
+								dataKey="exactChangePLN"
+								name="Dzienny Wynik Rynkowy"
+								radius={[6, 6, 6, 6]}
+								maxBarSize={28}
+							>
+								{data.map((entry, index) => {
+									const isPositive = entry.exactChangePLN >= 0;
+									return (
+										<Cell
+											key={`cell-${index}`}
+											fill={
+												entry.isLive
+													? isPositive
+														? "rgba(16, 185, 129, 0.2)"
+														: "rgba(244, 63, 94, 0.2)"
+													: isPositive
+														? "url(#positiveBarGradient)"
+														: "url(#negativeBarGradient)"
+											}
+											stroke={
+												entry.isLive
+													? isPositive
+														? "#10b981"
+														: "#f43f5e"
+													: "none"
+											}
+											strokeDasharray={entry.isLive ? "4 4" : "none"}
+											strokeWidth={entry.isLive ? 2 : 0}
+										/>
+									);
+								})}
+							</Bar>
+
+							<Area
+								yAxisId="right"
+								type="monotone"
+								dataKey="netCashFlow"
+								stroke="none"
+								fill="url(#cashFlowAreaGradient)"
+								legendType="none"
+								tooltipType="none"
+							/>
+							<Line
+								yAxisId="right"
+								type="monotone"
+								dataKey="netCashFlow"
+								name="Wpłaty / Wypłaty"
+								stroke="url(#cashFlowGradient)"
+								strokeDasharray="5 5"
+								strokeOpacity={0.7}
+								strokeWidth={2.5}
+								dot={(dotProps: CashFlowDotProps) => {
+									const { cx, cy, payload, index } = dotProps;
+									if (
+										cx == null ||
+										cy == null ||
+										!payload ||
+										payload.netCashFlow === 0
+									) {
+										return <g key={`cashflow-empty-${index}`} />;
+									}
+									return (
+										<circle
+											key={`cashflow-dot-${payload.date}-${index}`}
+											cx={cx}
+											cy={cy}
+											r={4}
+											fill="var(--theme-primary)"
+											stroke="var(--t-bg-panel)"
+											strokeWidth={1.5}
+											filter="url(#dotGlow)"
+										/>
+									);
+								}}
+								activeDot={{
+									r: 6,
+									fill: "var(--theme-primary)",
+									stroke: "var(--t-bg-panel)",
+									strokeWidth: 2,
+									filter: "url(#dotGlow)",
+								}}
+							/>
+						</ComposedChart>
+					</ResponsiveContainer>
+				</div>
 			</div>
 		</ChartCardLayout>
 	);
 }
 
-// Tooltip component
 interface TooltipPayloadItem {
 	dataKey: string;
 	value: number;
@@ -587,10 +590,9 @@ function AbsolutePnLTooltip({ active, payload, label }: CustomTooltipProps) {
 						Czysty Wynik Rynkowy
 					</p>
 					<p
-						className={`text-xl font-black tracking-tight ${isPositive ? "text-emerald-500" : "text-rose-500"}`}
+						className={`text-xl font-black tracking-tight tabular-nums ${isPositive ? "text-emerald-500" : "text-rose-500"}`}
 					>
-						{isPositive ? "+" : ""}
-						{formatCurrency(convertPLN(changeValue))}
+						{formatSignedCurrency(convertPLN(changeValue))}
 						<span className="text-xs font-bold ml-1">{currencySymbol}</span>
 					</p>
 				</div>
@@ -600,9 +602,8 @@ function AbsolutePnLTooltip({ active, payload, label }: CustomTooltipProps) {
 						<span className="text-[9px] text-(--theme-primary) uppercase tracking-widest font-bold">
 							{netCashFlow > 0 ? "Wpłata" : "Wypłata"}
 						</span>
-						<span className="text-[11px] text-(--theme-primary) font-bold">
-							{netCashFlow > 0 ? "+" : ""}
-							{formatCurrency(convertPLN(netCashFlow), 0)}
+						<span className="text-[11px] text-(--theme-primary) font-bold tabular-nums">
+							{formatSignedCurrency(convertPLN(netCashFlow), 0)}
 							<span className="text-[9px] font-semibold ml-0.5">
 								{currencySymbol}
 							</span>
@@ -613,7 +614,7 @@ function AbsolutePnLTooltip({ active, payload, label }: CustomTooltipProps) {
 					<span className="text-[9px] text-t-text-tertiary uppercase tracking-widest font-bold">
 						Suma aktywów
 					</span>
-					<span className="text-[10px] text-t-text-primary font-bold">
+					<span className="text-[10px] text-t-text-primary font-bold tabular-nums">
 						{formatCurrency(convertPLN(totalValue), 0)}
 						<span className="text-[9px] font-semibold ml-0.5">
 							{currencySymbol}

@@ -184,8 +184,10 @@ const AssetLedgerTable = ({
 		setExpandedAssetId(null);
 	};
 
-	const handlePageChange = (nextPage: number) => {
-		setCurrentPage(nextPage);
+	const handlePageChange: React.Dispatch<React.SetStateAction<number>> = (
+		value,
+	) => {
+		setCurrentPage(value);
 		setExpandedAssetId(null);
 		setShowFullHistory(false);
 	};
@@ -372,7 +374,7 @@ const AssetLedgerTable = ({
 				<DropdownMenuTrigger asChild>
 					<button
 						type="button"
-						aria-label={`Akcje dla ${asset.cleanName}`}
+						aria-label={`Akcje dla ${asset.name ?? "aktywa"}`}
 						className="inline-flex items-center justify-center p-1.5 rounded-md text-t-text-tertiary hover:text-t-text-primary hover:bg-t-hover transition-colors outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/40 cursor-pointer"
 					>
 						<MoreHorizontal className="w-4 h-4" />

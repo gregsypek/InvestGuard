@@ -57,7 +57,7 @@ export function SectionTabs<T extends string>({
 			role="tablist"
 			aria-label={ariaLabel}
 			className={cn(
-				"flex w-full max-w-full sm:inline-flex sm:w-fit items-center gap-0.5 rounded-lg border border-t-border-subtle bg-black/2 dark:bg-white/5 p-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+				"flex w-full c max-w-full sm:inline-flex sm:w-fit items-center gap-0.5 rounded-lg border border-t-border-subtle bg-theme-soft/50 p-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
 				className,
 			)}
 		>
@@ -81,12 +81,26 @@ export function SectionTabs<T extends string>({
 						onClick={() => onChange(tab.id)}
 						onKeyDown={(e) => handleKeyDown(e, index)}
 						className={cn(
-							"inline-flex flex-1 shrink-0 sm:flex-none items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-md text-[12px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/40",
+							"relative overflow-hidden inline-flex flex-1 shrink-0 sm:flex-none items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-md text-[12px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/40",
 							isActive
 								? "bg-t-bg-panel text-theme-primary shadow-sm"
-								: "text-t-text-tertiary hover:text-t-text-primary",
+								: "hover:text-t-text-tertiary text-t-text-tertiary",
 						)}
 					>
+						{/* Bottom accent pill mirroring the sidebar active indicator */}
+						{/* {isActive && (
+							<span
+								aria-hidden="true"
+								className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 h-[3px] w-1/2 rounded-t-full bg-theme-primary"
+							/>
+						)} */}
+						{isActive && (
+							<span
+								aria-hidden="true"
+								className="pointer-events-none absolute rounded-t-full bottom-0 h-[1.5px] inset-x-2 bg-theme-primary"
+							/>
+						)}
+
 						{/* {Icon && (
 							<Icon
 								aria-hidden="true"

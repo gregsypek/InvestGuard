@@ -184,3 +184,25 @@ export function calculateXIRR(
 
 	return r; // Zwraca najlepsze przybliżenie (w formacie dziesiętnym, np. 0.15 = 15%)
 }
+
+// Validate bond purchase amount as an exact multiple of unit price in integer grosze
+export function isValidBondAmount(amount: number, unitPrice: number): boolean {
+	if (
+		!Number.isFinite(amount) ||
+		!Number.isFinite(unitPrice) ||
+		amount <= 0 ||
+		unitPrice <= 0
+	) {
+		return false;
+	}
+
+	const amountInGrosze = Math.round(amount * 100);
+	const priceInGrosze = Math.round(unitPrice * 100);
+
+	return (
+		amountInGrosze > 0 &&
+		priceInGrosze > 0 &&
+		Math.abs(amount * 100 - amountInGrosze) < 1e-6 &&
+		amountInGrosze % priceInGrosze === 0
+	);
+}

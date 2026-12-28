@@ -47,7 +47,7 @@ import {
 	deleteInvestmentPlan,
 	executePlan,
 } from "@/lib/actions/planner.actions";
-import { cn, generateBondName } from "@/lib/utils";
+import { cn, generateBondName, isValidBondAmount } from "@/lib/utils";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { useEffect, useMemo, useState } from "react";
 
@@ -257,10 +257,7 @@ export function PlanCard({
 	const parsedFinalValue = Number(finalValue);
 	const bondUnitPrice = Number(purchasePrice) || 100;
 	const isBondAmountInvalid =
-		isBond &&
-		(!Number.isFinite(parsedFinalValue) ||
-			parsedFinalValue <= 0 ||
-			Math.abs(parsedFinalValue % bondUnitPrice) > 0.001);
+		isBond && !isValidBondAmount(parsedFinalValue, bondUnitPrice);
 
 	const handleExecute = async () => {
 		if (isLocked) {
@@ -292,7 +289,7 @@ export function PlanCard({
 			return;
 		}
 
-		if (isBond && Math.abs(parsedFinalValue % effectivePrice) > 0.001) {
+		if (isBond && !isValidBondAmount(parsedFinalValue, effectivePrice)) {
 			toast.error(
 				`Kwota obligacji musi być wielokrotnością ${effectivePrice} PLN.`,
 			);

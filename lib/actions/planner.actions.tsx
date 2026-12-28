@@ -6,6 +6,7 @@ import { BOND_DURATIONS } from "../constants";
 import type { Category } from "@prisma/client";
 import { PlannerSchema } from "@/lib/validations/planner";
 import { db } from "@/lib/db";
+import { isValidBondAmount } from "../utils";
 import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 import { z } from "zod";
 
@@ -142,7 +143,7 @@ export async function executePlan(
 							? 100
 							: 1;
 
-				if (isBond && Math.abs(finalValue % effectivePrice) > 0.001) {
+				if (isBond && !isValidBondAmount(finalValue, effectivePrice)) {
 					throw new Error(
 						`Kwota obligacji musi być wielokrotnością ${effectivePrice} PLN.`,
 					);

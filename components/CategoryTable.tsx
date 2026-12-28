@@ -127,19 +127,22 @@ export const CategoryTable = ({
 			{/* Clean panel table matching AssetLedgerTable styling */}
 			<div className="rounded-xl border border-t-border-subtle bg-t-bg-panel overflow-hidden">
 				<div className="w-full overflow-x-auto no-scrollbar">
-					<Table className="w-full min-w-[480px] sm:min-w-[640px]">
+					<Table className="w-full sm:min-w-[600px]">
 						<TableHeader>
 							<TableRow className="border-b border-t-border-subtle bg-black/[0.02] dark:bg-white/[0.02] hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
-								<TableHead className="sticky left-0 z-20 bg-t-bg-sticky border-r border-t-border-subtle/70 xl:border-r-0 min-w-[160px] sm:min-w-[240px] h-10 px-3 sm:px-4 text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary">
+								<TableHead className="sticky left-0 z-20 bg-t-bg-sticky border-r border-t-border-subtle/70 sm:border-r-0 min-w-[112px] sm:min-w-[200px] lg:min-w-[240px] h-10 px-2.5 sm:px-4 text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary">
 									Kategoria
 								</TableHead>
-								<TableHead className="h-10 px-3 sm:px-4 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-32 sm:w-40">
+								<TableHead className="hidden md:table-cell h-10 px-4 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary md:w-32 lg:w-40">
+									Zainwestowano
+								</TableHead>
+								<TableHead className="h-10 px-2 sm:px-4 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-16 sm:w-40 lg:w-52">
 									Udział
 								</TableHead>
-								<TableHead className="h-10 px-3 sm:px-4 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-32 sm:w-36">
-									Wynik P&amp;L
+								<TableHead className="h-10 px-2 sm:px-4 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-20 sm:w-36 lg:w-40">
+									P&amp;L
 								</TableHead>
-								<TableHead className="h-10 px-3 sm:px-4 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-32 sm:w-40">
+								<TableHead className="h-10 px-2.5 sm:px-4 text-right text-[10px] font-semibold uppercase tracking-wider text-t-text-tertiary w-24 sm:w-36 lg:w-40">
 									Wartość
 								</TableHead>
 							</TableRow>
@@ -154,6 +157,7 @@ export const CategoryTable = ({
 												Math.max(0, (stat.value / totalValue) * 100),
 											)
 										: 0;
+								const investedValue = stat.value - stat.profitPLN;
 								const categoryColor =
 									COLORS[stat.category as keyof typeof COLORS] || "#64748b";
 								const isCash = stat.category === "CASH";
@@ -164,8 +168,8 @@ export const CategoryTable = ({
 										className="border-b border-t-border-subtle hover:bg-t-hover/60 transition-colors group"
 									>
 										{/* Sticky category identity */}
-										<TableCell className="sticky left-0 z-10 py-3 px-3 sm:px-4 bg-t-bg-sticky group-hover:bg-t-bg-sticky-hover border-r border-t-border-subtle/70 xl:border-r-0 transition-colors">
-											<div className="flex items-center gap-2.5 min-w-0">
+										<TableCell className="sticky left-0 z-10 py-3 px-2.5 sm:px-4 bg-t-bg-sticky group-hover:bg-t-bg-sticky-hover border-r border-t-border-subtle/70 sm:border-r-0 transition-colors">
+											<div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
 												<span
 													className="w-2 h-2 rounded-full shrink-0"
 													style={{ backgroundColor: categoryColor }}
@@ -178,22 +182,32 @@ export const CategoryTable = ({
 											</div>
 										</TableCell>
 
-										{/* Allocation share + slim progress bar */}
-										<TableCell className="py-3 px-3 sm:px-4 text-right">
-											<div className="flex flex-col items-end gap-1 ml-auto max-w-[110px]">
+										{/* Invested capital (hidden below md to keep mobile compact) */}
+										<TableCell className="hidden md:table-cell py-3 px-4 text-right tabular-nums whitespace-nowrap">
+											<span className="text-xs font-medium text-t-text-secondary">
+												{formatCurrency(convertPLN(investedValue), 0)}
+											</span>
+											<span className="ml-1 text-[10px] font-medium text-t-text-tertiary uppercase">
+												{currencySymbol}
+											</span>
+										</TableCell>
+
+										{/* Allocation share + slim progress bar (bar shown from sm up) */}
+										<TableCell className="py-3 px-2 sm:px-4 text-right">
+											<div className="flex flex-col items-end gap-1 ml-auto sm:max-w-[140px] lg:max-w-[180px]">
 												<span className="text-xs font-semibold text-t-text-primary tabular-nums leading-none">
 													{percentage.toFixed(1)}%
 												</span>
 												<Progress
 													value={percentage}
 													indicatorColor={categoryColor}
-													className="h-1 bg-black/[0.07] dark:bg-white/[0.08]"
+													className="hidden sm:block h-1 bg-black/[0.07] dark:bg-white/[0.08]"
 												/>
 											</div>
 										</TableCell>
 
 										{/* Profit / Loss */}
-										<TableCell className="py-3 px-3 sm:px-4 text-right tabular-nums">
+										<TableCell className="py-3 px-2 sm:px-4 text-right tabular-nums">
 											{isCash ? (
 												<span className="text-xs text-t-text-tertiary">—</span>
 											) : (
@@ -216,7 +230,7 @@ export const CategoryTable = ({
 										</TableCell>
 
 										{/* Market value */}
-										<TableCell className="py-3 px-3 sm:px-4 text-right tabular-nums whitespace-nowrap">
+										<TableCell className="py-3 px-2.5 sm:px-4 text-right tabular-nums whitespace-nowrap">
 											<span className="text-[13px] font-bold text-t-text-primary">
 												{formatCurrency(convertPLN(stat.value), 0)}
 											</span>
@@ -230,19 +244,28 @@ export const CategoryTable = ({
 
 							{/* Summary footer row */}
 							<TableRow className="bg-black/[0.015] dark:bg-white/[0.015] hover:bg-black/[0.025] dark:hover:bg-white/[0.025] border-b-0 border-t border-t-border-subtle group">
-								<TableCell className="sticky left-0 z-10 py-3.5 px-3 sm:px-4 bg-t-bg-sticky group-hover:bg-t-bg-sticky-hover border-r border-t-border-subtle/70 xl:border-r-0 transition-colors">
+								<TableCell className="sticky left-0 z-10 py-3.5 px-2.5 sm:px-4 bg-t-bg-sticky group-hover:bg-t-bg-sticky-hover border-r border-t-border-subtle/70 sm:border-r-0 transition-colors">
 									<span className="text-[11px] font-bold uppercase tracking-wider text-t-text-primary">
 										Razem
 									</span>
 								</TableCell>
 
-								<TableCell className="py-3.5 px-3 sm:px-4 text-right tabular-nums">
+								<TableCell className="hidden md:table-cell py-3.5 px-4 text-right tabular-nums whitespace-nowrap">
+									<span className="text-xs font-bold text-t-text-secondary">
+										{formatCurrency(convertPLN(totalInvested), 0)}
+									</span>
+									<span className="ml-1 text-[10px] font-semibold text-t-text-tertiary uppercase">
+										{currencySymbol}
+									</span>
+								</TableCell>
+
+								<TableCell className="py-3.5 px-2 sm:px-4 text-right tabular-nums">
 									<span className="text-xs font-bold text-t-text-primary">
 										100.0%
 									</span>
 								</TableCell>
 
-								<TableCell className="py-3.5 px-3 sm:px-4 text-right tabular-nums">
+								<TableCell className="py-3.5 px-2 sm:px-4 text-right tabular-nums">
 									<div
 										className={cn(
 											"flex flex-col items-end gap-0.5 whitespace-nowrap",
@@ -260,7 +283,7 @@ export const CategoryTable = ({
 									</div>
 								</TableCell>
 
-								<TableCell className="py-3.5 px-3 sm:px-4 text-right tabular-nums whitespace-nowrap">
+								<TableCell className="py-3.5 px-2.5 sm:px-4 text-right tabular-nums whitespace-nowrap">
 									<span className="text-[13px] font-black text-t-text-primary">
 										{formatCurrency(convertPLN(totalValue), 0)}
 									</span>

@@ -10,10 +10,9 @@ import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 import { z } from "zod";
 
 /**
- * EN: Durations for bonds in years to calculate maturity date
- * UI: Czas trwania obligacji w latach do obliczenia daty wykupu
+ * EN: Create a new investment plan
+ * UI: Tworzenie nowego planu inwestycyjnego
  */
-
 export async function createInvestmentPlan(
 	values: z.infer<typeof PlannerSchema>,
 ) {
@@ -55,7 +54,7 @@ export async function createInvestmentPlan(
 	}
 }
 
-// Funkcja pomocnicza do obliczania narosłych odsetek
+// Helper function to estimate simple accrued bond interest since purchase date
 function calculateAccruedValue(
 	principal: number,
 	rate: number,
@@ -86,8 +85,38 @@ export async function executePlan(
 	finalTickerParam?: string,
 	originalCurrencyParam: string = "PLN",
 	exchangeRateParam: number = 1,
+	convictionParam?: number,
 ) {
 	try {
+		if (!Number.isFinite(finalValue) || finalValue <= 0) {
+			throw new Error("Kwota zakupu musi być większa od zera.");
+		}
+		if (!Number.isFinite(exchangeRateParam) || exchangeRateParam <= 0) {
+			throw new Error("Kurs wymiany waluty musi być większy od zera.");
+		}
+		if (isBooked && !sourcePortfolioId) {
+			throw new Error(
+				"Wybierz portfel źródłowy dla automatycznego księgowania.",
+			);
+		}
+
+		const executionDate = purchaseDate ? new Date(purchaseDate) : new Date();
+		if (Number.isNaN(executionDate.getTime())) {
+			throw new Error("Nieprawidłowa data zakupu.");
+		}
+		const purchaseDateStr = executionDate.toISOString().split("T")[0];
+
+		const parsedConviction =
+			typeof convictionParam === "number" && Number.isFinite(convictionParam)
+				? Math.min(100, Math.max(1, Math.round(convictionParam)))
+				: undefined;
+		const hasConvictionOverride = parsedConviction !== undefined;
+
+		const rate =
+			typeof interestRate === "number" && Number.isFinite(interestRate)
+				? interestRate
+				: 0;
+
 		const txResult = await db.$transaction(
 			async (tx) => {
 				const plan = await tx.investmentPlan.findUnique({
@@ -101,18 +130,33 @@ export async function executePlan(
 				const isBond = targetCategory === "BONDS";
 				const isCash = targetCategory === "CASH";
 
-				const effectivePrice = isCash ? 1 : purchasePrice || 1;
+				if (!isCash && (!Number.isFinite(purchasePrice) || purchasePrice < 0)) {
+					throw new Error("Cena zakupu nie może być ujemna.");
+				}
+
+				const effectivePrice = isCash
+					? 1
+					: purchasePrice > 0
+						? purchasePrice
+						: isBond
+							? 100
+							: 1;
+
+				if (isBond && Math.abs(finalValue % effectivePrice) > 0.001) {
+					throw new Error(
+						`Kwota obligacji musi być wielokrotnością ${effectivePrice} PLN.`,
+					);
+				}
+
 				const calculatedQuantity =
 					finalValue / (effectivePrice * exchangeRateParam);
 
-				const executionDate = purchaseDate
-					? new Date(purchaseDate)
-					: new Date();
-				const purchaseDateStr = executionDate.toISOString().split("T")[0];
-
 				// 1. Unified bond naming (aligned with XTB/PKO BP imports)
-				const currentTicker = finalTickerParam || plan.ticker || "CASH";
-				const cleanBondName = finalNameParam?.replace("Obligacje ", "").trim();
+				const rawTicker = finalTickerParam?.trim() || plan.ticker?.trim() || "";
+				const currentTicker = rawTicker || (isCash ? "CASH" : "");
+				const cleanBondName = finalNameParam
+					?.replace(/^Obligacje\s+/i, "")
+					.trim();
 
 				const resolvedTicker =
 					isBond && cleanBondName
@@ -128,7 +172,9 @@ export async function executePlan(
 				const resolvedName =
 					isBond && cleanBondName
 						? `Obligacje ${cleanBondName}`
-						: finalNameParam || plan.name || resolvedTicker;
+						: finalNameParam?.trim() || plan.name || resolvedTicker;
+
+				const resolvedConviction = parsedConviction ?? plan.conviction;
 
 				// 2. Asset lookup (including bonds to catch duplicates)
 				const existingAsset = await tx.asset.findFirst({
@@ -149,12 +195,11 @@ export async function executePlan(
 				const baseTickerForDuration = currentTicker
 					? currentTicker.split("_")[0].replace(/\d+$/, "").toUpperCase()
 					: "";
-				const rate = interestRate || 0;
 				const initialCurrentValue = isBond
 					? calculateAccruedValue(finalValue, rate, executionDate)
 					: finalValue;
 
-				let maturityDate = null;
+				let maturityDate: Date | null = null;
 				if (isBond && baseTickerForDuration) {
 					const duration = BOND_DURATIONS[baseTickerForDuration] || 0;
 					if (duration > 0) {
@@ -215,6 +260,9 @@ export async function executePlan(
 							quantity: { increment: calculatedQuantity },
 							investedCapital: { increment: finalValue },
 							currentValue: { increment: finalValue },
+							...(hasConvictionOverride
+								? { conviction: parsedConviction }
+								: {}),
 						},
 					});
 				} else {
@@ -228,11 +276,11 @@ export async function executePlan(
 							currentValue: initialCurrentValue,
 							portfolioId: plan.portfolioId,
 							purchaseDate: executionDate,
-							maturityDate: maturityDate,
+							maturityDate,
 							nominalValue: isBond ? 100 : 0,
-							interestRate: Number(interestRate) || 0,
+							interestRate: rate,
 							targetPercentage: 0,
-							conviction: plan.conviction,
+							conviction: resolvedConviction,
 							rationale: plan.rationale,
 						},
 					});
@@ -251,7 +299,7 @@ export async function executePlan(
 						ticker: resolvedTicker,
 						quantity: calculatedQuantity,
 						executedValue: finalValue,
-						originalPrice: purchasePrice,
+						originalPrice: effectivePrice,
 						originalCurrency: originalCurrencyParam,
 						exchangeRate: exchangeRateParam,
 						category: targetCategory,
@@ -261,15 +309,19 @@ export async function executePlan(
 					},
 				});
 
-				// 8. Handle partial execution, recurring schedule, and plan cleanup
-				const remainingValue = plan.value - finalValue;
+				// 8. Handle partial execution (rounded to grosze), recurring schedule, and cleanup
+				const remainingValue =
+					Math.round((plan.value - finalValue) * 100) / 100;
 
-				if (remainingValue > 0) {
+				if (remainingValue >= 0.01) {
 					await tx.investmentPlan.update({
 						where: { id: planId },
 						data: {
 							value: remainingValue,
 							originalValue: plan.originalValue ?? plan.value,
+							...(hasConvictionOverride
+								? { conviction: parsedConviction }
+								: {}),
 						},
 					});
 				} else {
@@ -284,7 +336,7 @@ export async function executePlan(
 								portfolioId: plan.portfolioId,
 								isRecurring: true,
 								rationale: plan.rationale,
-								conviction: plan.conviction,
+								conviction: resolvedConviction,
 							},
 						});
 					}
@@ -323,10 +375,11 @@ export async function executePlan(
 		revalidatePath("/", "layout");
 
 		return { success: true };
-	} catch (error: any) {
+	} catch (error: unknown) {
 		console.error("Execute Plan Error:", error);
 
-		if (error.code === "P2002") {
+		const err = error as { code?: string; message?: string };
+		if (err.code === "P2002") {
 			return {
 				success: false,
 				error:
@@ -334,7 +387,7 @@ export async function executePlan(
 			};
 		}
 
-		return { success: false, error: error.message || "Błąd bazy danych" };
+		return { success: false, error: err.message || "Błąd bazy danych" };
 	}
 }
 
@@ -351,10 +404,16 @@ export async function deleteInvestmentPlan(id: string) {
 
 function getNextMonth(dateStr: string): string {
 	const parts = dateStr.split("-");
-	const year = parseInt(parts[0]);
-	const month = parseInt(parts[1]);
+	const year = parseInt(parts[0], 10);
+	const month = parseInt(parts[1], 10);
 
-	const date = new Date(year, month - 1);
+	if (!Number.isFinite(year) || !Number.isFinite(month)) {
+		const now = new Date();
+		const fallback = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+		return `${fallback.getFullYear()}-${String(fallback.getMonth() + 1).padStart(2, "0")}`;
+	}
+
+	const date = new Date(year, month - 1, 1);
 	date.setMonth(date.getMonth() + 1);
 
 	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -362,7 +421,7 @@ function getNextMonth(dateStr: string): string {
 
 export async function closePlanWithoutExecution(planId: string) {
 	try {
-		return await db.$transaction(
+		await db.$transaction(
 			async (tx) => {
 				const plan = await tx.investmentPlan.findUnique({
 					where: { id: planId },
@@ -375,7 +434,7 @@ export async function closePlanWithoutExecution(planId: string) {
 						data: {
 							name: plan.name,
 							ticker: plan.ticker,
-							value: plan.value,
+							value: plan.originalValue ?? plan.value,
 							plannedDate: getNextMonth(plan.plannedDate),
 							targetCategory: plan.targetCategory,
 							portfolioId: plan.portfolioId,
@@ -387,16 +446,18 @@ export async function closePlanWithoutExecution(planId: string) {
 				}
 
 				await tx.investmentPlan.delete({ where: { id: planId } });
-
-				return { success: true };
 			},
 			{
 				maxWait: 10000,
 				timeout: 30000,
 			},
 		);
-	} catch (error: any) {
+
+		revalidatePath("/planner");
+		return { success: true };
+	} catch (error: unknown) {
 		console.error("Close Plan Error:", error);
-		return { success: false, error: error.message || "Błąd bazy danych" };
+		const err = error as { message?: string };
+		return { success: false, error: err.message || "Błąd bazy danych" };
 	}
 }

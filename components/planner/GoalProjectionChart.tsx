@@ -37,16 +37,33 @@ interface ProjectionPoint {
 	baselineCapital: number;
 	customValue: number;
 	customCapital: number;
-	[key: string]: number | string;
 }
 
 interface CustomTooltipProps {
 	active?: boolean;
-	payload?: any[];
+	payload?: Array<{
+		color?: string;
+		name?: string;
+		value?: number;
+	}>;
 	label?: string;
 }
 
-// 🚀 Inteligentny generator symulacji obsługujący oba cele (z bazy i niestandardowy)
+// Format years using Polish grammar rules
+function formatYearsPl(years: number): string {
+	if (Number.isInteger(years)) {
+		if (years === 1) return "1 rok";
+		const mod10 = years % 10;
+		const mod100 = years % 100;
+		if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) {
+			return `${years} lata`;
+		}
+		return `${years} lat`;
+	}
+	return `${years.toFixed(1).replace(".", ",")} roku`;
+}
+
+// Projection generator supporting both database goal and custom sandbox milestone
 function generateComparisonProjection(
 	portfolios: PortfolioSim[],
 	annualRate: number,
@@ -58,27 +75,31 @@ function generateComparisonProjection(
 		(sum, p) => sum + p.targetValue,
 		0,
 	);
-	const effectiveCustomTarget = Math.max(realDatabaseTarget, customTargetValue);
+	const effectiveCustomTarget =
+		customTargetValue > 0 ? customTargetValue : realDatabaseTarget;
 	const initialBalance = portfolios.reduce((sum, p) => sum + p.currentValue, 0);
 
-	if (initialBalance >= effectiveCustomTarget) {
+	if (
+		initialBalance >= realDatabaseTarget &&
+		initialBalance >= effectiveCustomTarget
+	) {
 		return {
 			data: [
 				{
 					name: "Start",
 					yearIndex: 0,
-					baselineValue: initialBalance,
-					baselineCapital: initialBalance,
-					customValue: initialBalance,
-					customCapital: initialBalance,
+					baselineValue: Math.round(initialBalance),
+					baselineCapital: Math.round(initialBalance),
+					customValue: Math.round(initialBalance),
+					customCapital: Math.round(initialBalance),
 				},
 				{
 					name: "CEL",
 					yearIndex: 1,
-					baselineValue: initialBalance,
-					baselineCapital: initialBalance,
-					customValue: initialBalance,
-					customCapital: initialBalance,
+					baselineValue: Math.round(initialBalance),
+					baselineCapital: Math.round(initialBalance),
+					customValue: Math.round(initialBalance),
+					customCapital: Math.round(initialBalance),
 				},
 			],
 			baseline: {
@@ -98,7 +119,7 @@ function generateComparisonProjection(
 		};
 	}
 
-	// 1. Symulacja BAZOWA (do celu z bazy)
+	// 1. Baseline simulation up to real database target
 	const baseState = portfolios.map((p) => ({
 		balance: p.currentValue,
 		capital: p.currentValue,
@@ -119,7 +140,7 @@ function generateComparisonProjection(
 	const baseFinalVal = baseState.reduce((sum, s) => sum + s.balance, 0);
 	const baseFinalCap = baseState.reduce((sum, s) => sum + s.capital, 0);
 
-	// 2. Symulacja ZOPTYMALIZOWANEJ + WŁASNY CEL (z dodatkową wpłatą do customTarget)
+	// 2. Optimized simulation with extra deposit up to custom target
 	const customState = portfolios.map((p) => ({
 		balance: p.currentValue,
 		capital: p.currentValue,
@@ -158,39 +179,45 @@ function generateComparisonProjection(
 			(portfolios.length > 0 ? extraMonthlyDeposit / portfolios.length : 0),
 	}));
 
-	const pointsMap: Record<number, ProjectionPoint> = {};
-
-	pointsMap[0] = {
-		name: "Start",
-		yearIndex: 0,
-		baselineValue: Math.round(initialBalance),
-		baselineCapital: Math.round(initialBalance),
-		customValue: Math.round(initialBalance),
-		customCapital: Math.round(initialBalance),
+	const pointsMap: Record<number, ProjectionPoint> = {
+		0: {
+			name: "Start",
+			yearIndex: 0,
+			baselineValue: Math.round(initialBalance),
+			baselineCapital: Math.round(initialBalance),
+			customValue: Math.round(initialBalance),
+			customCapital: Math.round(initialBalance),
+		},
 	};
+
+	// Track portfolio-wide completion flags outside per-portfolio iteration
+	let baseReached = initialBalance >= realDatabaseTarget;
+	let customReached = initialBalance >= effectiveCustomTarget;
 
 	for (let m = 1; m <= chartMonths; m++) {
 		let bVal = 0;
 		let bCap = 0;
 		baseSimState.forEach((s) => {
-			if (s.balance < realDatabaseTarget) {
+			if (!baseReached) {
 				s.balance = s.balance * (1 + monthlyRate) + s.deposit;
 				s.capital += s.deposit;
 			}
 			bVal += s.balance;
 			bCap += s.capital;
 		});
+		if (bVal >= realDatabaseTarget) baseReached = true;
 
 		let cVal = 0;
 		let cCap = 0;
 		customSimState.forEach((s) => {
-			if (s.balance < effectiveCustomTarget) {
+			if (!customReached) {
 				s.balance = s.balance * (1 + monthlyRate) + s.deposit;
 				s.capital += s.deposit;
 			}
 			cVal += s.balance;
 			cCap += s.capital;
 		});
+		if (cVal >= effectiveCustomTarget) customReached = true;
 
 		if (m % 12 === 0 || m === chartMonths) {
 			const yearIdx = Number((m / 12).toFixed(1));
@@ -235,25 +262,26 @@ const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
 
 	if (active && payload && payload.length) {
 		return (
-			<div className="bg-t-bg-panel border border-t-border rounded-xl p-3 shadow-xl min-w-[220px]">
+			<div className="bg-t-bg-panel border border-t-border rounded-xl p-3 shadow-xl min-w-[230px]">
 				<p className="text-[10px] text-t-text-tertiary font-bold uppercase tracking-widest mb-2 border-b border-t-border-subtle pb-2">
 					{label}
 				</p>
 				<div className="space-y-2">
-					{payload.map((entry: any, index: number) => (
+					{payload.map((entry, index) => (
 						<div
 							key={index}
 							className="flex justify-between items-center gap-4 text-xs font-bold"
 						>
 							<div className="flex items-center gap-1.5 text-t-text-secondary">
 								<div
-									className="w-2.5 h-2.5 rounded-full"
+									className="w-2.5 h-2.5 rounded-full shrink-0"
 									style={{ backgroundColor: entry.color }}
 								/>
 								<span>{entry.name}</span>
 							</div>
-							<span className="font-mono text-t-text-primary">
-								{formatCurrency(convertPLN(entry.value))} {currencySymbol}
+							<span className="font-mono tabular-nums text-t-text-primary shrink-0">
+								{formatCurrency(convertPLN(Number(entry.value || 0)))}{" "}
+								{currencySymbol}
 							</span>
 						</div>
 					))}
@@ -268,18 +296,18 @@ export function GoalProjectionChart({
 	portfolios = [],
 }: GoalProjectionChartProps) {
 	const { currency, convertPLN } = useChartContext();
+	const currencySymbol = getCurrencySymbol(currency);
 
-	// Obliczamy domyślny cel z bazy
 	const initialDbTarget = useMemo(
 		() => portfolios.reduce((sum, p) => sum + p.targetValue, 0),
 		[portfolios],
 	);
 
+	// Keep sandbox inputs anchored in PLN to avoid currency rounding drift while typing
 	const [annualRate, setAnnualRate] = useState<number>(0.07);
 	const [extraDeposit, setExtraDeposit] = useState<number>(500);
 	const [customTarget, setCustomTarget] = useState<number>(initialDbTarget);
 
-	// Synchronizacja, gdy portfele się zmienią
 	useEffect(() => {
 		setCustomTarget(initialDbTarget);
 	}, [initialDbTarget]);
@@ -296,89 +324,122 @@ export function GoalProjectionChart({
 			[portfolios, annualRate, extraDeposit, customTarget],
 		);
 
+	if (portfolios.length === 0) {
+		return (
+			<div className="flex items-center justify-center rounded-2xl border border-dashed border-t-border py-16 text-sm text-t-text-tertiary">
+				Brak portfeli do symulacji dla wybranego zakresu.
+			</div>
+		);
+	}
+
 	const timeDiff = Number((baseline.years - custom.years).toFixed(1));
+	const targetsAreClose =
+		Math.max(realDatabaseTarget, effectiveCustomTarget) > 0 &&
+		Math.abs(effectiveCustomTarget - realDatabaseTarget) /
+			Math.max(realDatabaseTarget, effectiveCustomTarget) <
+			0.1;
+
+	const optimizedSeriesName =
+		extraDeposit > 0
+			? `Zoptymalizowany (+${formatCurrency(convertPLN(extraDeposit), 0)} ${currencySymbol}/msc)`
+			: "Zoptymalizowany";
 
 	return (
-		<div className="space-y-6 h-full flex flex-col">
-			{/* GÓRNY PANEL STEROWANIA - 4 KOLUMNY */}
+		<div className="space-y-5 flex flex-col">
+			{/* Top sandbox controls */}
 			<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-black/5 dark:bg-white/5 p-4 rounded-2xl border border-t-border-subtle">
-				{/* Horyzont Czasowy */}
+				{/* Horizon KPI */}
 				<div>
-					<span className="text-xs font-bold text-t-text-tertiary uppercase tracking-wider block mb-1">
-						Czas do Celu (Własny)
+					<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-wider block mb-1">
+						Czas do celu (własny)
 					</span>
-					<div className="flex items-baseline gap-2">
+					<div className="flex items-baseline flex-wrap gap-2">
 						<span className="text-2xl font-black text-theme-primary tabular-nums tracking-tight">
-							{custom.isUnreachable ? "30+" : custom.years} lat
+							{custom.isUnreachable
+								? "30+ lat"
+								: custom.years === 0
+									? "Osiągnięto!"
+									: formatYearsPl(custom.years)}
 						</span>
-						{extraDeposit > 0 && timeDiff > 0 && (
-							<span className="text-xs font-bold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-md">
-								-{timeDiff} lat szybciej
+						{!custom.isUnreachable && timeDiff > 0 && (
+							<span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md tabular-nums">
+								{baseline.isUnreachable ? ">" : "-"} {formatYearsPl(timeDiff)}{" "}
+								szybciej
 							</span>
 						)}
 					</div>
-					<span className="text-[11px] text-t-text-secondary mt-0.5 block">
+					<span className="text-[11px] text-t-text-secondary mt-1 block tabular-nums">
 						Cel z bazy:{" "}
 						<strong className="text-t-text-primary">
-							{baseline.years} lat
+							{baseline.isUnreachable
+								? "30+ lat"
+								: baseline.years === 0
+									? "osiągnięty"
+									: formatYearsPl(baseline.years)}
 						</strong>{" "}
 						({formatCurrency(convertPLN(realDatabaseTarget), 0)}{" "}
-						{getCurrencySymbol(currency)})
+						{currencySymbol})
 					</span>
 				</div>
 
-				{/* Własny Cel Finansowy (Interactive Sandbox) */}
+				{/* Custom target input (PLN base) */}
 				<div>
-					<span className="text-xs font-bold text-t-text-tertiary uppercase tracking-wider block mb-1">
-						Własny Cel (Symulacja)
+					<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-wider block mb-1">
+						Własny cel (symulacja)
 					</span>
 					<div className="relative">
 						<Input
 							type="number"
-							value={customTarget || ""}
+							min={0}
+							value={customTarget === 0 ? "" : customTarget}
 							onChange={(e) =>
-								setCustomTarget(Math.max(0, Number(e.target.value)))
+								setCustomTarget(Math.max(0, Number(e.target.value) || 0))
 							}
-							className="h-9 font-mono font-bold text-sm bg-t-bg-base border-t-border-subtle pr-12"
+							className="h-9 font-mono font-bold text-sm bg-t-bg-base border-t-border-subtle pr-12 tabular-nums"
 							placeholder="Wpisz cel"
 						/>
-						<span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-t-text-tertiary font-bold">
-							{getCurrencySymbol(currency)}
+						<span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-t-text-tertiary font-bold">
+							PLN
 						</span>
 					</div>
-					<span className="text-[10px] text-t-text-secondary mt-1 block">
-						Testuj różne kwoty na żywo
+					<span className="text-[10px] text-t-text-secondary mt-1 block tabular-nums">
+						{currency !== "PLN" && effectiveCustomTarget > 0
+							? `≈ ${formatCurrency(convertPLN(effectiveCustomTarget), 0)} ${currencySymbol}`
+							: "Testuj różne kwoty na żywo"}
 					</span>
 				</div>
 
-				{/* Dodatkowa Wpłata */}
+				{/* Extra monthly deposit (PLN base) */}
 				<div>
-					<span className="text-xs font-bold text-t-text-tertiary uppercase tracking-wider block mb-1">
+					<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-wider block mb-1">
 						+ Wpłata miesięczna
 					</span>
 					<div className="relative">
 						<Input
 							type="number"
-							value={extraDeposit || ""}
+							min={0}
+							value={extraDeposit === 0 ? "" : extraDeposit}
 							onChange={(e) =>
-								setExtraDeposit(Math.max(0, Number(e.target.value)))
+								setExtraDeposit(Math.max(0, Number(e.target.value) || 0))
 							}
-							className="h-9 font-mono font-bold text-sm bg-t-bg-base border-t-border-subtle pr-12"
+							className="h-9 font-mono font-bold text-sm bg-t-bg-base border-t-border-subtle pr-12 tabular-nums"
 							placeholder="0"
 						/>
-						<span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-t-text-tertiary font-bold">
-							{getCurrencySymbol(currency)}
+						<span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-t-text-tertiary font-bold">
+							PLN
 						</span>
 					</div>
-					<span className="text-[10px] text-t-text-secondary mt-1 block">
-						Łączy się z planem bazowym
+					<span className="text-[10px] text-t-text-secondary mt-1 block tabular-nums">
+						{currency !== "PLN" && extraDeposit > 0
+							? `≈ +${formatCurrency(convertPLN(extraDeposit), 0)} ${currencySymbol}/msc`
+							: "Łączy się z planem bazowym"}
 					</span>
 				</div>
 
-				{/* Stopa Zwrotu */}
+				{/* Annual return rate switcher */}
 				<div>
-					<span className="text-xs font-bold text-t-text-tertiary uppercase tracking-wider block mb-1">
-						Stopa Zwrotu
+					<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-wider block mb-1">
+						Stopa zwrotu
 					</span>
 					<div className="flex items-center gap-1 bg-t-bg-base p-1 rounded-xl border border-t-border-subtle h-9">
 						{[0.04, 0.07, 0.1].map((rate) => {
@@ -387,8 +448,9 @@ export function GoalProjectionChart({
 								<button
 									key={rate}
 									type="button"
+									aria-pressed={isSelected}
 									onClick={() => setAnnualRate(rate)}
-									className={`flex-1 h-full rounded-lg text-xs font-bold transition-all ${
+									className={`flex-1 h-full rounded-lg text-xs font-bold transition-all cursor-pointer tabular-nums ${
 										isSelected
 											? "bg-theme-primary text-white shadow-sm"
 											: "text-t-text-secondary hover:text-t-text-primary"
@@ -405,13 +467,29 @@ export function GoalProjectionChart({
 				</div>
 			</div>
 
-			{/* WYKRES */}
-			<div className="flex-1 w-full min-h-[320px]">
+			{/* Compact series legend */}
+			<div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[10px] font-bold uppercase tracking-widest text-t-text-secondary px-1">
+				<span className="inline-flex items-center gap-2">
+					<span className="w-4 h-0 border-t-2 border-dashed border-slate-400" />
+					Plan bazowy
+				</span>
+				<span className="inline-flex items-center gap-2">
+					<span className="w-4 h-0.5 bg-emerald-500 rounded-full" />
+					{optimizedSeriesName}
+				</span>
+				<span className="inline-flex items-center gap-2">
+					<span className="w-4 h-0 border-t-2 border-dotted border-blue-500" />
+					Wpłacony kapitał
+				</span>
+			</div>
+
+			{/* Chart canvas with explicit responsive height */}
+			<div className="w-full h-[320px] sm:h-[380px] lg:h-[420px]">
 				<ChartContainer className="h-full min-h-0 w-full">
 					<ResponsiveContainer width="100%" height="100%">
 						<ComposedChart
 							data={data}
-							margin={{ top: 20, right: 10, left: -20, bottom: 0 }}
+							margin={{ top: 24, right: 16, left: 8, bottom: 4 }}
 						>
 							<CartesianGrid
 								strokeDasharray="3 3"
@@ -425,9 +503,21 @@ export function GoalProjectionChart({
 								tickLine={false}
 								axisLine={false}
 								tick={{ fill: "#64748b", fontWeight: 600 }}
-								dy={10}
+								dy={8}
 							/>
-							<YAxis hide domain={[0, "dataMax + 20000"]} />
+							{/* Keep both goal reference lines visible even when 30y horizon stops short */}
+							<YAxis
+								hide
+								domain={[
+									0,
+									(dataMax: number) =>
+										Math.max(
+											dataMax,
+											realDatabaseTarget,
+											effectiveCustomTarget,
+										) * 1.12,
+								]}
+							/>
 
 							<Tooltip
 								content={<CustomTooltip />}
@@ -439,22 +529,22 @@ export function GoalProjectionChart({
 								}}
 							/>
 
-							{/* Linia Celu z Bazy Danych */}
 							<ReferenceLine
 								y={realDatabaseTarget}
 								stroke="#3b82f6"
 								strokeDasharray="4 4"
 								strokeOpacity={0.8}
 								label={{
-									position: "top",
-									value: `CEL Z BAZY: ${formatCurrency(convertPLN(realDatabaseTarget), 0)}`,
+									position: targetsAreClose
+										? "insideBottomRight"
+										: "insideTopRight",
+									value: `CEL Z BAZY: ${formatCurrency(convertPLN(realDatabaseTarget), 0)} ${currencySymbol}`,
 									fill: "#3b82f6",
 									fontSize: 10,
 									fontWeight: "900",
 								}}
 							/>
 
-							{/* Linia Własnego/Niestandardowego Celu (jeśli różni się od bazy) */}
 							{effectiveCustomTarget !== realDatabaseTarget && (
 								<ReferenceLine
 									y={effectiveCustomTarget}
@@ -462,8 +552,8 @@ export function GoalProjectionChart({
 									strokeDasharray="3 3"
 									strokeOpacity={0.9}
 									label={{
-										position: "top",
-										value: `WŁASNY CEL: ${formatCurrency(convertPLN(effectiveCustomTarget), 0)}`,
+										position: "insideTopRight",
+										value: `WŁASNY CEL: ${formatCurrency(convertPLN(effectiveCustomTarget), 0)} ${currencySymbol}`,
 										fill: "#8b5cf6",
 										fontSize: 10,
 										fontWeight: "900",
@@ -474,7 +564,7 @@ export function GoalProjectionChart({
 							<Line
 								type="monotone"
 								dataKey="baselineValue"
-								name="Plan Bazowy"
+								name="Plan bazowy"
 								stroke="#94a3b8"
 								strokeWidth={2}
 								strokeDasharray="4 4"
@@ -484,7 +574,7 @@ export function GoalProjectionChart({
 							<Line
 								type="monotone"
 								dataKey="customValue"
-								name={`Zoptymalizowany (+${extraDeposit} zł)`}
+								name={optimizedSeriesName}
 								stroke="#10b981"
 								strokeWidth={3}
 								dot={false}
@@ -504,7 +594,7 @@ export function GoalProjectionChart({
 				</ChartContainer>
 			</div>
 
-			<AccordionInfo des="Wizualizacja pozwala na zestawienie oficjalnego celu finansowego pobranego bezpośrednio z bazy danych portfela z Twoimi własnymi, eksperymentalnymi założeniami w trybie piaskownicy (sandbox). Możesz płynnie zmieniać docelową kwotę bogactwa oraz dodatkowe wpłaty miesięczne, obserwując na wykresie obie linie celów oraz dokładny horyzont czasowy potrzebny do ich realizacji." />
+			<AccordionInfo des="Wizualizacja pozwala na zestawienie oficjalnego celu finansowego pobranego bezpośrednio z bazy danych portfela z Twoimi własnymi, eksperymentalnymi założeniami w trybie piaskownicy (sandbox). Kwoty symulacji podajesz w PLN, a wartości na wykresie i podpowiedziach przeliczają się automatycznie na wybraną walutę globalną." />
 		</div>
 	);
 }

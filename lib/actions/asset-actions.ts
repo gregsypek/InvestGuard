@@ -24,32 +24,58 @@ export async function updateAssetValues(
 	newCurrentValue: number,
 	newInvestedCapital?: number,
 ): Promise<ActionResponse> {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+
+	if (!Number.isFinite(newCurrentValue) || newCurrentValue < 0) {
+		return { success: false, error: "Nieprawidłowa wycena aktywa." };
+	}
+	if (
+		newInvestedCapital !== undefined &&
+		(!Number.isFinite(newInvestedCapital) || newInvestedCapital < 0)
+	) {
+		return { success: false, error: "Nieprawidłowy zainwestowany kapitał." };
+	}
+
 	try {
-		const updatedAsset = await db.asset.update({
-			where: { id: assetId },
+		const existingAsset = await db.asset.findFirst({
+			where: {
+				id: assetId,
+				portfolio: { userId: session.user.id },
+			},
+			select: { id: true, portfolioId: true },
+		});
+
+		if (!existingAsset) {
+			return {
+				success: false,
+				error: "Aktywo nie istnieje lub brak dostępu.",
+			};
+		}
+
+		await db.asset.update({
+			where: { id: existingAsset.id },
 			data: {
 				currentValue: newCurrentValue,
 				...(newInvestedCapital !== undefined && {
 					investedCapital: newInvestedCapital,
 				}),
 			},
-			select: {
-				portfolioId: true,
-				portfolio: { select: { userId: true } },
-			},
 		});
 
-		await rebuildPortfolioHistory(updatedAsset.portfolioId);
+		await rebuildPortfolioHistory(existingAsset.portfolioId);
 		revalidateTag("snapshots", "max");
 
 		try {
-			await syncUserAlerts(updatedAsset.portfolio.userId);
+			await syncUserAlerts(session.user.id);
 		} catch (alertError) {
 			console.error("Alert sync failed:", alertError);
 		}
 
 		revalidatePath("/dashboard");
-		revalidatePath(`/dashboard/${updatedAsset.portfolioId}`);
+		revalidatePath(`/dashboard/${existingAsset.portfolioId}`);
 		revalidatePath("/", "layout");
 		return { success: true };
 	} catch (error) {
@@ -60,38 +86,80 @@ export async function updateAssetValues(
 
 export async function addAssetAction(formData: FormData) {
 	const session = await auth();
-	if (!session?.user?.id)
+	if (!session?.user?.id) {
 		return { success: false, message: "Błąd autoryzacji" };
+	}
 
-	const portfolioId = formData.get("portfolioId") as string;
+	const portfolioId = (formData.get("portfolioId") as string)?.trim();
+	if (!portfolioId) {
+		return { success: false, message: "Brak identyfikatora portfela." };
+	}
+
 	const existingAssetId = formData.get("existingAssetId") as string;
 	const quantity = Number(formData.get("quantity"));
 	const investedCapital = Number(formData.get("investedCapital"));
 	const currentValue = Number(formData.get("currentValue"));
 
+	if (
+		!Number.isFinite(quantity) ||
+		quantity < 0 ||
+		!Number.isFinite(investedCapital) ||
+		investedCapital < 0 ||
+		!Number.isFinite(currentValue) ||
+		currentValue < 0
+	) {
+		return { success: false, message: "Nieprawidłowe wartości liczbowe." };
+	}
+
 	const convictionRaw = formData.get("conviction");
-	const conviction = convictionRaw ? Number(convictionRaw) : null;
+	const convictionParsed = convictionRaw ? Number(convictionRaw) : null;
+	const conviction =
+		convictionParsed !== null && Number.isFinite(convictionParsed)
+			? Math.min(100, Math.max(1, Math.round(convictionParsed)))
+			: null;
 	const rationale = formData.get("rationale") as string;
 
 	const executedAtRaw = formData.get("executedAt") as string;
 	const executedAt = executedAtRaw ? new Date(executedAtRaw) : new Date();
+	if (Number.isNaN(executedAt.getTime())) {
+		return { success: false, message: "Nieprawidłowa data transakcji." };
+	}
+
 	const name = formData.get("name") as string;
 	const ticker =
 		(formData.get("ticker") as string)?.trim().toUpperCase() || null;
 	const category = formData.get("category") as Category;
 
 	const isBond = category === "BONDS";
+	const isCash = category === "CASH";
 	const purchaseDateRaw = formData.get("purchaseDate") as string;
 	const purchaseDate = purchaseDateRaw ? new Date(purchaseDateRaw) : executedAt;
+	if (Number.isNaN(purchaseDate.getTime())) {
+		return { success: false, message: "Nieprawidłowa data zakupu." };
+	}
+
 	const isNewAsset = !existingAssetId || existingAssetId === "new";
 
 	try {
-		// 1. Asset count limit logic for REGULAR users
-		if (session.user.role === "REGULAR" && isNewAsset && !isBond) {
+		// Verify the user owns the target portfolio
+		const ownedPortfolio = await db.portfolio.findFirst({
+			where: { id: portfolioId, userId: session.user.id },
+			select: { id: true },
+		});
+
+		if (!ownedPortfolio) {
+			return {
+				success: false,
+				message: "Brak dostępu do wybranego portfela.",
+			};
+		}
+
+		// 1. Asset count limit logic for REGULAR users (excluding bonds and cash)
+		if (session.user.role === "REGULAR" && isNewAsset && !isBond && !isCash) {
 			const assetCount = await db.asset.count({
 				where: {
-					portfolioId: portfolioId,
-					NOT: { category: "BONDS" },
+					portfolioId,
+					category: { notIn: ["BONDS", "CASH"] },
 				},
 			});
 
@@ -99,23 +167,21 @@ export async function addAssetAction(formData: FormData) {
 				return {
 					success: false,
 					message:
-						"Osiągnąłeś limit 10 unikalnych akcji/ETF. Obligacje możesz dodawać bez limitu, ale by dodać nowe akcje, przejdź na Premium! 🚀",
+						"Osiągnąłeś limit 10 unikalnych akcji/ETF. Obligacje i gotówkę możesz dodawać bez limitu, ale by dodać nowe akcje, przejdź na Premium!",
 				};
 			}
 		}
 
 		let targetAssetId = existingAssetId;
 
-		// 1. Smart lookup (avoiding P2002 unique constraint conflicts)
-		if (!isBond && (!targetAssetId || targetAssetId === "new")) {
+		// Smart lookup (avoiding P2002 unique constraint conflicts; only when ticker is present)
+		if (!isBond && ticker && (!targetAssetId || targetAssetId === "new")) {
 			const existing = await db.asset.findFirst({
 				where: { ticker, portfolioId },
 			});
 
-			if (existing) {
-				if (existing.category === category) {
-					targetAssetId = existing.id;
-				}
+			if (existing && existing.category === category) {
+				targetAssetId = existing.id;
 			}
 		}
 
@@ -124,7 +190,7 @@ export async function addAssetAction(formData: FormData) {
 
 		if (isBond && name) {
 			const purchaseDateStr = purchaseDate.toISOString().split("T")[0];
-			const cleanName = name.replace("Obligacje ", "").trim();
+			const cleanName = name.replace(/^Obligacje\s+/i, "").trim();
 
 			dbTicker = `${cleanName}_${purchaseDateStr}`;
 
@@ -147,17 +213,28 @@ export async function addAssetAction(formData: FormData) {
 			}
 		}
 
-		// 3. Update existing or create new asset
+		// 3. Update existing (after verifying ownership) or create new asset
 		if (!isBond && targetAssetId && targetAssetId !== "new") {
-			const existingAssetForDate = await db.asset.findUnique({
-				where: { id: targetAssetId },
+			const existingAssetForDate = await db.asset.findFirst({
+				where: {
+					id: targetAssetId,
+					portfolioId,
+					portfolio: { userId: session.user.id },
+				},
+				select: { id: true, purchaseDate: true },
 			});
 
-			const shouldUpdateDate =
-				existingAssetForDate && executedAt < existingAssetForDate.purchaseDate;
+			if (!existingAssetForDate) {
+				return {
+					success: false,
+					message: "Wybrane aktywo nie istnieje lub brak dostępu.",
+				};
+			}
+
+			const shouldUpdateDate = executedAt < existingAssetForDate.purchaseDate;
 
 			await db.asset.update({
-				where: { id: targetAssetId },
+				where: { id: existingAssetForDate.id },
 				data: {
 					quantity: { increment: quantity },
 					investedCapital: { increment: investedCapital },
@@ -197,13 +274,11 @@ export async function addAssetAction(formData: FormData) {
 				executedValue: investedCapital,
 				executedAt,
 				category,
-				rationale:
-					rationale ||
-					(existingAssetId !== "new" ? "Dokupienie" : "Pierwszy zakup"),
+				rationale: rationale || (!isNewAsset ? "Dokupienie" : "Pierwszy zakup"),
 			},
 		});
 
-		await syncPortfolioAssets(portfolioId);
+		await syncPortfolioAssetsInternal(portfolioId);
 		await rebuildPortfolioHistory(portfolioId);
 		revalidateTag("snapshots", "max");
 
@@ -220,7 +295,7 @@ export async function addAssetAction(formData: FormData) {
 
 		return {
 			success: true,
-			message: "Aktywo dodane pomyślnie! 🚀",
+			message: "Aktywo dodane pomyślnie!",
 		};
 	} catch (error) {
 		console.error("Database error:", error);
@@ -229,6 +304,12 @@ export async function addAssetAction(formData: FormData) {
 }
 
 export async function sellAssetAction(formData: FormData) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		throw new Error("Błąd autoryzacji");
+	}
+	const userId = session.user.id;
+
 	const assetId = formData.get("assetId") as string;
 	const quantityToSell = Number(formData.get("quantity"));
 	const targetCashPortfolioId = formData.get("targetPortfolioId") as string;
@@ -236,17 +317,33 @@ export async function sellAssetAction(formData: FormData) {
 	const note = formData.get("note") as string | null;
 	const totalSellValue = Number(formData.get("sellPrice"));
 
+	if (!Number.isFinite(quantityToSell) || quantityToSell <= 0) {
+		throw new Error("Liczba sprzedawanych sztuk musi być większa od zera.");
+	}
+	if (!Number.isFinite(totalSellValue) || totalSellValue < 0) {
+		throw new Error("Wartość sprzedaży nie może być ujemna.");
+	}
+	if (Number.isNaN(executedAt.getTime())) {
+		throw new Error("Nieprawidłowa data transakcji.");
+	}
+
 	const result = await db.$transaction(async (tx) => {
 		const asset = await tx.asset.findUnique({
 			where: { id: assetId },
 			include: { portfolio: { select: { userId: true } } },
 		});
-		if (!asset) throw new Error("Asset not found");
+		if (!asset || asset.portfolio.userId !== userId) {
+			throw new Error("Aktywo nie istnieje lub brak dostępu.");
+		}
+		if (quantityToSell > asset.quantity + 1e-8) {
+			throw new Error("Nie możesz sprzedać więcej sztuk, niż posiadasz.");
+		}
 
-		const ratio = quantityToSell / asset.quantity;
+		const ratio =
+			asset.quantity > 0 ? Math.min(1, quantityToSell / asset.quantity) : 1;
 		const newQuantity = asset.quantity - quantityToSell;
 
-		if (newQuantity <= 0) {
+		if (newQuantity <= 1e-8) {
 			await tx.asset.delete({ where: { id: assetId } });
 		} else {
 			await tx.asset.update({
@@ -283,6 +380,14 @@ export async function sellAssetAction(formData: FormData) {
 		});
 
 		if (targetCashPortfolioId && targetCashPortfolioId !== "none") {
+			const ownedTargetPortfolio = await tx.portfolio.findFirst({
+				where: { id: targetCashPortfolioId, userId },
+				select: { id: true },
+			});
+			if (!ownedTargetPortfolio) {
+				throw new Error("Brak dostępu do docelowego portfela gotówkowego.");
+			}
+
 			const existingCashAsset = await tx.asset.findFirst({
 				where: {
 					portfolioId: targetCashPortfolioId,
@@ -361,18 +466,37 @@ export async function sellAssetAction(formData: FormData) {
 }
 
 export async function adjustAssetAction(formData: FormData) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		throw new Error("Błąd autoryzacji");
+	}
+	const userId = session.user.id;
+
 	const assetId = formData.get("assetId") as string;
 	const newQuantity = Number(formData.get("newQuantity"));
 	const newInvestedCapital = Number(formData.get("newInvestedCapital"));
 	const newCurrentValue = Number(formData.get("newCurrentValue"));
 	const note = formData.get("note") as string | null;
 
+	if (
+		!Number.isFinite(newQuantity) ||
+		newQuantity < 0 ||
+		!Number.isFinite(newInvestedCapital) ||
+		newInvestedCapital < 0 ||
+		!Number.isFinite(newCurrentValue) ||
+		newCurrentValue < 0
+	) {
+		throw new Error("Nieprawidłowe wartości korekty.");
+	}
+
 	const result = await db.$transaction(async (tx) => {
 		const asset = await tx.asset.findUnique({
 			where: { id: assetId },
 			include: { portfolio: { select: { userId: true } } },
 		});
-		if (!asset) throw new Error("Nie znaleziono aktywa");
+		if (!asset || asset.portfolio.userId !== userId) {
+			throw new Error("Nie znaleziono aktywa lub brak dostępu.");
+		}
 
 		const quantityDiff = newQuantity - asset.quantity;
 
@@ -443,20 +567,36 @@ export async function adjustAssetAction(formData: FormData) {
 }
 
 export async function deleteAssetAction(id: string) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+	const userId = session.user.id;
+
 	try {
-		const deletedAsset = await db.asset.delete({
-			where: { id },
-			select: {
-				portfolioId: true,
-				portfolio: { select: { userId: true } },
-			},
+		const deletedAsset = await db.$transaction(async (tx) => {
+			const existing = await tx.asset.findFirst({
+				where: { id, portfolio: { userId } },
+				select: { id: true, portfolioId: true },
+			});
+			if (!existing) return null;
+
+			await tx.asset.delete({ where: { id: existing.id } });
+			return existing;
 		});
+
+		if (!deletedAsset) {
+			return {
+				success: false,
+				error: "Aktywo nie istnieje lub brak dostępu.",
+			};
+		}
 
 		await rebuildPortfolioHistory(deletedAsset.portfolioId);
 		revalidateTag("snapshots", "max");
 
 		try {
-			await syncUserAlerts(deletedAsset.portfolio.userId);
+			await syncUserAlerts(userId);
 		} catch (alertError) {
 			console.error("Alert sync failed:", alertError);
 		}
@@ -476,11 +616,32 @@ export async function updateAlphaDetails(
 	conviction: number,
 	rationale: string,
 ) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+
+	if (!Number.isFinite(conviction)) {
+		return { success: false, error: "Nieprawidłowa wartość przekonania." };
+	}
+	const clampedConviction = Math.min(100, Math.max(1, Math.round(conviction)));
+
 	try {
-		await db.asset.update({
-			where: { id },
-			data: { conviction, rationale },
+		const updated = await db.asset.updateMany({
+			where: {
+				id,
+				portfolio: { userId: session.user.id },
+			},
+			data: { conviction: clampedConviction, rationale },
 		});
+
+		if (updated.count === 0) {
+			return {
+				success: false,
+				error: "Aktywo nie istnieje lub brak dostępu.",
+			};
+		}
+
 		revalidatePath("/alpha");
 		return { success: true };
 	} catch {
@@ -488,13 +649,10 @@ export async function updateAlphaDetails(
 	}
 }
 
-export async function syncPortfolioAssets(
+// Internal non-exported helper called after ownership is already verified
+async function syncPortfolioAssetsInternal(
 	portfolioId: string,
 ): Promise<ActionResponse> {
-	if (!portfolioId || typeof portfolioId !== "string") {
-		return { success: false, error: "Missing portfolio ID" };
-	}
-
 	// Fetch all transactions for the portfolio chronologically
 	const transactions = await db.transactionHistory.findMany({
 		where: { portfolioId },
@@ -653,4 +811,28 @@ export async function syncPortfolioAssets(
 	}
 
 	return { success: true };
+}
+
+export async function syncPortfolioAssets(
+	portfolioId: string,
+): Promise<ActionResponse> {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+
+	if (!portfolioId || typeof portfolioId !== "string") {
+		return { success: false, error: "Missing portfolio ID" };
+	}
+
+	const ownedPortfolio = await db.portfolio.findFirst({
+		where: { id: portfolioId, userId: session.user.id },
+		select: { id: true },
+	});
+
+	if (!ownedPortfolio) {
+		return { success: false, error: "Brak dostępu do portfela." };
+	}
+
+	return syncPortfolioAssetsInternal(portfolioId);
 }

@@ -11,16 +11,16 @@ import {
 	XAxis,
 	YAxis,
 } from "recharts";
+import { BarChart3, List, PieChart as PieChartIcon, X } from "lucide-react";
 import { CATEGORY_LABELS, COLORS } from "@/lib/constants";
-import { Maximize2, X } from "lucide-react";
-import React, { useMemo, useState } from "react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Asset } from "@prisma/client";
+import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { ChartContainer } from "../shared/ChartContainer";
 import { useChartContext } from "../providers/ChartProvider";
 
-// --- 1. DEFINICJE TYPÓW ---
 interface GlobalAnalyticsChartsProps {
 	assets: Asset[];
 	totalValue: number;
@@ -38,6 +38,7 @@ interface BarChartItem {
 	percentage: number;
 	fill: string;
 	categoryLabel: string;
+	isOthers?: boolean;
 }
 
 interface RechartsLabelProps {
@@ -47,6 +48,7 @@ interface RechartsLabelProps {
 	height?: number | string;
 	index?: number;
 }
+
 interface PieLabelProps {
 	cx?: number;
 	cy?: number;
@@ -54,6 +56,13 @@ interface PieLabelProps {
 	innerRadius?: number;
 	outerRadius?: number;
 	percent?: number;
+}
+
+function formatSigned(val: number, decimals = 0): string {
+	const threshold = decimals > 0 ? 0.5 / Math.pow(10, decimals) : 0.5;
+	const normalized = Math.abs(val) < threshold ? 0 : val;
+	const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
+	return `${sign}${formatCurrency(Math.abs(normalized), decimals)}`;
 }
 
 export default function GlobalAnalyticsCharts({
@@ -66,134 +75,193 @@ export default function GlobalAnalyticsCharts({
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	const [isFullscreen, setIsFullscreen] = useState(false);
+	const [isAllModalOpen, setIsAllModalOpen] = useState(false);
+	const othersSectionRef = useRef<HTMLElement>(null);
+	const scrollTargetRef = useRef<"TOP" | "OTHERS">("TOP");
 
-	const { pieData, barDataTop10, allBarData } = useMemo(() => {
-		let filtered = assets.filter(
-			(a) => !(a.category === "CASH" && (a.currentValue || 0) === 0),
-		);
-
-		if (hideClosed) {
-			filtered = filtered.filter(
-				(a) => a.quantity > 0 || a.category === "CASH",
-			);
-		}
-		if (filterCategory !== "ALL") {
-			filtered = filtered.filter((a) => a.category === filterCategory);
-		}
-
-		const categoryMap = new Map<string, number>();
-		filtered.forEach((a) => {
-			const cat = a.category || "UNKNOWN";
-			categoryMap.set(cat, (categoryMap.get(cat) || 0) + (a.currentValue || 0));
-		});
-
-		const pieData = Array.from(categoryMap.entries())
-			.map(([category, value]) => ({
-				category,
-				labelName:
-					CATEGORY_LABELS[category as keyof typeof CATEGORY_LABELS] || category,
-				value,
-				percentage: totalValue > 0 ? (value / totalValue) * 100 : 0,
-				fill: COLORS[category as keyof typeof COLORS] || "#64748b",
-			}))
-			.sort((a, b) => b.value - a.value);
-
-		const sortedAssets = [...filtered].sort((a, b) => {
-			if (sortBy === "PROFIT") {
-				const profitA = (a.currentValue || 0) - (a.investedCapital || 0);
-				const profitB = (b.currentValue || 0) - (b.investedCapital || 0);
-				return profitB - profitA;
-			}
-			if (sortBy === "PROFIT_PCT") {
-				const pctA = a.investedCapital
-					? ((a.currentValue || 0) - a.investedCapital) / a.investedCapital
-					: 0;
-				const pctB = b.investedCapital
-					? ((b.currentValue || 0) - b.investedCapital) / b.investedCapital
-					: 0;
-				return pctB - pctA;
-			}
-			return (b.currentValue || 0) - (a.currentValue || 0);
-		});
-
-		const formatAssetForBar = (a: Asset): BarChartItem => {
-			const fallbackName = a.name || "Nieznane";
-			const displayLabel = a.ticker
-				? a.category === "BONDS"
-					? a.ticker.split("_")[0]
-					: a.ticker
-				: fallbackName.length > 15
-					? fallbackName.substring(0, 15) + "..."
-					: fallbackName;
-
-			const profitPLN = (a.currentValue || 0) - (a.investedCapital || 0);
-			const profitPct = a.investedCapital
-				? (profitPLN / a.investedCapital) * 100
-				: 0;
-
-			return {
-				name: displayLabel,
-				fullName: fallbackName,
-				value: a.currentValue || 0,
-				profitPLN,
-				profitPct,
-				percentage:
-					totalValue > 0 ? ((a.currentValue || 0) / totalValue) * 100 : 0,
-				fill: COLORS[a.category as keyof typeof COLORS] || "#64748b",
-				categoryLabel:
-					CATEGORY_LABELS[a.category as keyof typeof CATEGORY_LABELS] ||
-					a.category,
-			};
+	// Close the full positions modal on Escape
+	useEffect(() => {
+		if (!isAllModalOpen) return;
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setIsAllModalOpen(false);
 		};
+		window.addEventListener("keydown", handleKeyDown);
+		return () => window.removeEventListener("keydown", handleKeyDown);
+	}, [isAllModalOpen]);
 
-		const allBarData = sortedAssets.map(formatAssetForBar);
-		const barDataTop10 = [...allBarData].slice(0, 10);
-		const rest = sortedAssets.slice(10);
-
-		if (rest.length > 0) {
-			const restValue = rest.reduce((sum, a) => sum + (a.currentValue || 0), 0);
-			barDataTop10.push({
-				name: "Pozostałe",
-				fullName: `Inne walory (${rest.length})`,
-				value: restValue,
-				profitPLN: 0,
-				profitPct: 0,
-				percentage: totalValue > 0 ? (restValue / totalValue) * 100 : 0,
-				fill: "#334155",
-				categoryLabel: "Inne",
+	// Jump straight to the "Others" section when opened from the folded bar
+	useEffect(() => {
+		if (!isAllModalOpen || scrollTargetRef.current !== "OTHERS") return;
+		const frameId = window.requestAnimationFrame(() => {
+			othersSectionRef.current?.scrollIntoView({
+				behavior: "smooth",
+				block: "start",
 			});
-		}
+			scrollTargetRef.current = "TOP";
+		});
+		return () => window.cancelAnimationFrame(frameId);
+	}, [isAllModalOpen]);
 
-		return { pieData, barDataTop10, allBarData };
-	}, [assets, totalValue, hideClosed, filterCategory, sortBy]);
+	const { pieData, barDataTop10, top10BarData, allBarData, restBarData } =
+		useMemo(() => {
+			let filtered = assets.filter(
+				(a) => !(a.category === "CASH" && (a.currentValue || 0) === 0),
+			);
+
+			if (hideClosed) {
+				filtered = filtered.filter(
+					(a) => a.quantity > 0 || a.category === "CASH",
+				);
+			}
+			if (filterCategory !== "ALL") {
+				filtered = filtered.filter((a) => a.category === filterCategory);
+			}
+
+			const categoryMap = new Map<string, number>();
+			filtered.forEach((a) => {
+				const cat = a.category || "UNKNOWN";
+				categoryMap.set(
+					cat,
+					(categoryMap.get(cat) || 0) + (a.currentValue || 0),
+				);
+			});
+
+			const pieData = Array.from(categoryMap.entries())
+				.map(([category, value]) => ({
+					category,
+					labelName:
+						CATEGORY_LABELS[category as keyof typeof CATEGORY_LABELS] ||
+						category,
+					value,
+					percentage: totalValue > 0 ? (value / totalValue) * 100 : 0,
+					fill: COLORS[category as keyof typeof COLORS] || "#64748b",
+				}))
+				.sort((a, b) => b.value - a.value);
+
+			const sortedAssets = [...filtered].sort((a, b) => {
+				if (sortBy === "PROFIT") {
+					const profitA = (a.currentValue || 0) - (a.investedCapital || 0);
+					const profitB = (b.currentValue || 0) - (b.investedCapital || 0);
+					return profitB - profitA;
+				}
+				if (sortBy === "PROFIT_PCT") {
+					const pctA = a.investedCapital
+						? ((a.currentValue || 0) - a.investedCapital) / a.investedCapital
+						: 0;
+					const pctB = b.investedCapital
+						? ((b.currentValue || 0) - b.investedCapital) / b.investedCapital
+						: 0;
+					return pctB - pctA;
+				}
+				return (b.currentValue || 0) - (a.currentValue || 0);
+			});
+
+			const formatAssetForBar = (a: Asset): BarChartItem => {
+				const fallbackName = a.name || "Nieznane";
+				const displayLabel = a.ticker
+					? a.category === "BONDS"
+						? a.ticker.split("_")[0]
+						: a.ticker
+					: fallbackName.length > 15
+						? `${fallbackName.substring(0, 15)}...`
+						: fallbackName;
+
+				const profitPLN = (a.currentValue || 0) - (a.investedCapital || 0);
+				const profitPct = a.investedCapital
+					? (profitPLN / a.investedCapital) * 100
+					: 0;
+
+				return {
+					name: displayLabel,
+					fullName: fallbackName,
+					value: a.currentValue || 0,
+					profitPLN,
+					profitPct,
+					percentage:
+						totalValue > 0 ? ((a.currentValue || 0) / totalValue) * 100 : 0,
+					fill: COLORS[a.category as keyof typeof COLORS] || "#64748b",
+					categoryLabel:
+						CATEGORY_LABELS[a.category as keyof typeof CATEGORY_LABELS] ||
+						a.category,
+				};
+			};
+
+			const allBarData = sortedAssets.map(formatAssetForBar);
+			const top10BarData = allBarData.slice(0, 10);
+			const barDataTop10 = [...top10BarData];
+			const restBarData = allBarData.slice(10);
+
+			if (restBarData.length > 0) {
+				const restValue = restBarData.reduce(
+					(sum, item) => sum + item.value,
+					0,
+				);
+				barDataTop10.push({
+					name: "Pozostałe",
+					fullName: `Pozostałe walory (${restBarData.length})`,
+					value: restValue,
+					profitPLN: 0,
+					profitPct: 0,
+					percentage: totalValue > 0 ? (restValue / totalValue) * 100 : 0,
+					fill: "var(--t-text-tertiary)",
+					categoryLabel: "Inne",
+					isOthers: true,
+				});
+			}
+
+			return { pieData, barDataTop10, top10BarData, allBarData, restBarData };
+		}, [assets, totalValue, hideClosed, filterCategory, sortBy]);
 
 	if (pieData.length === 0) return null;
 
+	const openModal = (target: "TOP" | "OTHERS") => {
+		scrollTargetRef.current = target;
+		setIsAllModalOpen(true);
+	};
+
+	const sortLabel =
+		sortBy === "PROFIT"
+			? `Zysk ${currencySymbol}`
+			: sortBy === "PROFIT_PCT"
+				? "Zysk %"
+				: "Wartość";
+
 	const tooltipStyle = {
 		backgroundColor: "var(--t-bg-panel)",
-		borderColor: "var(--t-border-subtle)",
+		borderColor: "var(--t-border)",
 		borderRadius: "12px",
 		fontSize: "12px",
 		color: "var(--t-text-primary)",
-		boxShadow: "0 10px 15px -3px rgba(0, 0, 0, 0.5)",
+		boxShadow: "0 10px 24px -6px rgba(0, 0, 0, 0.28)",
 	};
 
 	const barTooltipFormatter = (
 		value: unknown,
-		name: unknown,
+		_name: unknown,
 		props: unknown,
 	) => {
-		const item = (props as { payload: BarChartItem }).payload;
+		const item = (props as { payload?: BarChartItem })?.payload;
 		const numValue = Number(value || 0);
-		let extra = "";
 
-		if (sortBy === "PROFIT" && item.name !== "Pozostałe") {
-			const sign = item.profitPLN > 0 ? "+" : "";
-			extra = ` (Zysk: ${sign}${formatCurrency(convertPLN(item.profitPLN), 0)} ${currencySymbol})`;
-		} else if (sortBy === "PROFIT_PCT" && item.name !== "Pozostałe") {
-			const sign = item.profitPct > 0 ? "+" : "";
-			extra = ` (Zysk: ${sign}${item.profitPct.toFixed(2)}%)`;
+		if (!item) {
+			return [
+				`${formatCurrency(convertPLN(numValue), 0)} ${currencySymbol}`,
+				"Wartość",
+			];
+		}
+
+		if (item.isOthers) {
+			return [
+				`${formatCurrency(convertPLN(numValue), 0)} ${currencySymbol} (${item.percentage.toFixed(1)}%)`,
+				"Kliknij, aby rozwinąć",
+			];
+		}
+
+		let extra = "";
+		if (sortBy === "PROFIT") {
+			extra = ` (${formatSigned(convertPLN(item.profitPLN), 0)} ${currencySymbol})`;
+		} else if (sortBy === "PROFIT_PCT") {
+			extra = ` (${formatSigned(item.profitPct, 2)}%)`;
 		}
 
 		return [
@@ -210,7 +278,7 @@ export default function GlobalAnalyticsCharts({
 		outerRadius = 0,
 		percent = 0,
 	}: PieLabelProps) => {
-		if (percent < 0.04) return null;
+		if (percent < 0.045) return null;
 		const RADIAN = Math.PI / 180;
 		const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
 		const x = cx + radius * Math.cos(-midAngle * RADIAN);
@@ -220,20 +288,20 @@ export default function GlobalAnalyticsCharts({
 			<text
 				x={x}
 				y={y}
-				fill="white"
+				fill="#ffffff"
 				textAnchor="middle"
 				dominantBaseline="central"
-				className="text-[10px] font-black drop-shadow-md pointer-events-none"
+				className="text-[10px] font-black drop-shadow-sm pointer-events-none tabular-nums"
 			>
 				{(percent * 100).toFixed(0)}%
 			</text>
 		);
 	};
 
-	function renderBarLabelLogic(
+	const renderBarLabel = (
 		props: RechartsLabelProps,
 		dataArray: BarChartItem[],
-	) {
+	) => {
 		const { x = 0, y = 0, width = 0, height = 0, index = 0 } = props;
 		const item = dataArray[index];
 		if (!item) return null;
@@ -246,17 +314,14 @@ export default function GlobalAnalyticsCharts({
 		let extraText = "";
 		let extraFill = "var(--t-text-tertiary)";
 
-		if (sortBy === "PROFIT" && item.name !== "Pozostałe") {
-			const sign = item.profitPLN > 0 ? "+" : "";
-			extraText = `(${sign}${formatCurrency(convertPLN(item.profitPLN), 0)} ${currencySymbol})`;
-			extraFill = item.profitPLN >= 0 ? "#10b981" : "#ef4444";
-		} else if (sortBy === "PROFIT_PCT" && item.name !== "Pozostałe") {
-			const sign = item.profitPct > 0 ? "+" : "";
-			extraText = `(${sign}${item.profitPct.toFixed(1)}%)`;
-			extraFill = item.profitPct >= 0 ? "#10b981" : "#ef4444";
-		} else {
-			if (item.percentage < 0.1) return null;
-			extraText = `(${item.percentage.toFixed(1)}% całości)`;
+		if (sortBy === "PROFIT" && !item.isOthers) {
+			extraText = ` (${formatSigned(convertPLN(item.profitPLN), 0)} ${currencySymbol})`;
+			extraFill = item.profitPLN >= 0 ? "var(--gain)" : "var(--loss)";
+		} else if (sortBy === "PROFIT_PCT" && !item.isOthers) {
+			extraText = ` (${formatSigned(item.profitPct, 1)}%)`;
+			extraFill = item.profitPct >= 0 ? "var(--gain)" : "var(--loss)";
+		} else if (item.percentage >= 0.1) {
+			extraText = ` (${item.percentage.toFixed(1)}%)`;
 		}
 
 		return (
@@ -265,24 +330,61 @@ export default function GlobalAnalyticsCharts({
 				y={numY + numHeight / 2}
 				fill="var(--t-text-secondary)"
 				dominantBaseline="central"
-				className="text-[10px] font-bold font-mono tracking-tighter"
+				className="text-[10px] font-semibold font-mono tabular-nums"
 			>
 				{formatCurrency(convertPLN(item.value), 0)} {currencySymbol}
-				<tspan fill={extraFill}>{extraText}</tspan>
+				{extraText && <tspan fill={extraFill}>{extraText}</tspan>}
 			</text>
 		);
-	}
+	};
+
+	const donutFooter = (
+		<div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3.5 gap-y-1.5 w-full">
+			{pieData.map((entry) => (
+				<div key={entry.category} className="flex items-center gap-1.5">
+					<span
+						className="w-2 h-2 rounded-full shrink-0"
+						style={{ backgroundColor: entry.fill }}
+					/>
+					<span className="text-[10px] font-semibold text-t-text-secondary uppercase tracking-wider">
+						{entry.labelName}
+					</span>
+					<span className="text-[10px] font-medium text-t-text-tertiary tabular-nums">
+						{formatCurrency(convertPLN(entry.value), 0)} {currencySymbol} (
+						{entry.percentage.toFixed(1)}%)
+					</span>
+				</div>
+			))}
+		</div>
+	);
+
+	// Show explicit trigger button whenever additional positions are folded into "Pozostałe"
+	const barControls =
+		restBarData.length > 0 ? (
+			<button
+				type="button"
+				onClick={() => openModal("TOP")}
+				className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-t-border bg-transparent text-[10px] font-bold uppercase tracking-wider text-t-text-secondary hover:text-theme-primary hover:border-theme-border hover:bg-theme-soft/50 transition-colors cursor-pointer"
+				title="Pokaż wszystkie pozycje w portfelu"
+			>
+				<List className="w-3.5 h-3.5" />
+				<span>Wszystkie ({allBarData.length})</span>
+			</button>
+		) : undefined;
 
 	return (
 		<>
-			<div className="grid lg:grid-cols-2 gap-6 items-stretch border border-t-border bg-t-bg-panel rounded-2xl p-6">
-				{/* LEWA STRONA: Donut */}
-				<div className="flex flex-col items-center border-b lg:border-b-0 lg:border-r border-t-border-subtle pb-6 lg:pb-0 lg:pr-6">
-					<h4 className="text-sm font-bold uppercase tracking-widest text-t-text-tertiary mb-6 w-full text-left">
-						Udział typów walorów
-					</h4>
-					<div className="w-full h-70 flex flex-col">
-						<ChartContainer className="flex-1 min-h-0  w-full">
+			<div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch w-full">
+				{/* Left card: Donut chart with centered logo-only watermark */}
+				<div className="h-[420px] sm:h-[440px] w-full flex flex-col">
+					<ChartCardLayout
+						title="Udział typów walorów"
+						subtitle="Struktura aktywnych kategorii"
+						icon={PieChartIcon}
+						watermarkVariant="logo"
+						footer={donutFooter}
+					>
+						<div className="w-full h-full flex-1 min-h-0">
 							<ResponsiveContainer width="100%" height="100%">
 								<PieChart>
 									<Pie
@@ -291,12 +393,12 @@ export default function GlobalAnalyticsCharts({
 										nameKey="labelName"
 										cx="50%"
 										cy="50%"
-										innerRadius={70}
-										outerRadius={110}
+										innerRadius="52%"
+										outerRadius="82%"
 										paddingAngle={2}
 										stroke="var(--t-bg-panel)"
 										strokeWidth={2}
-										label={renderPieLabel}
+										label={(props) => renderPieLabel(props as PieLabelProps)}
 										labelLine={false}
 									>
 										{pieData.map((entry, index) => (
@@ -316,75 +418,47 @@ export default function GlobalAnalyticsCharts({
 									/>
 								</PieChart>
 							</ResponsiveContainer>
-						</ChartContainer>
-					</div>
-
-					{/* Legenda pod Donutem */}
-					<div className="flex flex-wrap justify-center gap-3 mt-4">
-						{pieData.map((entry) => (
-							<div key={entry.category} className="flex items-center gap-1.5">
-								<div
-									className="w-2 h-2 rounded-full"
-									style={{ backgroundColor: entry.fill }}
-								/>
-								<span className="text-[10px] font-bold text-t-text-secondary uppercase tracking-widest">
-									{entry.labelName}
-									<span className="text-t-text-tertiary ml-1">
-										{formatCurrency(convertPLN(entry.value), 0)}{" "}
-										{currencySymbol}
-									</span>
-									<span className="text-t-text-tertiary ml-1">
-										({entry.percentage.toFixed(1)}%)
-									</span>
-								</span>
-							</div>
-						))}
-					</div>
+						</div>
+					</ChartCardLayout>
 				</div>
 
-				{/* PRAWA STRONA: Top 10 Słupki */}
-				<div className="flex flex-col pt-6 lg:pt-0 lg:pl-6 relative">
-					<div className="flex justify-between items-center mb-6 w-full">
-						<h4 className="text-sm font-bold uppercase tracking-widest text-t-text-tertiary">
-							Największe pozycje
-						</h4>
-						<button
-							onClick={() => setIsFullscreen(true)}
-							className="p-1.5 rounded-md text-t-text-tertiary hover:text-t-text-primary hover:bg-black/5 dark:hover:bg-white/5 transition-colors group relative"
-						>
-							<Maximize2 className="w-4 h-4" />
-							<span className="absolute -top-8 right-0 bg-black/80 text-white text-[9px] px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-								Pełny widok
-							</span>
-						</button>
-					</div>
-
-					<div className="w-full flex-1 min-h-75">
-						<ChartContainer className="h-full min-h-0 w-full">
+				{/* Right card: Top 10 horizontal bars with expandable "Pozostałe" bar */}
+				<div className="h-[420px] sm:h-[440px] w-full flex flex-col">
+					<ChartCardLayout
+						title="Największe pozycje"
+						subtitle={
+							restBarData.length > 0
+								? `Top 10 · kliknij „Pozostałe” (+${restBarData.length}), aby rozwinąć`
+								: `Wszystkie aktywne pozycje (${allBarData.length})`
+						}
+						icon={BarChart3}
+						controls={barControls}
+					>
+						<div className="w-full h-full flex-1 min-h-0">
 							<ResponsiveContainer width="100%" height="100%">
 								<BarChart
 									layout="vertical"
 									data={barDataTop10}
-									margin={{ top: 0, right: 100, left: 0, bottom: 0 }}
+									margin={{ top: 4, right: 124, left: 0, bottom: 4 }}
 								>
 									<XAxis type="number" hide />
 									<YAxis
 										dataKey="name"
 										type="category"
-										width={110}
+										width={104}
 										axisLine={false}
 										tickLine={false}
 										tick={{
 											fontSize: 10,
 											fill: "var(--t-text-secondary)",
-											fontWeight: "bold",
+											fontWeight: 600,
 										}}
 									/>
 									<Tooltip
-										cursor={{ fill: "rgba(255,255,255,0.05)" }}
+										cursor={{ fill: "var(--t-hover)" }}
 										formatter={barTooltipFormatter}
 										labelFormatter={(label, payload) =>
-											payload?.[0]?.payload.fullName || String(label)
+											payload?.[0]?.payload?.fullName || String(label)
 										}
 										contentStyle={tooltipStyle}
 										itemStyle={{
@@ -396,100 +470,207 @@ export default function GlobalAnalyticsCharts({
 										dataKey="value"
 										radius={[0, 4, 4, 0]}
 										barSize={20}
-										label={(props: any) =>
-											renderBarLabelLogic(props, barDataTop10)
+										label={(props) =>
+											renderBarLabel(props as RechartsLabelProps, barDataTop10)
 										}
+										onClick={(_barData, index) => {
+											if (
+												typeof index === "number" &&
+												barDataTop10[index]?.isOthers
+											) {
+												openModal("OTHERS");
+											}
+										}}
 									>
 										{barDataTop10.map((entry, index) => (
-											<Cell key={`cell-${index}`} fill={entry.fill} />
+											<Cell
+												key={`cell-${index}`}
+												fill={entry.fill}
+												className={
+													entry.isOthers ? "cursor-pointer" : undefined
+												}
+											/>
 										))}
 									</Bar>
 								</BarChart>
 							</ResponsiveContainer>
-						</ChartContainer>
-					</div>
+						</div>
+					</ChartCardLayout>
 				</div>
 			</div>
 
-			{/* Modal Pełnoekranowy */}
-			{isFullscreen && (
-				<div className="fixed inset-0 z-100 bg-t-bg-base/95 backdrop-blur-md flex flex-col p-4 sm:p-8 animate-in fade-in duration-200">
-					<div className="max-w-6xl w-full mx-auto flex-1 flex flex-col h-full bg-t-bg-panel border border-t-border rounded-2xl overflow-hidden shadow-2xl">
-						<div className="flex justify-between items-center p-6 border-b border-t-border-subtle bg-t-bg-sticky">
-							<div>
-								<h3 className="text-lg font-bold text-t-text-primary uppercase tracking-widest">
-									Wszystkie pozycje w portfelu
+			{/* Single scrollable modal: Top 10 first, then the remaining positions on their own scale */}
+			{isAllModalOpen && (
+				<div
+					role="dialog"
+					aria-modal="true"
+					aria-label="Wszystkie pozycje w portfelu"
+					onClick={() => setIsAllModalOpen(false)}
+					className="fixed inset-0 z-[110] bg-t-bg-base/95 backdrop-blur-xl p-4 sm:p-8 flex flex-col animate-in fade-in duration-200"
+				>
+					<div
+						onClick={(e) => e.stopPropagation()}
+						className="max-w-5xl w-full mx-auto flex-1 min-h-0 flex flex-col rounded-2xl border border-t-border bg-t-bg-panel overflow-hidden shadow-2xl"
+					>
+						<div className="flex items-center justify-between gap-3 p-4 sm:p-5 border-b border-t-border-subtle bg-t-bg-sticky shrink-0">
+							<div className="min-w-0">
+								<h3 className="text-base sm:text-lg font-bold text-t-text-primary tracking-tight">
+									Wszystkie pozycje w portfelu ({allBarData.length})
 								</h3>
-								<p className="text-xs text-t-text-tertiary mt-1">
-									Układ zależy od wybranego filtru sortowania
+								<p className="text-xs text-t-text-tertiary mt-0.5">
+									Sortowanie: {sortLabel}
+									{restBarData.length > 0 &&
+										` · Top ${top10BarData.length} + Pozostałe (${restBarData.length})`}
 								</p>
 							</div>
+
 							<button
-								onClick={() => setIsFullscreen(false)}
-								className="p-2 bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full transition-colors border border-t-border-subtle"
+								type="button"
+								aria-label="Zamknij pełną listę pozycji"
+								onClick={() => setIsAllModalOpen(false)}
+								className="p-2 rounded-lg border border-t-border bg-transparent text-t-text-tertiary hover:text-t-text-primary hover:bg-t-hover transition-colors cursor-pointer shrink-0"
 							>
-								<X className="w-5 h-5 text-t-text-primary" />
+								<X className="w-4 h-4" />
 							</button>
 						</div>
 
-						<div className="flex-1 w-full p-6 overflow-y-auto no-scrollbar">
-							<div
-								style={{ height: Math.max(allBarData.length * 40, 400) }}
-								className="w-full h-full flex flex-col"
-							>
-								<ChartContainer className="flex-1 min-h-0 w-full">
-									<ResponsiveContainer
-										width="100%"
-										height="100%"
-										minWidth={1}
-										minHeight={1}
-									>
-										<BarChart
-											layout="vertical"
-											data={allBarData}
-											margin={{ top: 0, right: 120, left: 0, bottom: 0 }}
-										>
-											<XAxis type="number" hide />
-											<YAxis
-												dataKey="name"
-												type="category"
-												width={130}
-												axisLine={false}
-												tickLine={false}
-												tick={{
-													fontSize: 11,
-													fill: "var(--t-text-secondary)",
-													fontWeight: "bold",
-												}}
-											/>
-											<Tooltip
-												cursor={{ fill: "rgba(255,255,255,0.05)" }}
-												formatter={barTooltipFormatter}
-												labelFormatter={(label, payload) =>
-													payload?.[0]?.payload.fullName || String(label)
-												}
-												contentStyle={tooltipStyle}
-												itemStyle={{
-													color: "var(--t-text-primary)",
-													fontWeight: "bold",
-												}}
-											/>
-											<Bar
-												dataKey="value"
-												radius={[0, 4, 4, 0]}
-												barSize={24}
-												label={(props: any) =>
-													renderBarLabelLogic(props, allBarData)
-												}
+						{/* Keep scrollbar visible so long portfolios are obviously scrollable */}
+						<div className="flex-1 min-h-0 w-full p-4 sm:p-6 overflow-y-auto custom-scrollbar space-y-6">
+							<section className="space-y-2.5">
+								<h4 className="text-[11px] font-bold uppercase tracking-wider text-t-text-tertiary">
+									Największe pozycje ({top10BarData.length})
+								</h4>
+								<div
+									style={{ height: Math.max(top10BarData.length * 36, 220) }}
+									className="w-full flex flex-col"
+								>
+									<ChartContainer className="flex-1 min-h-0 w-full">
+										<ResponsiveContainer width="100%" height="100%">
+											<BarChart
+												layout="vertical"
+												data={top10BarData}
+												margin={{ top: 4, right: 128, left: 0, bottom: 4 }}
 											>
-												{allBarData.map((entry, index) => (
-													<Cell key={`cell-${index}`} fill={entry.fill} />
-												))}
-											</Bar>
-										</BarChart>
-									</ResponsiveContainer>
-								</ChartContainer>
-							</div>
+												<XAxis type="number" hide />
+												<YAxis
+													dataKey="name"
+													type="category"
+													width={124}
+													axisLine={false}
+													tickLine={false}
+													tick={{
+														fontSize: 11,
+														fill: "var(--t-text-secondary)",
+														fontWeight: 600,
+													}}
+												/>
+												<Tooltip
+													cursor={{ fill: "var(--t-hover)" }}
+													formatter={barTooltipFormatter}
+													labelFormatter={(label, payload) =>
+														payload?.[0]?.payload?.fullName || String(label)
+													}
+													contentStyle={tooltipStyle}
+													itemStyle={{
+														color: "var(--t-text-primary)",
+														fontWeight: "bold",
+													}}
+												/>
+												<Bar
+													dataKey="value"
+													radius={[0, 4, 4, 0]}
+													barSize={22}
+													label={(props) =>
+														renderBarLabel(
+															props as RechartsLabelProps,
+															top10BarData,
+														)
+													}
+												>
+													{top10BarData.map((entry, index) => (
+														<Cell key={`top-cell-${index}`} fill={entry.fill} />
+													))}
+												</Bar>
+											</BarChart>
+										</ResponsiveContainer>
+									</ChartContainer>
+								</div>
+							</section>
+
+							{restBarData.length > 0 && (
+								<section
+									ref={othersSectionRef}
+									className="space-y-2.5 pt-5 border-t border-t-border-subtle scroll-mt-4"
+								>
+									<div>
+										<h4 className="text-[11px] font-bold uppercase tracking-wider text-t-text-tertiary">
+											Pozostałe pozycje ({restBarData.length})
+										</h4>
+										<p className="text-[11px] text-t-text-tertiary/80 mt-0.5">
+											Osobna skala osi dla lepszej czytelności mniejszych
+											pozycji.
+										</p>
+									</div>
+									<div
+										style={{ height: Math.max(restBarData.length * 36, 260) }}
+										className="w-full flex flex-col"
+									>
+										<ChartContainer className="flex-1 min-h-0 w-full">
+											<ResponsiveContainer width="100%" height="100%">
+												<BarChart
+													layout="vertical"
+													data={restBarData}
+													margin={{ top: 4, right: 128, left: 0, bottom: 4 }}
+												>
+													<XAxis type="number" hide />
+													<YAxis
+														dataKey="name"
+														type="category"
+														width={124}
+														axisLine={false}
+														tickLine={false}
+														tick={{
+															fontSize: 11,
+															fill: "var(--t-text-secondary)",
+															fontWeight: 600,
+														}}
+													/>
+													<Tooltip
+														cursor={{ fill: "var(--t-hover)" }}
+														formatter={barTooltipFormatter}
+														labelFormatter={(label, payload) =>
+															payload?.[0]?.payload?.fullName || String(label)
+														}
+														contentStyle={tooltipStyle}
+														itemStyle={{
+															color: "var(--t-text-primary)",
+															fontWeight: "bold",
+														}}
+													/>
+													<Bar
+														dataKey="value"
+														radius={[0, 4, 4, 0]}
+														barSize={22}
+														label={(props) =>
+															renderBarLabel(
+																props as RechartsLabelProps,
+																restBarData,
+															)
+														}
+													>
+														{restBarData.map((entry, index) => (
+															<Cell
+																key={`rest-cell-${index}`}
+																fill={entry.fill}
+															/>
+														))}
+													</Bar>
+												</BarChart>
+											</ResponsiveContainer>
+										</ChartContainer>
+									</div>
+								</section>
+							)}
 						</div>
 					</div>
 				</div>

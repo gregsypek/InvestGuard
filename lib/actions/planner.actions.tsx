@@ -45,7 +45,6 @@ export async function createInvestmentPlan(
 	} = validatedFields.data;
 
 	try {
-		// Verify the user owns the target portfolio
 		const ownedPortfolio = await db.portfolio.findFirst({
 			where: { id: portfolioId, userId: session.user.id },
 			select: { id: true },
@@ -227,6 +226,26 @@ export async function executePlan(
 				});
 
 				// 3. Hard block duplicate bond entries
+				// Enforce 10-asset limit for REGULAR users when adding a new non-bond, non-cash position
+				if (
+					session.user.role === "REGULAR" &&
+					!existingAsset &&
+					!isBond &&
+					!isCash
+				) {
+					const assetCount = await tx.asset.count({
+						where: {
+							portfolioId: plan.portfolioId,
+							category: { notIn: ["BONDS", "CASH"] },
+						},
+					});
+
+					if (assetCount >= 10) {
+						throw new Error(
+							"Osiągnąłeś limit 10 unikalnych akcji/ETF w tym portfelu. Obligacje i gotówkę możesz dodawać bez limitu, a by dodać kolejne walory, przejdź na Premium!",
+						);
+					}
+				}
 				if (isBond && existingAsset) {
 					throw new Error(
 						"Ta obligacja z tą datą zakupu jest już w portfelu (np. z importu XTB). Kliknij 'Zamknij bez księgowania'.",

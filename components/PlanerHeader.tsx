@@ -15,7 +15,7 @@ interface PlannerHeaderProps {
 	initialTotalPlannedValue: number;
 	initialPlannedCount: number;
 	portfolios: { id: string; name: string; colorTheme?: string }[];
-	plans: { portfolioId: string; value: number | string | any }[];
+	plans: { portfolioId: string; value: number | string }[];
 	customBreadcrumbs?: React.ReactNode;
 }
 
@@ -29,7 +29,7 @@ export function PlannerHeader({
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	// Local state for previewing planned totals per portfolio
+	// Local state for previewing hero KPI totals per portfolio (section filters remain independent)
 	const [selectedIds, setSelectedIds] = useState<string[]>(["ALL"]);
 
 	const togglePortfolio = useCallback((id: string) => {
@@ -44,7 +44,7 @@ export function PlannerHeader({
 		});
 	}, []);
 
-	// Dynamically recalculate planned stats based on selected portfolio pills
+	// Dynamically recalculate planned stats based on selected portfolio preview pills
 	const dynamicStats = useMemo(() => {
 		if (selectedIds.includes("ALL")) {
 			return {
@@ -58,7 +58,10 @@ export function PlannerHeader({
 		);
 
 		return {
-			value: activePlans.reduce((sum, plan) => sum + Number(plan.value), 0),
+			value: activePlans.reduce(
+				(sum, plan) => sum + Number(plan.value || 0),
+				0,
+			),
 			count: activePlans.length,
 		};
 	}, [selectedIds, plans, initialTotalPlannedValue, initialPlannedCount]);
@@ -71,13 +74,12 @@ export function PlannerHeader({
 		<AppHeaderLayout
 			breadcrumbs={customBreadcrumbs}
 			title="Planer Inwestycyjny"
-			description="Zarządzaj przyszłymi zakupami i kontroluj przepływ gotówki."
+			description="Zarządzaj przyszłymi zakupami i kontroluj przepływ gotówki. Pasek poniżej służy do podglądu sum w nagłówku — każda sekcja niżej ma własny filtr zakresu."
 			filters={
 				portfolios.length > 0 && (
 					<>
 						<span className="sticky left-0 w-max flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest shrink-0">
-							<Wallet2 className="w-3 h-3 text-theme-primary" /> Wybierz
-							portfel:
+							<Wallet2 className="w-3 h-3 text-theme-primary" /> Podgląd:
 						</span>
 
 						<div className="header-filter-pills">
@@ -90,13 +92,17 @@ export function PlannerHeader({
 									"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
 									selectedIds.includes("ALL")
 										? "bg-theme-primary text-white border-transparent shadow-sm"
-										: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
+										: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10 hover:text-white",
 								)}
 							/>
 							{portfolios.map((p) => {
 								const isSelected = selectedIds.includes(p.id);
 								return (
-									<div key={p.id} data-theme={p.colorTheme || "blue"}>
+									<div
+										key={p.id}
+										data-theme={p.colorTheme || "blue"}
+										className="shrink-0"
+									>
 										<FilterBadge
 											id={p.id}
 											label={p.name}
@@ -105,8 +111,8 @@ export function PlannerHeader({
 											className={cn(
 												"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
 												isSelected
-													? "bg-theme-soft text-theme-primary border-theme-border shadow-sm"
-													: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
+													? "bg-theme-primary/25 text-white border-theme-primary shadow-sm"
+													: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10 hover:text-white",
 											)}
 										/>
 									</div>
@@ -114,11 +120,11 @@ export function PlannerHeader({
 							})}
 						</div>
 
-						{/* Primary creation CTA aligned to the right edge of the filter bar */}
+						{/* High-contrast creation CTA aligned to the right edge on larger screens */}
 						{targetPortfolioId && (
 							<Link
 								href={`/dashboard/${targetPortfolioId}/add-asset?source=planner`}
-								className="inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-dashed border-theme-border bg-theme-soft/70 hover:bg-theme-primary hover:text-white hover:border-transparent text-theme-primary text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all shrink-0 sm:ml-auto cursor-pointer shadow-xs"
+								className="inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-dashed border-white/30 bg-white/10 hover:bg-theme-primary hover:text-white hover:border-transparent text-white text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all shrink-0 sm:ml-auto cursor-pointer shadow-xs"
 							>
 								<Plus className="w-3.5 h-3.5" />
 								<span>Nowy plan</span>
@@ -141,8 +147,8 @@ export function PlannerHeader({
 					icon={CalendarClock}
 					className="text-white"
 				>
-					<div className="flex items-baseline gap-1.5 font-mono">
-						<span className="text-xl sm:text-2xl font-bold tracking-tight text-theme-primary drop-shadow-[0_0_8px_rgba(139,92,246,0.4)]">
+					<div className="flex items-baseline gap-1.5 font-mono tabular-nums">
+						<span className="text-xl sm:text-2xl font-bold tracking-tight text-white">
 							{dynamicStats.count}
 						</span>
 						<span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest">

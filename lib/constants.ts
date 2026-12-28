@@ -195,11 +195,11 @@ export const PORTFOLIO_STRATEGY_MAP = {
 export const BOND_TYPES = {
 	ROD: { label: "ROD (12-letnie)", duration: 12, category: "OBLIGACJE" },
 	EDO: { label: "EDO (10-letnie)", duration: 10, category: "OBLIGACJE" },
-	ROS: { label: "OTS (6-letnie)", duration: 6, category: "OBLIGACJE" },
+	ROS: { label: "ROS (6-letnie)", duration: 6, category: "OBLIGACJE" },
 	COI: { label: "COI (4-letnie)", duration: 4, category: "OBLIGACJE" },
 	DOR: { label: "DOR (2-letnie)", duration: 2, category: "OBLIGACJE" },
-	TOS: { label: "OTS (3-letnie)", duration: 3, category: "OBLIGACJE" },
-	ROR: { label: "ROR (roczne)", duration: 0.25, category: "OBLIGACJE" },
+	TOS: { label: "TOS (3-letnie)", duration: 3, category: "OBLIGACJE" },
+	ROR: { label: "ROR (roczne)", duration: 1, category: "OBLIGACJE" },
 	OTS: { label: "OTS (3-miesięczne)", duration: 0.25, category: "OBLIGACJE" },
 };
 
@@ -263,11 +263,11 @@ export const BOND_TEMPLATES = {
 	ROS: { label: "ROS (6-letnie)", duration: 6, rateType: "VARIABLE" },
 	COI: { label: "COI (4-letnie)", duration: 4, rateType: "VARIABLE" },
 	TOS: { label: "TOS (3-letnie)", duration: 3, rateType: "FIXED" },
-	DOR: { label: "DOR (2-letnie)", duration: 2, rateType: "FIXED" },
+	DOR: { label: "DOR (2-letnie)", duration: 2, rateType: "VARIABLE" },
 	OTS: { label: "OTS (3-miesięczne)", duration: 0.25, rateType: "FIXED" },
 	ROR: { label: "ROR (roczne)", duration: 1, rateType: "VARIABLE" },
 };
-//NOTE: FIXED (Stałe): Odsetki proste (np. OTS) lub proste z wypłatą. VARIABLE/INDEXED (Zmienne/Indeksowane): Kapitalizacja roczna (EDO, COI, ROD).
+// NOTE: Annual compounding: TOS, ROS, EDO, ROD. Simple interest (no compounding): OTS, ROR, DOR, COI.
 
 export const STRATEGIES = {
 	classic: {

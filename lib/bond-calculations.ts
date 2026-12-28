@@ -1,5 +1,6 @@
 // lib/bond-calculations.ts
 
+import { BOND_DURATIONS } from "./constants";
 import { db } from "./db";
 
 export interface BondConfigDict {
@@ -10,6 +11,14 @@ export interface InflationDict {
 	[yearMonth: string]: number; // e.g. "2026-06": 2.5
 }
 
+export interface BondCalculationOptions {
+	// Keep completed simple-interest payouts in total value unless coupons are logged separately as INTEREST tx
+	includePaidOutInterest?: boolean;
+}
+
+const NON_COMPOUNDING_SERIES = new Set(["COI", "DOR", "ROR", "OTS"]);
+const INFLATION_INDEXED_SERIES = new Set(["COI", "ROS", "EDO", "ROD"]);
+
 export function calculateLiveBondValue(
 	investedCapital: number,
 	fallbackInterestRate: number,
@@ -18,42 +27,63 @@ export function calculateLiveBondValue(
 	inflationRates: InflationDict = {},
 	bondConfigs: BondConfigDict = {},
 	asOfDate: Date = new Date(),
+	options: BondCalculationOptions = {},
 ): { value: number; currentRate: number } {
 	const purchase = new Date(purchaseDate);
 	const now = new Date(asOfDate);
+	const includePaidOutInterest = options.includePaidOutInterest ?? true;
 
-	// EN: Load series config (match exact emission code like EDO1236 first, then base prefix EDO)
-	const normalizedSeries = seriesCode.trim().toUpperCase();
+	// Load series config (match exact emission code like EDO1236 first, then base prefix EDO)
+	const normalizedSeries = seriesCode.split("_")[0].trim().toUpperCase();
 	const baseSeries = normalizedSeries.replace(/\d+$/, "");
 	const config = bondConfigs[normalizedSeries] ?? bondConfigs[baseSeries];
 	const firstYearRate = config ? config.firstYearRate : fallbackInterestRate;
 
-	// EN: Guard against invalid purchase date in DB
-	if (isNaN(purchase.getTime())) {
+	const isCompounding = !NON_COMPOUNDING_SERIES.has(baseSeries);
+	const isInflationIndexed = INFLATION_INDEXED_SERIES.has(baseSeries);
+
+	// Guard against invalid purchase date in DB
+	if (Number.isNaN(purchase.getTime())) {
 		return { value: investedCapital, currentRate: firstYearRate };
 	}
 
-	// EN: If bond purchase date is after the evaluated date
+	// If bond purchase date is after the evaluated date
 	if (now.getTime() < purchase.getTime()) {
 		return { value: investedCapital, currentRate: firstYearRate };
 	}
 
-	let currentCapital = investedCapital;
+	// Cap interest accrual at bond maturity date when duration is known
+	const durationYears = BOND_DURATIONS[baseSeries];
+	let maturityDate: Date | null = null;
+	if (durationYears && durationYears > 0) {
+		maturityDate =
+			durationYears < 1
+				? addMonthsClamped(purchase, Math.round(durationYears * 12))
+				: addYearsClamped(purchase, Math.floor(durationYears));
+	}
 
-	let currentPeriodStart = new Date(purchase);
-	let currentPeriodEnd = new Date(purchase);
-	currentPeriodEnd.setFullYear(currentPeriodStart.getFullYear() + 1);
+	const effectiveNow =
+		maturityDate && now.getTime() > maturityDate.getTime() ? maturityDate : now;
+
+	let currentCapital = investedCapital;
+	let simpleAccruedInterest = 0;
 
 	let yearCounter = 1;
+	let currentPeriodStart = new Date(purchase.getTime());
+	let currentPeriodEnd = addYearsClamped(purchase, 1);
 	let currentRate = firstYearRate / 100;
 
-	// EN: 1. Compound interest for completed annual periods
-	while (now.getTime() > currentPeriodEnd.getTime()) {
-		currentCapital += currentCapital * currentRate;
+	// 1. Process completed annual periods
+	while (effectiveNow.getTime() > currentPeriodEnd.getTime()) {
+		if (isCompounding) {
+			currentCapital += currentCapital * currentRate;
+		} else if (includePaidOutInterest) {
+			simpleAccruedInterest += investedCapital * currentRate;
+		}
 
-		currentPeriodStart.setFullYear(currentPeriodStart.getFullYear() + 1);
-		currentPeriodEnd.setFullYear(currentPeriodEnd.getFullYear() + 1);
 		yearCounter++;
+		currentPeriodStart = addYearsClamped(purchase, yearCounter - 1);
+		currentPeriodEnd = addYearsClamped(purchase, yearCounter);
 
 		currentRate = determineRateForYear(
 			yearCounter,
@@ -61,37 +91,35 @@ export function calculateLiveBondValue(
 			config,
 			inflationRates,
 			firstYearRate,
+			isInflationIndexed,
 		);
 	}
 
-	// EN: 2. Determine interest rate for the active annual period
-	currentRate = determineRateForYear(
-		yearCounter,
-		currentPeriodStart,
-		config,
-		inflationRates,
-		firstYearRate,
-	);
-
-	// EN: 3. Accrue daily interest within the active period
+	// 2. Accrue daily interest within the active period
 	const daysInCurrentYear = getDaysBetween(
 		currentPeriodStart,
 		currentPeriodEnd,
 	);
-	const elapsedDays = getDaysBetween(currentPeriodStart, now);
+	const elapsedDays = Math.min(
+		daysInCurrentYear,
+		getDaysBetween(currentPeriodStart, effectiveNow),
+	);
 
 	if (daysInCurrentYear === 0) {
 		return {
-			value: Number(currentCapital.toFixed(2)),
+			value: Number((currentCapital + simpleAccruedInterest).toFixed(2)),
 			currentRate: Number((currentRate * 100).toFixed(2)),
 		};
 	}
 
+	const accrualBase = isCompounding ? currentCapital : investedCapital;
 	const currentInterest =
-		currentCapital * currentRate * (elapsedDays / daysInCurrentYear);
+		accrualBase * currentRate * (elapsedDays / daysInCurrentYear);
 
 	return {
-		value: Number((currentCapital + currentInterest).toFixed(2)),
+		value: Number(
+			(currentCapital + simpleAccruedInterest + currentInterest).toFixed(2),
+		),
 		currentRate: Number((currentRate * 100).toFixed(2)),
 	};
 }
@@ -102,8 +130,14 @@ function determineRateForYear(
 	config: { firstYearRate: number; margin: number | null } | undefined,
 	inflationRates: InflationDict,
 	fallbackRate: number,
+	isInflationIndexed: boolean,
 ): number {
-	if (yearIndex === 1 || !config || config.margin === null) {
+	if (
+		yearIndex === 1 ||
+		!isInflationIndexed ||
+		!config ||
+		config.margin === null
+	) {
 		return fallbackRate / 100;
 	}
 
@@ -120,13 +154,38 @@ function determineRateForYear(
 }
 
 function getGusInflationMonth(anniversary: Date): string {
-	const d = new Date(anniversary);
+	const d = new Date(anniversary.getTime());
 	// Pin day to 1 before shifting months to avoid overflow (e.g. Apr 30 -> Feb 30 -> Mar 2)
 	d.setDate(1);
 	d.setMonth(d.getMonth() - 2);
 	const yyyy = d.getFullYear();
 	const mm = String(d.getMonth() + 1).padStart(2, "0");
 	return `${yyyy}-${mm}`;
+}
+
+function addYearsClamped(base: Date, years: number): Date {
+	const d = new Date(base.getTime());
+	const targetMonth = d.getMonth();
+	d.setFullYear(d.getFullYear() + years);
+	// Clamp leap day (e.g. Feb 29 -> Feb 28 in non-leap years)
+	if (d.getMonth() !== targetMonth) {
+		d.setDate(0);
+	}
+	return d;
+}
+
+function addMonthsClamped(base: Date, months: number): Date {
+	const d = new Date(base.getTime());
+	const originalDay = d.getDate();
+	d.setDate(1);
+	d.setMonth(d.getMonth() + months);
+	const lastDayOfMonth = new Date(
+		d.getFullYear(),
+		d.getMonth() + 1,
+		0,
+	).getDate();
+	d.setDate(Math.min(originalDay, lastDayOfMonth));
+	return d;
 }
 
 function getDaysBetween(date1: Date, date2: Date): number {

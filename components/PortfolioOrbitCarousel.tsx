@@ -709,7 +709,7 @@ export default function PortfolioOrbitCarousel({
 					onPointerUp={finishDrag}
 					onPointerCancel={finishDrag}
 					className={cn(
-						"relative w-full h-[440px] sm:h-[468px] select-none overflow-x-clip touch-pan-y",
+						"relative isolate z-0 w-full h-[440px] sm:h-[468px] select-none overflow-x-clip touch-pan-y",
 						isDragging ? "cursor-grabbing" : "cursor-grab",
 					)}
 				>

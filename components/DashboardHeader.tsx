@@ -188,7 +188,8 @@ export const DashboardHeader = ({
 								<span className="sticky left-0 w-max flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold text-theme-primary uppercase tracking-widest shrink-0">
 									<Filter className="w-3 h-3" /> Wycena dla:
 								</span>
-								<div className="flex gap-1.5 sm:gap-2 flex-nowrap sm:flex-wrap pb-1 sm:pb-0 w-max sm:flex-1 min-w-0">
+								{/* No extra shrink-0 wrapper needed here — FilterBadge is rendered directly with shrink-0 */}
+								<div className="header-filter-pills">
 									<FilterBadge
 										id="ALL"
 										label="Cały Portfel"

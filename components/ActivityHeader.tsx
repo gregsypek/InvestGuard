@@ -91,7 +91,7 @@ export function ActivityHeader({ portfolios }: ActivityHeaderProps) {
 							portfel:
 						</span>
 
-						<div className="flex gap-1.5 sm:gap-2 flex-nowrap sm:flex-wrap pb-1 sm:pb-0 w-max sm:flex-1 min-w-0">
+						<div className="header-filter-pills">
 							<FilterBadge
 								id="ALL"
 								label="Wszystkie Portfele"

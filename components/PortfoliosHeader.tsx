@@ -59,7 +59,7 @@ export const PortfoliosHeader = ({
 							portfel:
 						</span>
 
-						<div className="flex gap-1.5 sm:gap-2 flex-nowrap sm:flex-wrap pb-1 sm:pb-0 w-max sm:flex-1 min-w-0">
+						<div className="header-filter-pills">
 							<FilterBadge
 								id="ALL"
 								label="Wszystkie Portfele"
@@ -75,7 +75,11 @@ export const PortfoliosHeader = ({
 							{portfolios.map((p) => {
 								const isSelected = selectedIds.includes(p.id);
 								return (
-									<div key={p.id} data-theme={p.colorTheme || "blue"}>
+									<div
+										key={p.id}
+										data-theme={p.colorTheme || "blue"}
+										className="shrink-0"
+									>
 										<FilterBadge
 											id={p.id}
 											label={p.name}

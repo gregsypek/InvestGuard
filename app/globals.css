@@ -221,6 +221,30 @@
 	mask-image: linear-gradient(to left, black 0%, transparent 70%);
 }
 
+/* Shared mobile horizontal-scroll wrapper for filter pills inside AppHeaderLayout */
+@utility header-filter-pills {
+	@apply flex gap-1.5 sm:gap-2 flex-nowrap sm:flex-wrap pb-1 sm:pb-0 w-full sm:w-auto sm:flex-1 min-w-0 overflow-x-auto;
+	scrollbar-width: none;
+	-ms-overflow-style: none;
+
+	&::-webkit-scrollbar {
+		display: none;
+	}
+
+	/* Apply right-edge fade mask only below Tailwind sm breakpoint (640px) */
+	@media (width < 40rem) {
+		mask-image: linear-gradient(to right, black 88%, transparent);
+		-webkit-mask-image: linear-gradient(to right, black 88%, transparent);
+
+		/* Trailing spacer so Safari/iOS lets the last pill scroll fully out of the fade */
+		&::after {
+			content: "";
+			flex-shrink: 0;
+			width: 2rem;
+		}
+	}
+}
+
 /* =========================================
    BAZA
    ========================================= */

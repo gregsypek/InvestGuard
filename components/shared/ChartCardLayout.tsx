@@ -11,6 +11,7 @@ import { format } from "date-fns";
 import { toPng } from "html-to-image";
 import { toast } from "sonner";
 
+// Add watermark variant control to ChartCardLayoutProps
 export interface ChartCardLayoutProps {
 	title?: string;
 	subtitle?: React.ReactNode;
@@ -19,6 +20,7 @@ export interface ChartCardLayoutProps {
 	headerExtra?: React.ReactNode;
 	topOverlay?: React.ReactNode;
 	footer?: React.ReactNode;
+	watermarkVariant?: "full" | "logo" | "none";
 	children: React.ReactNode;
 }
 
@@ -30,6 +32,7 @@ export function ChartCardLayout({
 	headerExtra,
 	topOverlay,
 	footer,
+	watermarkVariant = "full",
 	children,
 }: ChartCardLayoutProps) {
 	const [isExpanded, setIsExpanded] = useState(false);
@@ -161,6 +164,12 @@ export function ChartCardLayout({
 		</div>
 	);
 
+	const footerBar = footer ? (
+		<div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-2 pt-2.5 px-1 sm:px-3 border-t border-t-border-subtle shrink-0">
+			{footer}
+		</div>
+	) : null;
+
 	const chartContent = (
 		<ChartContainer className="h-full min-h-0 w-full flex-1 flex flex-col gap-2">
 			{topOverlay && (
@@ -171,29 +180,43 @@ export function ChartCardLayout({
 
 			<div className="relative flex-1 min-h-0 w-full flex flex-col">
 				{/* Watermark anchored strictly to plot area so it never overlaps controls */}
-				<div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 opacity-[0.06] dark:opacity-[0.08]">
-					<div className="flex items-center gap-2 grayscale select-none">
-						<Image
-							src="/logo.svg"
-							alt=""
-							width={48}
-							height={48}
-							aria-hidden="true"
-							className="block dark:hidden object-contain w-10 h-10 sm:w-12 sm:h-12"
-						/>
-						<Image
-							src="/logo-light.svg"
-							alt=""
-							width={48}
-							height={48}
-							aria-hidden="true"
-							className="hidden dark:block object-contain w-10 h-10 sm:w-12 sm:h-12"
-						/>
-						<span className="text-xl sm:text-2xl font-black tracking-tighter text-t-text-primary">
-							{APP_NAME}.
-						</span>
+				{watermarkVariant !== "none" && (
+					<div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 opacity-[0.06] dark:opacity-[0.08]">
+						<div className="flex items-center gap-2 grayscale select-none">
+							<Image
+								src="/logo.svg"
+								alt=""
+								width={watermarkVariant === "logo" ? 56 : 48}
+								height={watermarkVariant === "logo" ? 56 : 48}
+								aria-hidden="true"
+								className={cn(
+									"block dark:hidden object-contain",
+									watermarkVariant === "logo"
+										? "w-11 h-11 sm:w-14 sm:h-14"
+										: "w-10 h-10 sm:w-12 sm:h-12",
+								)}
+							/>
+							<Image
+								src="/logo-light.svg"
+								alt=""
+								width={watermarkVariant === "logo" ? 56 : 48}
+								height={watermarkVariant === "logo" ? 56 : 48}
+								aria-hidden="true"
+								className={cn(
+									"hidden dark:block object-contain",
+									watermarkVariant === "logo"
+										? "w-11 h-11 sm:w-14 sm:h-14"
+										: "w-10 h-10 sm:w-12 sm:h-12",
+								)}
+							/>
+							{watermarkVariant === "full" && (
+								<span className="text-xl sm:text-2xl font-black tracking-tighter text-t-text-primary">
+									{APP_NAME}.
+								</span>
+							)}
+						</div>
 					</div>
-				</div>
+				)}
 
 				<div className="relative z-10 flex-1 min-h-0 w-full [&_*:focus]:outline-none flex flex-col">
 					{children}
@@ -201,12 +224,6 @@ export function ChartCardLayout({
 			</div>
 		</ChartContainer>
 	);
-
-	const footerBar = footer ? (
-		<div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-2 pt-2.5 px-1 sm:px-3 border-t border-t-border-subtle shrink-0">
-			{footer}
-		</div>
-	) : null;
 
 	if (isExpanded) {
 		return (
@@ -231,7 +248,6 @@ export function ChartCardLayout({
 			</div>
 		);
 	}
-
 	return (
 		<div
 			ref={chartRef}

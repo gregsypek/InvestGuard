@@ -121,6 +121,8 @@ function determineRateForYear(
 
 function getGusInflationMonth(anniversary: Date): string {
 	const d = new Date(anniversary);
+	// Pin day to 1 before shifting months to avoid overflow (e.g. Apr 30 -> Feb 30 -> Mar 2)
+	d.setDate(1);
 	d.setMonth(d.getMonth() - 2);
 	const yyyy = d.getFullYear();
 	const mm = String(d.getMonth() + 1).padStart(2, "0");

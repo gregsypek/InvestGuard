@@ -353,13 +353,8 @@ export default function PortfoliosClientView({
 									isDemo={isDemo}
 									defaultPortfolioId={defaultPortfolioId}
 									totalAllPortfoliosValue={allPortfoliosTotalValue}
-									// dimmedIds={
-									// 	isAllSelected
-									// 		? []
-									// 		: portfolios
-									// 				.filter((p) => !headerSelectedIds.includes(p.id))
-									// 				.map((p) => p.id)
-									// }
+									headerSelectedIds={headerSelectedIds}
+									isAllSelected={isAllSelected}
 								/>
 							</div>
 						</div>

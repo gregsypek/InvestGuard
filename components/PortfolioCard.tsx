@@ -133,7 +133,7 @@ const PortfolioCard = ({
 			data-theme={theme}
 			className={cn(
 				"relative overflow-hidden transition-all duration-200 flex flex-col h-full w-full group",
-				"bg-t-bg-panel border border-t-border-subtle",
+				"bg-t-bg-panel border border-t-border dark:border-white/15",
 				isActive && "border-l-2 border-l-theme-primary",
 				isDimmed && "opacity-55 hover:opacity-100",
 				"hover:border-theme-border hover:shadow-[0_8px_24px_var(--theme-soft)]",

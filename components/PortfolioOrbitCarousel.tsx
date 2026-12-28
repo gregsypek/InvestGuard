@@ -56,6 +56,13 @@ const THEME_GLOW_MAP: Record<string, string> = {
 	slate: "rgba(148, 163, 184, 0.16)",
 };
 
+function getPortfolioValue(portfolio: PortfolioItem): number {
+	return portfolio.assets.reduce(
+		(sum, asset) => sum + (asset.currentValue || 0),
+		0,
+	);
+}
+
 function wrapIndex(index: number, count: number): number {
 	if (count <= 0) return 0;
 	return ((index % count) + count) % count;
@@ -75,10 +82,30 @@ function shortestSignedDelta(from: number, to: number, count: number): number {
 }
 
 function getResponsiveCardWidth(stageWidth: number): number {
-	if (stageWidth < 480) return Math.max(256, stageWidth - 72);
+	if (stageWidth < 480) return Math.max(248, Math.min(304, stageWidth - 72));
 	if (stageWidth < 768) return Math.min(312, stageWidth - 96);
 	if (stageWidth < 1200) return 336;
 	return 356;
+}
+// Keep neighboring cards clearly peeking on mobile without clipping rotated corners
+function computeMobileWingX(
+	stageWidth: number,
+	cardWidth: number,
+	rotDeg: number,
+	scale: number,
+	desiredPeek = 30,
+): number {
+	const rad = (Math.abs(rotDeg) * Math.PI) / 180;
+	const rotatedHalfWidth =
+		((cardWidth * scale) / 2) * Math.cos(rad) +
+		((CARD_HEIGHT_PX * scale) / 2) * Math.sin(rad);
+	const centerHalfWidth = cardWidth / 2;
+	const maxWingX = Math.max(22, stageWidth / 2 - 6 - rotatedHalfWidth);
+	const desiredWingX =
+		stageWidth < 480
+			? centerHalfWidth + desiredPeek - rotatedHalfWidth
+			: cardWidth * 0.36;
+	return Math.min(maxWingX, desiredWingX);
 }
 
 // Compute fanned playing-card geometry smoothly for any portfolio count (1, 2, 3, 4, 5+)
@@ -101,13 +128,30 @@ function computeDeckGeometry(
 		};
 	}
 
-	// Keep both cards side-by-side around the center on tablet/desktop
+	const isMobile = stageWidth < 640;
+
+	// Keep both cards side-by-side around the center on tablet/desktop, softened stack on mobile
 	if (count === 2) {
 		const clamped = Math.max(-0.15, Math.min(1.15, angle));
 		const focus =
 			index === 0
 				? Math.max(0, Math.min(1, 1 - clamped))
 				: Math.max(0, Math.min(1, clamped));
+
+		if (isMobile) {
+			const side = index === 0 ? -1 : 1;
+			const wingX = computeMobileWingX(stageWidth, cardWidth, 3, 0.9);
+			return {
+				x: (1 - focus) * (side * wingX),
+				y: (1 - focus) * 10 - focus * 8,
+				rot: (1 - focus) * (side * 3),
+				scale: 0.9 + 0.1 * focus,
+				opacity: 0.84 + 0.16 * focus,
+				zIndex: Math.round(65 + focus * 35),
+				depth: focus,
+			};
+		}
+
 		const maxHalfSpread = Math.max(
 			36,
 			(stageWidth - cardWidth * 1.02) / 2 - 20,
@@ -130,12 +174,26 @@ function computeDeckGeometry(
 	const rel = signedCircularOffset(index, angle, count);
 	const absRel = Math.abs(rel);
 
-	// 3-card fan: fills wide desktop space with all three cards fully legible
+	// 3-card fan: full spread on desktop, subtle muted wing peek on mobile
 	if (count === 3) {
 		const theta = (rel * 2 * Math.PI) / 3;
 		const sinT = Math.sin(theta);
 		const cosT = Math.cos(theta);
 		const depth = (cosT + 1) / 2;
+		const normalized = sinT / 0.8660254;
+
+		if (isMobile) {
+			const wingX = computeMobileWingX(stageWidth, cardWidth, 3, 0.9);
+			return {
+				x: normalized * wingX,
+				y: 14 - depth * 22,
+				rot: normalized * 3,
+				scale: 0.86 + 0.14 * depth,
+				opacity: 0.78 + 0.22 * depth,
+				zIndex: Math.round(40 + depth * 60),
+				depth,
+			};
+		}
 
 		const outerHalf = cardWidth * 0.95 * 0.53;
 		const maxWingX = Math.max(40, stageWidth / 2 - outerHalf - 20);
@@ -144,7 +202,6 @@ function computeDeckGeometry(
 			Math.max(cardWidth * 0.95, stageWidth * 0.275),
 		);
 		const wingX = Math.min(maxWingX, idealWingX);
-		const normalized = sinT / 0.8660254;
 
 		return {
 			x: normalized * wingX,
@@ -163,6 +220,19 @@ function computeDeckGeometry(
 		const sinT = Math.sin(theta);
 		const cosT = Math.cos(theta);
 		const depth = (cosT + 1) / 2;
+
+		if (isMobile) {
+			const wingX = computeMobileWingX(stageWidth, cardWidth, 3, 0.9);
+			return {
+				x: sinT * wingX,
+				y: 14 - depth * 22,
+				rot: sinT * 3,
+				scale: 0.8 + 0.2 * depth, // 0.90 on side cards -> >= 6px margin even at 320px
+				opacity: 0.68 + 0.32 * depth,
+				zIndex: Math.round(30 + depth * 70),
+				depth,
+			};
+		}
 
 		const outerHalf = cardWidth * 0.93 * 0.53;
 		const maxWingX = Math.max(40, stageWidth / 2 - outerHalf - 20);
@@ -183,11 +253,37 @@ function computeDeckGeometry(
 		};
 	}
 
-	// 5+ cards: classic poker-hand fan extending outward to ±2 with clean wrap fade
+	// 5+ cards: compact muted stack on mobile, classic poker-hand fan on tablet/desktop
+	const sign = rel < 0 ? -1 : rel > 0 ? 1 : 0;
+
+	if (isMobile) {
+		const wingX = computeMobileWingX(stageWidth, cardWidth, 3, 0.9);
+		if (absRel <= 1) {
+			return {
+				x: sign * (absRel * wingX),
+				y: -8 + absRel * 16,
+				rot: sign * (absRel * 3),
+				scale: 1 - absRel * 0.1,
+				opacity: 1 - absRel * 0.16,
+				zIndex: Math.round(100 - absRel * 25),
+				depth: 1 - absRel * 0.5,
+			};
+		}
+		const t = Math.min(1, absRel - 1);
+		return {
+			x: sign * (wingX + t * 8),
+			y: 8 + t * 12,
+			rot: sign * (3 + t),
+			scale: 0.9 - t * 0.06,
+			opacity: Math.max(0, 0.84 * (1 - t)),
+			zIndex: Math.round(75 - t * 25),
+			depth: Math.max(0, 0.5 * (1 - t)),
+		};
+	}
+
 	const maxHalf = Math.max(48, stageWidth / 2 - cardWidth * 0.84 * 0.55 - 20);
 	const step1 = Math.min(maxHalf * 0.54, cardWidth * 0.8);
 	const step2 = Math.min(maxHalf, cardWidth * 1.48);
-	const sign = rel < 0 ? -1 : rel > 0 ? 1 : 0;
 
 	if (absRel <= 1) {
 		return {
@@ -235,10 +331,35 @@ export default function PortfolioOrbitCarousel({
 	isAllSelected = true,
 	autoPlayIntervalMs = 5500,
 }: PortfolioOrbitCarouselProps) {
-	const count = portfolios.length;
+	// Prioritize default portfolio first, then highest total value, keeping original order on ties
+	const orderedPortfolios = useMemo(() => {
+		return [...portfolios]
+			.map((portfolio, originalIndex) => ({
+				portfolio,
+				originalIndex,
+				totalValue: getPortfolioValue(portfolio),
+				isDefault: Boolean(
+					defaultPortfolioId && portfolio.id === defaultPortfolioId,
+				),
+			}))
+			.sort((a, b) => {
+				if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+				if (b.totalValue !== a.totalValue) return b.totalValue - a.totalValue;
+				return a.originalIndex - b.originalIndex;
+			})
+			.map((entry) => entry.portfolio);
+	}, [portfolios, defaultPortfolioId]);
+
+	const count = orderedPortfolios.length;
+	const orderKey = useMemo(
+		() => orderedPortfolios.map((p) => p.id).join("|"),
+		[orderedPortfolios],
+	);
 
 	const [viewMode, setViewMode] = useState<"deck" | "grid">("deck");
-	const [activeIndex, setActiveIndex] = useState(0);
+	const [activeId, setActiveId] = useState<string | null>(
+		() => orderedPortfolios[0]?.id ?? null,
+	);
 	const [isAutoPlay, setIsAutoPlay] = useState(false);
 	const [isPaused, setIsPaused] = useState(false);
 	const [isDragging, setIsDragging] = useState(false);
@@ -252,6 +373,7 @@ export default function PortfolioOrbitCarousel({
 	const targetAngleRef = useRef(0);
 	const rafRef = useRef<number | null>(null);
 	const suppressClickRef = useRef(false);
+	const prevOrderKeyRef = useRef(orderKey);
 
 	const dragRef = useRef<{
 		pointerId: number | null;
@@ -265,27 +387,18 @@ export default function PortfolioOrbitCarousel({
 		hasMoved: false,
 	});
 
-	const safeActiveIndex = count > 0 ? Math.min(activeIndex, count - 1) : 0;
+	const safeActiveIndex = useMemo(() => {
+		if (count === 0) return 0;
+		const found = activeId
+			? orderedPortfolios.findIndex((p) => p.id === activeId)
+			: -1;
+		return found >= 0 ? found : 0;
+	}, [activeId, count, orderedPortfolios]);
+
 	const cardWidth = useMemo(
 		() => getResponsiveCardWidth(stageWidth),
 		[stageWidth],
 	);
-
-	// Keep refs in sync if portfolios are added or deleted
-	useEffect(() => {
-		if (count <= 0) return;
-		const clamped = Math.min(activeIndex, count - 1);
-		if (clamped !== activeIndex) {
-			setActiveIndex(clamped);
-		}
-		if (count === 2) {
-			targetAngleRef.current = Math.max(0, Math.min(1, targetAngleRef.current));
-			currentAngleRef.current = Math.max(
-				0,
-				Math.min(1, currentAngleRef.current),
-			);
-		}
-	}, [activeIndex, count]);
 
 	// Detect prefers-reduced-motion
 	useEffect(() => {
@@ -335,6 +448,32 @@ export default function PortfolioOrbitCarousel({
 		[cardWidth, count, stageWidth],
 	);
 
+	// Preserve focus on the same portfolio when ordering changes (e.g. starring a new default)
+	useEffect(() => {
+		if (count <= 0) {
+			prevOrderKeyRef.current = "";
+			return;
+		}
+		if (orderKey === prevOrderKeyRef.current) return;
+
+		prevOrderKeyRef.current = orderKey;
+		if (rafRef.current !== null) {
+			window.cancelAnimationFrame(rafRef.current);
+			rafRef.current = null;
+		}
+
+		const matchedIdx = activeId
+			? orderedPortfolios.findIndex((p) => p.id === activeId)
+			: -1;
+		const nextIdx = matchedIdx >= 0 ? matchedIdx : 0;
+
+		currentAngleRef.current = nextIdx;
+		targetAngleRef.current = nextIdx;
+		if (viewMode === "deck" && count > 1) {
+			applyTransforms(nextIdx);
+		}
+	}, [activeId, applyTransforms, count, orderKey, orderedPortfolios, viewMode]);
+
 	// Smoothly animate toward targetAngleRef
 	const scheduleAnimation = useCallback(() => {
 		if (rafRef.current !== null) return;
@@ -383,10 +522,11 @@ export default function PortfolioOrbitCarousel({
 				targetAngleRef.current += delta;
 			}
 
-			setActiveIndex(targetIdx);
+			const targetPortfolio = orderedPortfolios[targetIdx];
+			if (targetPortfolio) setActiveId(targetPortfolio.id);
 			scheduleAnimation();
 		},
-		[count, scheduleAnimation],
+		[count, orderedPortfolios, scheduleAnimation],
 	);
 
 	const step = useCallback(
@@ -488,7 +628,9 @@ export default function PortfolioOrbitCarousel({
 					? Math.max(0, Math.min(1, Math.round(currentAngleRef.current)))
 					: Math.round(currentAngleRef.current);
 			targetAngleRef.current = snapped;
-			setActiveIndex(wrapIndex(snapped, count));
+			const nextIdx = wrapIndex(snapped, count);
+			const nextPortfolio = orderedPortfolios[nextIdx];
+			if (nextPortfolio) setActiveId(nextPortfolio.id);
 			scheduleAnimation();
 		}
 
@@ -508,7 +650,7 @@ export default function PortfolioOrbitCarousel({
 		}
 	};
 
-	const activePortfolio = portfolios[safeActiveIndex];
+	const activePortfolio = orderedPortfolios[safeActiveIndex];
 	const activeTheme = isDemo
 		? "emerald"
 		: activePortfolio?.colorTheme || "blue";
@@ -518,7 +660,7 @@ export default function PortfolioOrbitCarousel({
 
 	// Single portfolio: keep clean full-card layout without deck controls
 	if (count === 1) {
-		const single = portfolios[0];
+		const single = orderedPortfolios[0];
 		return (
 			<div className="col-span-full w-full min-w-0">
 				<div className="max-w-xl">
@@ -547,7 +689,7 @@ export default function PortfolioOrbitCarousel({
 		>
 			{viewMode === "grid" ? (
 				<div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-					{portfolios.map((p) => (
+					{orderedPortfolios.map((p) => (
 						<div key={p.id} className="w-full min-w-0">
 							<PortfolioCard
 								portfolio={p}
@@ -605,7 +747,7 @@ export default function PortfolioOrbitCarousel({
 					</button>
 
 					{/* Fanned card slots */}
-					{portfolios.map((p, index) => {
+					{orderedPortfolios.map((p, index) => {
 						const isActive = index === safeActiveIndex;
 						const isDimmed =
 							!isAllSelected && !headerSelectedIds.includes(p.id);
@@ -685,7 +827,7 @@ export default function PortfolioOrbitCarousel({
 							</button>
 
 							<div className="flex flex-wrap items-center gap-1.5">
-								{portfolios.map((p, index) => {
+								{orderedPortfolios.map((p, index) => {
 									const isActive = index === safeActiveIndex;
 									return (
 										<button

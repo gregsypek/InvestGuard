@@ -48,11 +48,11 @@ interface Props {
 	fromOverview?: boolean;
 }
 
-const PORTFOLIOS_SECTIONS: SectionTab[] = [
-	{ id: "section-portfolios", label: "Portfele", icon: Briefcase },
-	{ id: "section-analysis", label: "Analiza", icon: LineChart },
-	{ id: "section-allocation", label: "Alokacja", icon: PieChart },
-];
+// const PORTFOLIOS_SECTIONS: SectionTab[] = [
+// 	{ id: "section-portfolios", label: "Portfele", icon: Briefcase },
+// 	{ id: "section-analysis", label: "Analiza", icon: LineChart },
+// 	{ id: "section-allocation", label: "Alokacja", icon: PieChart },
+// ];
 
 // Helper placed outside the component to avoid recreating on every render
 const isCashOnlyPortfolio = (portfolio: PortfolioWithAssets): boolean => {
@@ -320,7 +320,7 @@ export default function PortfoliosClientView({
 			</div>
 
 			<div className="flex flex-col">
-				<SectionNavTabs sections={PORTFOLIOS_SECTIONS} />
+				{/* <SectionNavTabs sections={PORTFOLIOS_SECTIONS} /> */}
 
 				{/* SEKCJA 1: Zarządzanie Portfelami */}
 				<div id="section-portfolios" className="scroll-mt-20">

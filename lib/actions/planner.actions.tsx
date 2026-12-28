@@ -1,10 +1,15 @@
 "use server";
 
+import {
+	calculateLiveBondValue,
+	getBondDictionaries,
+} from "../bond-calculations";
 import { revalidatePath, revalidateTag } from "next/cache";
 
 import { BOND_DURATIONS } from "../constants";
 import type { Category } from "@prisma/client";
 import { PlannerSchema } from "@/lib/validations/planner";
+import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { isValidBondAmount } from "../utils";
 import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
@@ -17,9 +22,15 @@ import { z } from "zod";
 export async function createInvestmentPlan(
 	values: z.infer<typeof PlannerSchema>,
 ) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+
 	const validatedFields = PlannerSchema.safeParse(values);
-	if (!validatedFields.success)
-		throw new Error("Nieprawidłowe dane formularza");
+	if (!validatedFields.success) {
+		return { success: false, error: "Nieprawidłowe dane formularza" };
+	}
 
 	const {
 		name,
@@ -34,6 +45,16 @@ export async function createInvestmentPlan(
 	} = validatedFields.data;
 
 	try {
+		// Verify the user owns the target portfolio
+		const ownedPortfolio = await db.portfolio.findFirst({
+			where: { id: portfolioId, userId: session.user.id },
+			select: { id: true },
+		});
+
+		if (!ownedPortfolio) {
+			return { success: false, error: "Brak dostępu do wybranego portfela" };
+		}
+
 		await db.investmentPlan.create({
 			data: {
 				name: name || "",
@@ -55,20 +76,6 @@ export async function createInvestmentPlan(
 	}
 }
 
-// Helper function to estimate simple accrued bond interest since purchase date
-function calculateAccruedValue(
-	principal: number,
-	rate: number,
-	purchaseDate: Date,
-) {
-	const now = new Date();
-	const diffTime = now.getTime() - purchaseDate.getTime();
-	if (diffTime <= 0) return principal;
-
-	const yearsPassed = diffTime / (1000 * 60 * 60 * 24 * 365.25);
-	return principal * (1 + (rate / 100) * yearsPassed);
-}
-
 /**
  * EN: Execute a plan, creating an asset and potentially withdrawing cash
  * UI: Realizacja planu - tworzenie aktywa i opcjonalne pobranie gotówki
@@ -88,6 +95,12 @@ export async function executePlan(
 	exchangeRateParam: number = 1,
 	convictionParam?: number,
 ) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+	const userId = session.user.id;
+
 	try {
 		if (!Number.isFinite(finalValue) || finalValue <= 0) {
 			throw new Error("Kwota zakupu musi być większa od zera.");
@@ -118,14 +131,42 @@ export async function executePlan(
 				? interestRate
 				: 0;
 
+		// Pre-check ownership and fetch bond dictionaries outside the DB transaction
+		const ownedPlanMeta = await db.investmentPlan.findFirst({
+			where: {
+				id: planId,
+				portfolio: { userId },
+			},
+			select: { targetCategory: true },
+		});
+
+		if (!ownedPlanMeta) {
+			return {
+				success: false,
+				error: "Plan nie znaleziony lub brak dostępu.",
+			};
+		}
+
+		const bondDictionaries =
+			ownedPlanMeta.targetCategory === "BONDS"
+				? await getBondDictionaries()
+				: null;
+
 		const txResult = await db.$transaction(
 			async (tx) => {
 				const plan = await tx.investmentPlan.findUnique({
 					where: { id: planId },
-					include: { portfolio: true },
+					include: {
+						portfolio: {
+							select: { id: true, userId: true },
+						},
+					},
 				});
 
 				if (!plan) throw new Error("Plan nie znaleziony");
+				if (plan.portfolio.userId !== userId) {
+					throw new Error("Brak dostępu do tego planu.");
+				}
 
 				const targetCategory = (plan.targetCategory as Category) || "CASH";
 				const isBond = targetCategory === "BONDS";
@@ -192,13 +233,38 @@ export async function executePlan(
 					);
 				}
 
-				// 4. Bond maturity & initial valuation logic
-				const baseTickerForDuration = currentTicker
-					? currentTicker.split("_")[0].replace(/\d+$/, "").toUpperCase()
+				// 4. Bond maturity & compounded initial valuation (shared with portfolio-replay)
+				const bondSeriesCode = isBond
+					? resolvedTicker.split("_")[0].trim().toUpperCase()
 					: "";
-				const initialCurrentValue = isBond
-					? calculateAccruedValue(finalValue, rate, executionDate)
-					: finalValue;
+				const baseTickerForDuration = bondSeriesCode
+					? bondSeriesCode.replace(/\d+$/, "")
+					: "";
+
+				const seriesConfig = bondDictionaries
+					? (bondDictionaries.configMap[bondSeriesCode] ??
+						bondDictionaries.configMap[baseTickerForDuration])
+					: undefined;
+
+				// Store first-year rate (fallback to BondSeriesConfig when form rate is empty)
+				const effectiveInterestRate = isBond
+					? rate > 0
+						? rate
+						: (seriesConfig?.firstYearRate ?? 0)
+					: 0;
+
+				const initialCurrentValue =
+					isBond && bondDictionaries
+						? calculateLiveBondValue(
+								finalValue,
+								effectiveInterestRate,
+								executionDate,
+								bondSeriesCode,
+								bondDictionaries.inflationMap,
+								bondDictionaries.configMap,
+								new Date(),
+							).value
+						: finalValue;
 
 				let maturityDate: Date | null = null;
 				if (isBond && baseTickerForDuration) {
@@ -216,8 +282,23 @@ export async function executePlan(
 				}
 				const transactionType = isCash ? "DEPOSIT" : "BUY";
 
-				// 5. Cash deduction from source portfolio (if booked)
+				// 5. Verify ownership and deduct cash from source portfolio (if booked)
 				if (isBooked && sourcePortfolioId) {
+					const sourcePortfolio = await tx.portfolio.findFirst({
+						where: { id: sourcePortfolioId, userId },
+						select: { id: true },
+					});
+
+					if (!sourcePortfolio) {
+						throw new Error("Brak dostępu do portfela źródłowego.");
+					}
+
+					if (isCash && sourcePortfolioId === plan.portfolioId) {
+						throw new Error(
+							"Portfel źródłowy nie może być taki sam jak docelowy dla wpłaty gotówki.",
+						);
+					}
+
 					const sourceCash = await tx.asset.findFirst({
 						where: { portfolioId: sourcePortfolioId, ticker: "CASH" },
 					});
@@ -279,7 +360,7 @@ export async function executePlan(
 							purchaseDate: executionDate,
 							maturityDate,
 							nominalValue: isBond ? 100 : 0,
-							interestRate: rate,
+							interestRate: effectiveInterestRate,
 							targetPercentage: 0,
 							conviction: resolvedConviction,
 							rationale: plan.rationale,
@@ -393,8 +474,24 @@ export async function executePlan(
 }
 
 export async function deleteInvestmentPlan(id: string) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+
 	try {
-		await db.investmentPlan.delete({ where: { id } });
+		// Atomic ownership-scoped delete prevents cross-user deletion
+		const deleted = await db.investmentPlan.deleteMany({
+			where: {
+				id,
+				portfolio: { userId: session.user.id },
+			},
+		});
+
+		if (deleted.count === 0) {
+			return { success: false, error: "Plan nie istnieje lub brak dostępu" };
+		}
+
 		revalidatePath("/planner");
 		return { success: true };
 	} catch (error) {
@@ -421,14 +518,28 @@ function getNextMonth(dateStr: string): string {
 }
 
 export async function closePlanWithoutExecution(planId: string) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+	const userId = session.user.id;
+
 	try {
 		await db.$transaction(
 			async (tx) => {
 				const plan = await tx.investmentPlan.findUnique({
 					where: { id: planId },
+					include: {
+						portfolio: {
+							select: { userId: true },
+						},
+					},
 				});
 
 				if (!plan) throw new Error("Plan nie znaleziony");
+				if (plan.portfolio.userId !== userId) {
+					throw new Error("Brak dostępu do tego planu.");
+				}
 
 				if (plan.isRecurring) {
 					await tx.investmentPlan.create({

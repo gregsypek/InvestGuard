@@ -16,6 +16,7 @@ import Image from "next/image";
 import JSZip from "jszip";
 import { cn } from "@/lib/utils";
 import { inferTickersCategories } from "@/lib/actions/portfolio.actions";
+import { isDuplicateError } from "@/lib/utils/import-helpers";
 import { syncPortfolioAssets } from "@/lib/actions/asset-actions";
 import { toast } from "sonner";
 import { useChartContext } from "../providers/ChartProvider";
@@ -233,12 +234,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 			} catch (err: unknown) {
 				const errMsg = err instanceof Error ? err.message : String(err);
 
-				if (
-					errMsg.toLowerCase().includes("unique") ||
-					errMsg.toLowerCase().includes("duplicate") ||
-					errMsg.toLowerCase().includes("istnieje") ||
-					errMsg.toLowerCase().includes("dodane")
-				) {
+				if (isDuplicateError(err)) {
 					currentDuplicates++;
 					duplicateItems.push(
 						`[${tx.type}] ${tx.assetName || tx.ticker} (${formatCurrency(convertPLN(tx.amountPLN))} ${currencySymbol})`,

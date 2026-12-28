@@ -15,6 +15,7 @@ import { notFound } from "next/navigation";
 import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 import { saveXtbTransaction } from "./transactions";
 import { syncPortfolioAssets } from "./asset-actions";
+import { syncPortfolioAssetsInternal } from "@/app/lib/portfolio-sync";
 
 function getBaseSeriesPrefix(ticker: string): keyof typeof BOND_TEMPLATES {
 	return ticker
@@ -635,42 +636,94 @@ export async function importBondsAction(
 	portfolioId: string,
 	aggregatedBonds: any[],
 ) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+
 	try {
+		const ownedPortfolio = await db.portfolio.findFirst({
+			where: { id: portfolioId, userId: session.user.id },
+			select: { id: true },
+		});
+		if (!ownedPortfolio) {
+			return { success: false, error: "Brak dostępu do portfela." };
+		}
+
 		const entries = Array.isArray(aggregatedBonds)
 			? aggregatedBonds
 			: Object.values(aggregatedBonds);
 
+		const normalizedEntries: Array<{
+			cleanSeries: string;
+			expiryDate: Date;
+			purchaseDate: Date;
+			uniqueTicker: string;
+			legacyExpiryTicker: string;
+			investedValue: number;
+			quantity: number;
+			currentValue: number;
+			interestRate: number;
+			assetName: string;
+		}> = [];
+
 		for (const bond of entries) {
 			if (!bond?.ticker) continue;
-			const cleanSeries = bond.ticker.trim().toUpperCase();
+			const cleanSeries = String(bond.ticker).trim().toUpperCase();
 			const expiryDate = new Date(bond.expiryDate);
-			const durationMonths = getBondDurationMonths(cleanSeries);
+			if (Number.isNaN(expiryDate.getTime())) continue;
 
-			const purchaseDate = new Date(expiryDate);
+			const durationMonths = getBondDurationMonths(cleanSeries);
+			const purchaseDate = new Date(expiryDate.getTime());
+			const originalDay = purchaseDate.getUTCDate();
+			purchaseDate.setUTCDate(1);
 			purchaseDate.setUTCMonth(purchaseDate.getUTCMonth() - durationMonths);
+			const lastDay = new Date(
+				Date.UTC(
+					purchaseDate.getUTCFullYear(),
+					purchaseDate.getUTCMonth() + 1,
+					0,
+				),
+			).getUTCDate();
+			purchaseDate.setUTCDate(Math.min(originalDay, lastDay));
 			purchaseDate.setUTCHours(0, 0, 0, 0);
 
-			const uniqueTicker = `${cleanSeries}_${expiryDate.toISOString().split("T")[0]}`;
+			const purchaseDateStr = purchaseDate.toISOString().split("T")[0];
+			const expiryDateStr = expiryDate.toISOString().split("T")[0];
 
+			normalizedEntries.push({
+				cleanSeries,
+				expiryDate,
+				purchaseDate,
+				uniqueTicker: `${cleanSeries}_${purchaseDateStr}`,
+				legacyExpiryTicker: `${cleanSeries}_${expiryDateStr}`,
+				investedValue: Number(bond.investedValue) || 0,
+				quantity: Number(bond.quantity) || 0,
+				currentValue: Number(bond.currentValue) || 0,
+				interestRate: Number(bond.interestRate) || 0,
+				assetName: bond.assetName || `Obligacje ${cleanSeries}`,
+			});
+		}
+
+		for (const bond of normalizedEntries) {
 			try {
 				await saveXtbTransaction(
 					{
-						date: purchaseDate,
-						ticker: uniqueTicker,
-						assetName: bond.assetName || `Obligacje ${cleanSeries}`,
-						amountPLN: Number(bond.investedValue) || 0,
-						quantity: Number(bond.quantity) || 0,
+						date: bond.purchaseDate,
+						ticker: bond.uniqueTicker,
+						assetName: bond.assetName,
+						amountPLN: bond.investedValue,
+						quantity: bond.quantity,
 						category: "BONDS",
 						// Must be BUY so portfolio-replay builds historical BondLot from purchaseDate
 						type: "BUY",
-						uniqueKey: `BOND_${uniqueTicker}_${portfolioId}`,
+						uniqueKey: `BOND_${bond.uniqueTicker}_${portfolioId}`,
 						exchangeRate: 1,
 						comment: `Automatyczny import: Nominał ${bond.investedValue}`,
 					},
 					portfolioId,
 				);
 			} catch (err) {
-				// Skip already imported tranche on re-import instead of aborting the batch
 				if (
 					err instanceof Error &&
 					err.message.includes("została już zaimportowana")
@@ -681,29 +734,35 @@ export async function importBondsAction(
 			}
 		}
 
-		await syncPortfolioAssets(portfolioId);
+		await syncPortfolioAssetsInternal(portfolioId);
 
-		for (const bond of entries) {
-			if (!bond?.ticker) continue;
-			const cleanSeries = bond.ticker.trim().toUpperCase();
-			const uniqueTicker = `${cleanSeries}_${new Date(bond.expiryDate).toISOString().split("T")[0]}`;
+		const { inflationMap, configMap } = await getBondDictionaries();
 
+		for (const bond of normalizedEntries) {
+			// Match exact tranche ticker (with fallback only for previously imported expiryDate tickers)
 			const asset = await db.asset.findFirst({
 				where: {
 					portfolioId,
 					OR: [
-						{ ticker: uniqueTicker },
-						{ ticker: { startsWith: cleanSeries } },
+						{ ticker: bond.uniqueTicker },
+						{ ticker: bond.legacyExpiryTicker },
 					],
 				},
 			});
 
 			if (asset) {
-				let rate = Number(bond.interestRate) || 0;
+				const baseSeries = bond.cleanSeries.replace(/\d+$/, "");
+				const seriesConfig =
+					configMap[bond.cleanSeries] ?? configMap[baseSeries];
+
+				let rate = bond.interestRate;
+				if (!rate && seriesConfig?.firstYearRate) {
+					rate = seriesConfig.firstYearRate;
+				}
 				if (
 					!rate &&
-					bond.currentValue &&
-					bond.investedValue &&
+					bond.currentValue > 0 &&
+					bond.investedValue > 0 &&
 					bond.currentValue > bond.investedValue
 				) {
 					const now = new Date();
@@ -729,18 +788,17 @@ export async function importBondsAction(
 					data: {
 						currentValue: bond.currentValue || asset.currentValue,
 						interestRate: rate > 0 ? rate : asset.interestRate,
-						maturityDate: new Date(bond.expiryDate),
+						maturityDate: bond.expiryDate,
 					},
 				});
 			}
 		}
 
-		// Align Asset.currentValue with accrued bond valuation immediately on import
-		const { inflationMap, configMap } = await getBondDictionaries();
-		if (Object.keys(inflationMap).length > 0) {
-			const importedBonds = await db.asset.findMany({
-				where: { portfolioId, category: "BONDS" },
-			});
+		// Align Asset.currentValue for all bond series (including fixed-rate TOS/OTS)
+		const importedBonds = await db.asset.findMany({
+			where: { portfolioId, category: "BONDS" },
+		});
+		if (importedBonds.length > 0) {
 			await Promise.all(
 				importedBonds.map((b) => {
 					const series = b.ticker
@@ -764,7 +822,6 @@ export async function importBondsAction(
 			);
 		}
 
-		// Rebuild full daily TWR & valuation snapshots from historical bond purchase dates
 		await rebuildPortfolioHistory(portfolioId);
 
 		revalidateTag("snapshots", "max");

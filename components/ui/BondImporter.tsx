@@ -7,6 +7,10 @@ import { AlertTriangle, CheckCircle, Trash2 } from "lucide-react";
 import { ParsedBond, parseBondRow } from "@/lib/utils/bond-parser";
 import React, { ChangeEvent, useState } from "react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import {
+	isDuplicateError,
+	subtractBondDuration,
+} from "@/lib/utils/import-helpers";
 
 import { BOND_DURATIONS } from "@/lib/constants";
 import Image from "next/image";
@@ -93,35 +97,39 @@ export const BondImporter = ({ portfolioId }: { portfolioId: string }) => {
 		let count = 0;
 		let duplicateCount = 0;
 
-		// 🚀 PL: Filtrujemy tylko wiersze wybrane przez użytkownika za pomocą checkboxów
 		const dataToSave = preview.filter((_, i) => selectedIndices.includes(i));
+		const importedSpecs: Array<{
+			fullTicker: string;
+			currentValue: number;
+			interestRate: number;
+		}> = [];
 
 		// 1. STAGE ONE: Log pure historical purchase transaction logs
 		for (const bond of dataToSave) {
 			try {
-				const dateStr =
-					bond.expiryDate instanceof Date
-						? bond.expiryDate.toISOString().split("T")[0]
-						: String(bond.expiryDate);
-				const prefix = bond.ticker.substring(0, 3).toUpperCase();
+				const cleanTicker = bond.ticker.trim().toUpperCase();
+				const prefix = cleanTicker.substring(0, 3);
 				const durationYears = BOND_DURATIONS[prefix] || 10;
 
-				const inferredPurchaseDate = new Date(bond.expiryDate);
-				inferredPurchaseDate.setFullYear(
-					inferredPurchaseDate.getFullYear() - durationYears,
+				const expiryDateObj = new Date(bond.expiryDate);
+				const inferredPurchaseDate = subtractBondDuration(
+					expiryDateObj,
+					durationYears,
 				);
 
-				const finalPurchaseDate = bond.purchaseDate || inferredPurchaseDate;
+				const finalPurchaseDate = bond.purchaseDate
+					? new Date(bond.purchaseDate)
+					: inferredPurchaseDate;
 				const purchaseDateStr = finalPurchaseDate.toISOString().split("T")[0];
+				const fullTicker = `${cleanTicker}_${purchaseDateStr}`;
 
-				// 🚀 POPRAWKA: Usunięto kwotę. Klucz znów jest sztywny.
-				const uniqueKey = `BOND_${bond.ticker}_${purchaseDateStr}`;
+				const uniqueKey = `BOND_${fullTicker}`;
 
 				const txPayload = {
 					uniqueKey,
 					type: "BUY" as const,
-					assetName: `Obligacje ${bond.ticker}`,
-					ticker: `${bond.ticker}_${purchaseDateStr}`,
+					assetName: `Obligacje ${cleanTicker}`,
+					ticker: fullTicker,
 					quantity: bond.quantity,
 					date: finalPurchaseDate,
 					amountPLN: bond.investedValue,
@@ -130,34 +138,29 @@ export const BondImporter = ({ portfolioId }: { portfolioId: string }) => {
 					currency: "PLN",
 					exchangeRate: 1,
 					category: "BONDS" as const,
-					comment: `Automatyczny import: Wykup ${bond.expiryDate.toLocaleDateString("pl-PL")}`,
+					comment: `Automatyczny import: Wykup ${expiryDateObj.toLocaleDateString("pl-PL")}`,
 				};
 
-				// 🚀 NOWOŚĆ: Automatyczne zasilenie gotówki (jeśli switch jest włączony)
 				if (autoFundCash) {
 					const fundPayload = {
-						uniqueKey: `BOND_FUND_${bond.ticker}_${dateStr}`, // Unikalny klucz wpłaty
+						uniqueKey: `BOND_FUND_${fullTicker}`,
 						type: "DEPOSIT" as const,
 						assetName: "Wpłata pod obligacje skarbowe",
 						ticker: "CASH",
 						quantity: bond.investedValue,
-						date: bond.purchaseDate || inferredPurchaseDate,
+						date: finalPurchaseDate,
 						amountPLN: bond.investedValue,
 						originalPrice: 1,
 						currency: "PLN",
 						exchangeRate: 1,
 						category: "CASH" as const,
-						comment: `Auto-zasilenie chroniące saldo dla ${bond.ticker}`,
+						comment: `Auto-zasilenie chroniące saldo dla ${cleanTicker}`,
 					};
 
 					try {
-						// Zapisujemy wpłatę przed zakupem obligacji
 						await saveXtbTransaction(fundPayload, portfolioId);
-					} catch (fundErr: any) {
-						// Ignorujemy błąd duplikatu dla wpłaty, jeśli już kiedyś ją dodano
-						if (
-							fundErr?.message?.toLowerCase().includes("istnieje") === false
-						) {
+					} catch (fundErr: unknown) {
+						if (!isDuplicateError(fundErr)) {
 							console.error("Błąd zapisu zasilenia:", fundErr);
 						}
 					}
@@ -165,16 +168,15 @@ export const BondImporter = ({ portfolioId }: { portfolioId: string }) => {
 
 				await saveXtbTransaction(txPayload, portfolioId);
 				count++;
+				importedSpecs.push({
+					fullTicker,
+					currentValue: bond.currentValue,
+					interestRate: bond.interestRate || inferDefaultBondRate(cleanTicker),
+				});
 			} catch (err: unknown) {
 				console.error(err);
-				const errMsg = err instanceof Error ? err.message : String(err);
 
-				if (
-					errMsg.toLowerCase().includes("unique") ||
-					errMsg.toLowerCase().includes("duplicate") ||
-					errMsg.toLowerCase().includes("istnieje") ||
-					errMsg.toLowerCase().includes("dodane")
-				) {
+				if (isDuplicateError(err)) {
 					duplicateCount++;
 				} else {
 					setLoading(false);
@@ -184,38 +186,26 @@ export const BondImporter = ({ portfolioId }: { portfolioId: string }) => {
 			}
 		}
 
-		// 2. STAGE TWO: Recalculate portfolio and push precise current asset metrics
+		// 2. STAGE TWO: Recalculate portfolio and push precise metrics for imported bonds only
 		try {
 			if (count > 0) {
-				// EN: Build base asset entries from transaction logs
 				await syncPortfolioAssets(portfolioId);
 
-				// 🚀 FIX: Przepychamy aktualne wyceny i oprocentowanie bezpośrednio do tabeli aktywów
-				for (const bond of dataToSave) {
-					const dateStr =
-						bond.expiryDate instanceof Date
-							? bond.expiryDate.toISOString().split("T")[0]
-							: String(bond.expiryDate);
-
-					const fullTicker = `${bond.ticker}_${dateStr}`;
-					const finalRate =
-						bond.interestRate || inferDefaultBondRate(bond.ticker);
-
+				for (const spec of importedSpecs) {
 					await updateImportedBondSpecs(
 						portfolioId,
-						fullTicker,
-						bond.currentValue,
-						finalRate,
+						spec.fullTicker,
+						spec.currentValue,
+						spec.interestRate,
 					);
 				}
 
 				toast.success(`Sukces! Zaimportowano ${count} obligacji.`);
 			}
 
-			// 🚀 PL: Zależnie od proporcji duplikatów, ustawiamy właściwy komunikat w boksie
 			if (duplicateCount > 0 && count === 0) {
 				setError(
-					"Wybrane obligacje z tą datą i kwotą są już dodane w tym portfelu.",
+					"Wybrane obligacje z tą datą zakupu są już dodane w tym portfelu.",
 				);
 			} else if (duplicateCount > 0) {
 				setError(

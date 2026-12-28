@@ -1,25 +1,46 @@
 "use server";
 
+import { revalidatePath, revalidateTag } from "next/cache";
+
+import { auth } from "@/auth";
 import { db } from "@/lib/db";
-import { revalidatePath } from "next/cache";
-import { rollbackSnapshotsForDeletedTransaction } from "@/lib/actions/transactions";
-import { syncPortfolioAssets } from "@/lib/actions/asset-actions"; // Ważne: Zaimportuj to!
+import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
+import { syncPortfolioAssetsInternal } from "../lib/portfolio-sync";
+
+// import { syncPortfolioAssetsInternal } from "@/lib/portfolio-sync";
 
 export async function hardDeleteAssetWithHistory(assetId: string) {
-	try {
-		const asset = await db.asset.findUnique({ where: { id: assetId } });
-		if (!asset) return { success: false, error: "Nie znaleziono aktywa" };
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
 
-		await db.transactionHistory.deleteMany({
-			where: {
-				portfolioId: asset.portfolioId,
-				assetName: asset.name,
-				category: asset.category,
-			},
+	try {
+		const asset = await db.asset.findFirst({
+			where: { id: assetId, portfolio: { userId: session.user.id } },
+		});
+		if (!asset) {
+			return {
+				success: false,
+				error: "Nie znaleziono aktywa lub brak dostępu",
+			};
+		}
+
+		await db.$transaction(async (tx) => {
+			await tx.transactionHistory.deleteMany({
+				where: {
+					portfolioId: asset.portfolioId,
+					OR: [
+						...(asset.ticker ? [{ ticker: asset.ticker }] : []),
+						{ assetName: asset.name, category: asset.category },
+					],
+				},
+			});
+			await tx.asset.delete({ where: { id: asset.id } });
 		});
 
-		await db.asset.delete({ where: { id: assetId } });
-
+		await rebuildPortfolioHistory(asset.portfolioId);
+		revalidateTag("snapshots", "max");
 		revalidatePath("/", "layout");
 		return { success: true };
 	} catch {
@@ -27,24 +48,29 @@ export async function hardDeleteAssetWithHistory(assetId: string) {
 	}
 }
 
-/**
- * 🚀 NOWOŚĆ: Pobiera historię transakcji dla konkretnego aktywa
- */
 export async function getAssetTransactions(assetId: string) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji", transactions: [] };
+	}
+
 	try {
-		const asset = await db.asset.findUnique({ where: { id: assetId } });
-		if (!asset)
+		const asset = await db.asset.findFirst({
+			where: { id: assetId, portfolio: { userId: session.user.id } },
+		});
+		if (!asset) {
 			return {
 				success: false,
-				error: "Nie znaleziono aktywa.",
+				error: "Nie znaleziono aktywa lub brak dostępu.",
 				transactions: [],
 			};
+		}
 
 		const transactions = await db.transactionHistory.findMany({
 			where: {
 				portfolioId: asset.portfolioId,
 				OR: [
-					{ ticker: asset.ticker },
+					...(asset.ticker ? [{ ticker: asset.ticker }] : []),
 					{ assetName: asset.name, category: asset.category },
 				],
 			},
@@ -62,40 +88,32 @@ export async function getAssetTransactions(assetId: string) {
 	}
 }
 
-/**
- * 🚀 NOWOŚĆ: Usuwa KONKRETNĄ transakcję po jej ID i dostosowuje zrzuty
- */
-
 export async function revertSpecificTransaction(transactionId: string) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Błąd autoryzacji" };
+	}
+
 	try {
-		const txToRevert = await db.transactionHistory.findUnique({
-			where: { id: transactionId },
+		const txToRevert = await db.transactionHistory.findFirst({
+			where: { id: transactionId, portfolio: { userId: session.user.id } },
 		});
 
 		if (!txToRevert) {
 			return {
 				success: false,
-				error: "Nie znaleziono transakcji do usunięcia.",
+				error: "Nie znaleziono transakcji do usunięcia lub brak dostępu.",
 			};
 		}
 
-		// A. Usuwamy wpis z historii (tylko to!)
 		await db.transactionHistory.delete({
-			where: { id: transactionId },
+			where: { id: txToRevert.id },
 		});
 
-		// B. Wywołujemy przebudowanie całego portfela
-		// To sprawi, że gotówka (CASH) oraz akcje przeliczą się na nowo bez brakującej transakcji!
-		await syncPortfolioAssets(txToRevert.portfolioId);
+		await syncPortfolioAssetsInternal(txToRevert.portfolioId);
+		await rebuildPortfolioHistory(txToRevert.portfolioId);
 
-		// C. Korygujemy historyczne zrzuty portfela
-		await rollbackSnapshotsForDeletedTransaction(
-			txToRevert.portfolioId,
-			txToRevert.executedAt,
-			txToRevert.executedValue,
-			txToRevert.type as any,
-		);
-
+		revalidateTag("snapshots", "max");
 		revalidatePath("/", "layout");
 		return {
 			success: true,

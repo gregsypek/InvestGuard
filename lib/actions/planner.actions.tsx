@@ -226,6 +226,12 @@ export async function executePlan(
 				});
 
 				// 3. Hard block duplicate bond entries
+				if (isBond && existingAsset) {
+					throw new Error(
+						"Ta obligacja z tą datą zakupu jest już w portfelu (np. z importu XTB). Kliknij 'Zamknij bez księgowania'.",
+					);
+				}
+
 				// Enforce 10-asset limit for REGULAR users when adding a new non-bond, non-cash position
 				if (
 					session.user.role === "REGULAR" &&
@@ -387,9 +393,8 @@ export async function executePlan(
 					});
 				}
 
-				// 7. Record TransactionHistory with deterministic externalId
 				const uniqueExternalId = isBond
-					? `BOND_${resolvedTicker}`
+					? `BOND_${resolvedTicker}_BUY`
 					: `PLAN_${resolvedTicker}_${executionDate.getTime()}_${calculatedQuantity}`;
 
 				await tx.transactionHistory.create({

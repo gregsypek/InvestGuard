@@ -4,16 +4,33 @@ import { revalidatePath, revalidateTag } from "next/cache";
 
 import { ParsedXtbTransaction } from "../utils/xtb-parser";
 import { Prisma } from "@prisma/client";
+import { auth } from "@/auth";
 import { db } from "../db";
 import { rebuildPortfolioHistory } from "../portfolio-replay";
-import { syncPortfolioAssets } from "./asset-actions";
+import { syncPortfolioAssetsInternal } from "@/app/lib/portfolio-sync";
+
+async function assertPortfolioOwner(portfolioId: string): Promise<string> {
+	const session = await auth();
+	if (!session?.user?.id) {
+		throw new Error("Błąd autoryzacji");
+	}
+	const owned = await db.portfolio.findFirst({
+		where: { id: portfolioId, userId: session.user.id },
+		select: { id: true },
+	});
+	if (!owned) {
+		throw new Error("Brak dostępu do wybranego portfela.");
+	}
+	return session.user.id;
+}
 
 export async function saveXtbTransaction(
 	data: ParsedXtbTransaction,
 	portfolioId: string,
 ) {
+	await assertPortfolioOwner(portfolioId);
+
 	try {
-		// EN: Create deterministic unique key (Order ID + Type)
 		const finalExternalId = `${data.uniqueKey}_${data.type}`;
 
 		const created = await db.transactionHistory.create({
@@ -51,6 +68,7 @@ export async function saveXtbTransaction(
 
 export async function rebuildPortfolioHistoryAction(portfolioId: string) {
 	try {
+		await assertPortfolioOwner(portfolioId);
 		const result = await rebuildPortfolioHistory(portfolioId);
 		revalidateTag("snapshots", "max");
 		revalidatePath(`/dashboard/${portfolioId}`);
@@ -59,7 +77,10 @@ export async function rebuildPortfolioHistoryAction(portfolioId: string) {
 		console.error("Error rebuilding portfolio history:", error);
 		return {
 			success: false,
-			error: "Nie udało się przeliczyć historii portfela",
+			error:
+				error instanceof Error
+					? error.message
+					: "Nie udało się przeliczyć historii portfela",
 		};
 	}
 }
@@ -72,27 +93,35 @@ export async function addManualDeposit(formData: {
 }) {
 	try {
 		const { portfolioId, amount, date, description } = formData;
+		await assertPortfolioOwner(portfolioId);
 
-		// EN: 1. Create DEPOSIT transaction record
+		if (!Number.isFinite(amount) || amount <= 0) {
+			return {
+				success: false,
+				error: "Kwota wpłaty musi być większa od zera.",
+			};
+		}
+		const txDate = new Date(date);
+		if (Number.isNaN(txDate.getTime())) {
+			return { success: false, error: "Nieprawidłowa data wpłaty." };
+		}
+
 		await db.transactionHistory.create({
 			data: {
 				portfolioId,
-				externalId: `MANUAL_${Date.now()}`,
+				externalId: `MANUAL_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
 				type: "DEPOSIT",
 				ticker: "CASH",
 				assetName: "Wpłata gotówkowa",
 				quantity: 1,
-				executedAt: date,
+				executedAt: txDate,
 				executedValue: Math.abs(amount),
 				category: "CASH",
 				comment: description || "Ręczne zasilenie portfela",
 			},
 		});
 
-		// EN: 2. Recalculate portfolio assets to update CASH balance
-		await syncPortfolioAssets(portfolioId);
-
-		// EN: 3. Rebuild full historical snapshots & TWR index from earliest transaction
+		await syncPortfolioAssetsInternal(portfolioId);
 		await rebuildPortfolioHistory(portfolioId);
 
 		revalidateTag("snapshots", "max");
@@ -101,33 +130,33 @@ export async function addManualDeposit(formData: {
 		return { success: true };
 	} catch (error) {
 		console.error("Błąd podczas dodawania wpłaty:", error);
-		return { success: false, error: "Nie udało się dodać wpłaty" };
+		return {
+			success: false,
+			error:
+				error instanceof Error ? error.message : "Nie udało się dodać wpłaty",
+		};
 	}
 }
 
-/**
- * EN: Triggers full historical rebuild after a retroactive transaction change.
- */
 export async function backfillSnapshotsForRetroactiveTransaction(
 	portfolioId: string,
 	_transactionDate?: Date,
 	_transactionValuePLN?: number,
 	_transactionType?: "BUY" | "SELL" | "DEPOSIT" | "INTEREST" | "UPDATE",
 ) {
+	await assertPortfolioOwner(portfolioId);
 	const result = await rebuildPortfolioHistory(portfolioId);
 	revalidateTag("snapshots", "max");
 	return { success: true, fixedCount: result.count };
 }
 
-/**
- * EN: Triggers full historical rebuild after a retroactive transaction deletion.
- */
 export async function rollbackSnapshotsForDeletedTransaction(
 	portfolioId: string,
 	_transactionDate?: Date,
 	_transactionValuePLN?: number,
 	_transactionType?: "BUY" | "SELL" | "DEPOSIT" | "INTEREST" | "UPDATE",
 ) {
+	await assertPortfolioOwner(portfolioId);
 	const result = await rebuildPortfolioHistory(portfolioId);
 	revalidateTag("snapshots", "max");
 	return { success: true, fixedCount: result.count };

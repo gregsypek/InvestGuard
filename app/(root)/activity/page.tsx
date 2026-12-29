@@ -57,9 +57,10 @@ export default async function ActivityPage({
 	const search = resolvedParams.search || "";
 	const category = resolvedParams.category || "ALL";
 	const sort = resolvedParams.sort || "date_desc";
+	// Prioritize local "portfolio" filter so ActivityHeader/ActivityTable never fight global Header.tsx
 	const portfolioFilter =
-		resolvedParams.portfolioId ||
 		resolvedParams.portfolio ||
+		resolvedParams.portfolioId ||
 		defaultCookiePortfolioId ||
 		"ALL";
 
@@ -112,12 +113,12 @@ export default async function ActivityPage({
 		return <PortfolioEmptyState variant="PORTFOLIOS" />;
 	}
 
-	// Recover cleanly from stale cookie or invalid/unauthorized portfolioId param
+	// Redirect using local "portfolio=ALL" so global Header.tsx does not persist "ALL" into the cookie
 	if (
 		portfolioFilter !== "ALL" &&
 		!rawUserPortfolios.some((p) => p.id === portfolioFilter)
 	) {
-		redirect("/activity?portfolioId=ALL");
+		redirect("/activity?portfolio=ALL");
 	}
 
 	if (!result.success || !result.data) {
@@ -174,10 +175,7 @@ export default async function ActivityPage({
 	// Full transaction list across user's portfolios for accurate chart markers (independent of table pagination)
 	const allChartTransactions = rawUserPortfolios
 		.flatMap((p) => p.transactionHistories)
-		.sort(
-			(a, b) =>
-				new Date(b.executedAt).getTime() - new Date(a.executedAt).getTime(),
-		);
+		.sort((a, b) => b.executedAt.getTime() - a.executedAt.getTime());
 
 	// All non-CASH BUY rows; MonthlyPurchasesSection filters client-side by selectedIds
 	const buyTransactions = allChartTransactions
@@ -233,7 +231,11 @@ export default async function ActivityPage({
 		}
 		if (resolvedParams.sort) params.set("sort", resolvedParams.sort);
 		if (resolvedParams.range) params.set("range", resolvedParams.range);
-		params.set("portfolioId", portfolioFilter);
+		// Preserve global portfolioId untouched while writing the local filter into "portfolio"
+		if (resolvedParams.portfolioId) {
+			params.set("portfolioId", resolvedParams.portfolioId);
+		}
+		params.set("portfolio", portfolioFilter);
 		params.set("page", pageNumber.toString());
 		return `/activity?${params.toString()}`;
 	};
@@ -243,7 +245,7 @@ export default async function ActivityPage({
 			<ActivityHeader
 				totalTransactions={meta.totalCount}
 				hasActiveFilters={hasActiveFilters}
-				defaultPortfolioId={portfolioFilter}
+				defaultPortfolioId={defaultCookiePortfolioId}
 				portfolios={userPortfolios}
 			/>
 

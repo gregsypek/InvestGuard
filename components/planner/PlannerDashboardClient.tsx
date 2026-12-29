@@ -18,7 +18,13 @@ import {
 	TrendingUp,
 	X,
 } from "lucide-react";
-import { SectionNavTabs, SectionTab } from "../shared/SectionNavTabs";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "../ui/select";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import { useEffect, useMemo, useState } from "react";
 
@@ -59,13 +65,6 @@ interface PlannerDashboardClientProps {
 	defaultPortfolioId?: string;
 }
 
-// Section anchors dedicated to the Planner page
-// const PLANNER_SECTIONS: SectionTab[] = [
-// 	{ id: "section-monthly", label: "Miesiąc", icon: Target },
-// 	{ id: "section-pending", label: "Oczekujące", icon: PiggyBank },
-// 	{ id: "section-projection", label: "Projekcja", icon: TrendingUp },
-// ];
-
 // Format local calendar date as YYYY-MM to avoid UTC boundary drift
 function getLocalYearMonth(date: Date): string {
 	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -82,6 +81,26 @@ function formatDepositsLabel(count: number): string {
 	return `${count} wpłat`;
 }
 
+// Guard against stale cookie or URL portfolio IDs
+function resolveValidPortfolioId(
+	portfolioId: string,
+	portfolios: { id: string }[],
+): string {
+	if (portfolioId !== "ALL" && portfolios.some((p) => p.id === portfolioId)) {
+		return portfolioId;
+	}
+	return "ALL";
+}
+
+// Resolve theme key for a portfolio scope ("indigo" matches global consolidated view)
+function getScopeTheme(
+	portfolioId: string,
+	portfolios: { id: string; colorTheme?: string }[],
+): string {
+	if (portfolioId === "ALL") return "indigo";
+	return portfolios.find((p) => p.id === portfolioId)?.colorTheme || "blue";
+}
+
 export function PlannerDashboardClient({
 	portfolios,
 	plans,
@@ -93,10 +112,16 @@ export function PlannerDashboardClient({
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	// Independent section-level portfolio filters
-	const [listPortfolioId, setListPortfolioId] = useState(defaultPortfolioId);
-	const [projPortfolioId, setProjPortfolioId] = useState(defaultPortfolioId);
-	const [monthPortfolioId, setMonthPortfolioId] = useState(defaultPortfolioId);
+	// Independent section-level portfolio filters initialized from the global default
+	const [listPortfolioId, setListPortfolioId] = useState(() =>
+		resolveValidPortfolioId(defaultPortfolioId, portfolios),
+	);
+	const [projPortfolioId, setProjPortfolioId] = useState(() =>
+		resolveValidPortfolioId(defaultPortfolioId, portfolios),
+	);
+	const [monthPortfolioId, setMonthPortfolioId] = useState(() =>
+		resolveValidPortfolioId(defaultPortfolioId, portfolios),
+	);
 	const [monthCategoryId, setMonthCategoryId] = useState("ALL");
 
 	// Selected transaction IDs for quick subtotal calculator
@@ -108,11 +133,12 @@ export function PlannerDashboardClient({
 
 	// Synchronize section filters when the global default portfolio prop changes
 	useEffect(() => {
-		setListPortfolioId(defaultPortfolioId);
-		setProjPortfolioId(defaultPortfolioId);
-		setMonthPortfolioId(defaultPortfolioId);
+		const validId = resolveValidPortfolioId(defaultPortfolioId, portfolios);
+		setListPortfolioId(validId);
+		setProjPortfolioId(validId);
+		setMonthPortfolioId(validId);
 		setSelectedTxs([]);
-	}, [defaultPortfolioId]);
+	}, [defaultPortfolioId, portfolios]);
 
 	// Compute current and next month keys consistently in local time
 	const { currentMonthStr, nextMonthStr } = useMemo(() => {
@@ -126,10 +152,35 @@ export function PlannerDashboardClient({
 
 	const portfolioOptions = useMemo(
 		() => [
-			{ id: "ALL", label: "Wszystkie portfele" },
-			...portfolios.map((p) => ({ id: p.id, label: p.name })),
+			{ id: "ALL", label: "Wszystkie portfele", colorTheme: "indigo" },
+			...portfolios.map((p) => ({
+				id: p.id,
+				label: p.name,
+				colorTheme: p.colorTheme || "blue",
+			})),
 		],
 		[portfolios],
+	);
+
+	// Independent color themes so each section clearly indicates which portfolio data it displays
+	const monthTheme = useMemo(
+		() => getScopeTheme(monthPortfolioId, portfolios),
+		[monthPortfolioId, portfolios],
+	);
+	const listTheme = useMemo(
+		() => getScopeTheme(listPortfolioId, portfolios),
+		[listPortfolioId, portfolios],
+	);
+	const projTheme = useMemo(
+		() => getScopeTheme(projPortfolioId, portfolios),
+		[projPortfolioId, portfolios],
+	);
+
+	const activeMonthLabel = useMemo(
+		() =>
+			portfolioOptions.find((opt) => opt.id === monthPortfolioId)?.label ||
+			"Wszystkie portfele",
+		[portfolioOptions, monthPortfolioId],
 	);
 
 	// Section 2: pending plans filtered by listPortfolioId
@@ -286,34 +337,64 @@ export function PlannerDashboardClient({
 		value: string,
 		onChange: (val: string) => void,
 		ariaLabel: string,
-	) => (
-		<div className="flex items-center gap-2 bg-black/5 dark:bg-white/5 border border-t-border-subtle rounded-lg px-2.5 py-2 focus-within:border-t-border transition-colors w-full sm:w-auto sm:min-w-[180px] min-w-0 shrink-0">
-			<span className="hidden sm:inline-block text-[10px] font-bold text-slate-500 uppercase tracking-widest shrink-0">
-				Zakres:
-			</span>
-			<select
-				aria-label={ariaLabel}
-				value={value}
-				onChange={(e) => {
-					onChange(e.target.value);
-					setSelectedTxs([]);
-				}}
-				className="bg-transparent text-t-text-primary text-[10px] font-bold uppercase tracking-widest outline-none cursor-pointer truncate w-full min-w-0"
+		theme: string,
+	) => {
+		const selectedOption =
+			portfolioOptions.find((opt) => opt.id === value) || portfolioOptions[0];
+
+		return (
+			<div
+				data-theme={theme}
+				className="flex items-center gap-2 h-9 bg-theme-soft/45 border border-theme-border rounded-lg px-2.5 transition-colors w-full sm:w-auto sm:min-w-[210px] min-w-0 shrink-0"
 			>
-				{portfolioOptions.map((opt) => (
-					<option key={opt.id} value={opt.id} className="bg-t-bg-panel">
-						{opt.label}
-					</option>
-				))}
-			</select>
-		</div>
-	);
+				<span
+					className="w-2 h-2 rounded-full bg-theme-primary shrink-0"
+					aria-hidden="true"
+				/>
+				<span className="hidden sm:inline-block text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest shrink-0">
+					Zakres:
+				</span>
+				<Select value={value} onValueChange={onChange}>
+					<SelectTrigger
+						aria-label={ariaLabel}
+						className="h-full flex-1 min-w-0 border-0 bg-transparent px-0 py-0 text-[10px] font-bold uppercase tracking-widest text-theme-primary shadow-none focus:ring-0 focus-visible:ring-0 cursor-pointer"
+					>
+						<SelectValue>{selectedOption?.label}</SelectValue>
+					</SelectTrigger>
+					<SelectContent
+						data-theme={theme}
+						className="rounded-xl border border-theme-border bg-t-bg-panel shadow-xl p-1 z-50"
+					>
+						{portfolioOptions.map((opt) => (
+							<SelectItem
+								key={opt.id}
+								value={opt.id}
+								data-theme={opt.colorTheme}
+								className="text-[11px] font-bold tracking-wide rounded-lg cursor-pointer py-2 focus:bg-theme-soft focus:text-theme-primary"
+							>
+								<div
+									data-theme={opt.colorTheme}
+									className="flex items-center gap-2"
+								>
+									<span
+										className="w-2 h-2 rounded-full bg-theme-primary shrink-0"
+										aria-hidden="true"
+									/>
+									<span className="truncate">{opt.label}</span>
+								</div>
+							</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+			</div>
+		);
+	};
 
 	const renderInlineCategorySelector = (
 		value: string,
 		onChange: (val: string) => void,
 	) => (
-		<div className="flex items-center gap-2 bg-black/5 dark:bg-white/5 border border-t-border-subtle rounded-lg px-2.5 py-2 focus-within:border-t-border transition-colors w-full sm:w-auto sm:min-w-[170px] min-w-0 shrink-0">
+		<div className="flex items-center gap-2 h-9 bg-black/5 dark:bg-white/5 border border-t-border-subtle rounded-lg px-2.5 focus-within:border-t-border transition-colors w-full sm:w-auto sm:min-w-[170px] min-w-0 shrink-0">
 			<span className="hidden sm:inline-block text-[10px] font-bold text-slate-500 uppercase tracking-widest shrink-0">
 				Kategoria:
 			</span>
@@ -342,11 +423,12 @@ export function PlannerDashboardClient({
 
 	return (
 		<>
-			{/* Dynamic sticky section navigation for Planner */}
-			{/* <SectionNavTabs sections={PLANNER_SECTIONS} /> */}
-
 			{/* SECTION 1: Monthly Overview */}
-			<div id="section-monthly" className="scroll-mt-20">
+			<div
+				id="section-monthly"
+				data-theme={monthTheme}
+				className="scroll-mt-20"
+			>
 				<SectionLayout
 					title="Zestawienie Miesiąca"
 					titleIcon={Target}
@@ -356,8 +438,12 @@ export function PlannerDashboardClient({
 						<div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto justify-end">
 							{renderInlinePortfolioSelector(
 								monthPortfolioId,
-								setMonthPortfolioId,
+								(val) => {
+									setMonthPortfolioId(val);
+									setSelectedTxs([]);
+								},
 								"Zakres portfela dla zestawienia miesiąca",
+								monthTheme,
 							)}
 							{renderInlineCategorySelector(
 								monthCategoryId,
@@ -366,7 +452,7 @@ export function PlannerDashboardClient({
 						</div>
 					}
 				>
-					<div className="w-full bg-t-bg-panel border border-t-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
+					<div className="w-full bg-t-bg-panel border border-theme-border/70 rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
 						{/* Progress header */}
 						<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
 							<div className="flex items-center gap-2.5 flex-wrap">
@@ -378,6 +464,13 @@ export function PlannerDashboardClient({
 									className="text-[10px] font-mono font-bold text-t-text-tertiary bg-black/5 dark:bg-white/5 border border-t-border-subtle px-2 py-0.5 rounded-md"
 								>
 									{currentMonthStr}
+								</span>
+								<span className="inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-theme-primary bg-theme-soft/50 border border-theme-border px-2 py-0.5 rounded-md">
+									<span
+										className="w-1.5 h-1.5 rounded-full bg-theme-primary shrink-0"
+										aria-hidden="true"
+									/>
+									{activeMonthLabel}
 								</span>
 								{monthCategoryId !== "ALL" && (
 									<span className="text-[9px] font-bold uppercase tracking-widest text-amber-600 dark:text-amber-400">
@@ -540,7 +633,7 @@ export function PlannerDashboardClient({
 													className={cn(
 														"flex items-center gap-3 px-3 py-2.5 rounded-xl border transition-all cursor-pointer select-none",
 														selectedTxs.includes(tx.id)
-															? "bg-blue-500/5 dark:bg-blue-500/10 border-blue-500/40 shadow-sm"
+															? "bg-theme-soft/50 border-theme-border shadow-sm"
 															: "bg-black/5 dark:bg-white/5 border-t-border-subtle hover:bg-black/10 dark:hover:bg-white/10",
 													)}
 												>
@@ -548,7 +641,7 @@ export function PlannerDashboardClient({
 														type="checkbox"
 														checked={selectedTxs.includes(tx.id)}
 														onChange={() => toggleTx(tx.id)}
-														className="w-4 h-4 rounded border-t-border-subtle text-blue-500 focus:ring-blue-500 cursor-pointer accent-blue-500 shrink-0"
+														className="w-4 h-4 rounded border-t-border-subtle text-theme-primary accent-current focus:ring-0 cursor-pointer shrink-0"
 													/>
 
 													<div className="flex flex-col overflow-hidden flex-1 min-w-0">
@@ -576,7 +669,7 @@ export function PlannerDashboardClient({
 															className={cn(
 																"text-xs font-black",
 																selectedTxs.includes(tx.id)
-																	? "text-blue-600 dark:text-blue-400"
+																	? "text-theme-primary"
 																	: "text-emerald-600 dark:text-emerald-400",
 															)}
 														>
@@ -601,9 +694,9 @@ export function PlannerDashboardClient({
 
 										{selectedTxs.length > 0 && (
 											<div className="flex justify-end animate-in fade-in slide-in-from-top-2 duration-300">
-												<div className="flex items-center gap-3 bg-blue-500/10 border border-blue-500/20 px-4 py-2.5 rounded-xl shadow-sm">
-													<Calculator className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-													<span className="text-xs font-black uppercase tracking-widest text-blue-600 dark:text-blue-400 tabular-nums">
+												<div className="flex items-center gap-3 bg-theme-soft border border-theme-border px-4 py-2.5 rounded-xl shadow-sm">
+													<Calculator className="w-4 h-4 text-theme-primary shrink-0" />
+													<span className="text-xs font-black uppercase tracking-widest text-theme-primary tabular-nums">
 														Zaznaczone ({selectedTxs.length}):{" "}
 														{formatCurrency(convertPLN(selectedSum))}{" "}
 														{currencySymbol}
@@ -612,7 +705,7 @@ export function PlannerDashboardClient({
 														type="button"
 														onClick={() => setSelectedTxs([])}
 														aria-label="Wyczyść zaznaczenie"
-														className="p-1 rounded-md text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 transition-colors cursor-pointer"
+														className="p-1 rounded-md text-theme-primary hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
 													>
 														<X className="w-3.5 h-3.5" />
 													</button>
@@ -728,7 +821,7 @@ export function PlannerDashboardClient({
 			</div>
 
 			{/* SECTION 2: Pending Plans */}
-			<div id="section-pending" className="scroll-mt-20">
+			<div id="section-pending" data-theme={listTheme} className="scroll-mt-20">
 				<SectionLayout
 					title="Oczekujące Realizacje"
 					titleIcon={PiggyBank}
@@ -736,7 +829,7 @@ export function PlannerDashboardClient({
 					description="Na jej podstawie możesz monitorować nadchodzące inwestycje i zarządzać nimi w czasie."
 					action={
 						<div className="flex flex-col-reverse sm:flex-row sm:flex-wrap justify-end items-stretch sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
-							<div className="flex items-center justify-center sm:justify-start gap-2 border border-theme-border bg-theme-soft/50 px-3 py-2 rounded-lg tabular-nums">
+							<div className="flex items-center justify-center sm:justify-start gap-2 border border-theme-border bg-theme-soft/50 px-3 h-9 rounded-lg tabular-nums">
 								<span className="text-[10px] font-black uppercase tracking-widest text-theme-primary">
 									Zostało: {formatCurrency(convertPLN(listTotalValue))}{" "}
 									{currencySymbol}
@@ -746,6 +839,7 @@ export function PlannerDashboardClient({
 								listPortfolioId,
 								setListPortfolioId,
 								"Zakres portfela dla oczekujących realizacji",
+								listTheme,
 							)}
 						</div>
 					}
@@ -760,7 +854,11 @@ export function PlannerDashboardClient({
 			</div>
 
 			{/* SECTION 3: Goal Projection */}
-			<div id="section-projection" className="scroll-mt-20">
+			<div
+				id="section-projection"
+				data-theme={projTheme}
+				className="scroll-mt-20"
+			>
 				<SectionLayout
 					title="Projekcja Celu"
 					titleIcon={TrendingUp}
@@ -770,9 +868,10 @@ export function PlannerDashboardClient({
 						projPortfolioId,
 						setProjPortfolioId,
 						"Zakres portfela dla projekcji celu",
+						projTheme,
 					)}
 				>
-					<div className="w-full bg-t-bg-panel border border-t-border rounded-2xl p-4 md:p-6 shadow-sm">
+					<div className="w-full bg-t-bg-panel border border-theme-border/70 rounded-2xl p-4 md:p-6 shadow-sm">
 						<GoalProjectionChart portfolios={projPortfolios} />
 					</div>
 				</SectionLayout>

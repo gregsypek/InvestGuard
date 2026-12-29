@@ -74,14 +74,12 @@ export default function Header({
 	const isDemoMode = pathname.startsWith("/demo");
 	const router = useRouter();
 
-	// EN: Consume currency state and setter from global ChartContext
+	// Consume currency state and setter from global ChartContext
 	const { currency, setCurrency } = useChartContext();
 
 	const [isMobileOpen, setIsMobileOpen] = useState(false);
 
-	// const urlPortfolioId =
-	// 	searchParams.get("portfolioId") || searchParams.get("portfolio");
-	// 🚀 FIX: Globalny Header reaguje TYLKO na swój własny parametr, ignorując lokalny filtr Activity
+	// Global header listens only to its own "portfolioId" param, ignoring local "portfolio" filter on /activity
 	const urlPortfolioId = searchParams.get("portfolioId");
 	const strategy = searchParams.get("s");
 	const segments = pathname.split("/");
@@ -108,8 +106,13 @@ export default function Header({
 	const idFromPath = getPathId();
 	const currentEnvId = urlPortfolioId || idFromPath;
 	const isCurrentValid = portfolios.some((p) => p.id === currentEnvId);
+	const isCookieValid = portfolios.some((p) => p.id === selectedPortfolioId);
 
-	const rawId = isCurrentValid ? currentEnvId : (selectedPortfolioId ?? "");
+	const rawId = isCurrentValid
+		? currentEnvId
+		: isCookieValid
+			? selectedPortfolioId
+			: "";
 	const displayValue = isDemoMode ? "" : rawId;
 
 	const isGlobalPage =
@@ -121,6 +124,9 @@ export default function Header({
 			return;
 		}
 
+		// Ignore unknown or sentinel IDs (e.g. "ALL") before persisting cookie
+		if (!portfolios.some((p) => p.id === id)) return;
+
 		Cookies.set("selectedPortfolioId", id, { expires: 30, path: "/" });
 		document.body.style.pointerEvents = "auto";
 
@@ -128,7 +134,8 @@ export default function Header({
 			if (pathname.startsWith("/planner")) {
 				router.push(`/planner?portfolioId=${id}`);
 			} else if (pathname.startsWith("/activity")) {
-				router.push(`/activity?portfolioId=${id}`); // 🚀 FIX: Zmienione na portfolioId z portfolio
+				// Intentionally drop local "portfolio" param so /activity switches to the globally selected portfolio
+				router.push(`/activity?portfolioId=${id}`);
 			} else if (pathname.startsWith("/settings")) {
 				router.push(`/settings?portfolioId=${id}`);
 			} else {
@@ -137,13 +144,20 @@ export default function Header({
 		}, 150);
 	};
 
+	// Persist cookie only when URL/path resolves to a real user portfolio
 	useEffect(() => {
 		if (pathname.startsWith("/demo")) return;
-		const currentId = urlPortfolioId || idFromPath;
-		if (currentId && currentId !== Cookies.get("selectedPortfolioId")) {
-			Cookies.set("selectedPortfolioId", currentId, { expires: 30, path: "/" });
+		if (
+			isCurrentValid &&
+			currentEnvId &&
+			currentEnvId !== Cookies.get("selectedPortfolioId")
+		) {
+			Cookies.set("selectedPortfolioId", currentEnvId, {
+				expires: 30,
+				path: "/",
+			});
 		}
-	}, [urlPortfolioId, idFromPath, pathname]);
+	}, [isCurrentValid, currentEnvId, pathname]);
 
 	useEffect(() => {
 		const activePortfolio = portfolios.find((p) => p.id === displayValue);

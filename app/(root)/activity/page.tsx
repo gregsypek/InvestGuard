@@ -360,7 +360,7 @@ export default async function ActivityPage({
 					<ActivityTable
 						transactions={transactions}
 						portfolios={userPortfolios}
-						defaultPortfolioId={portfolioFilter}
+						defaultPortfolioId={defaultCookiePortfolioId}
 					/>
 				</SectionLayout>
 			</div>

@@ -56,8 +56,8 @@ const ActivityTable = ({
 	const searchParams = useSearchParams();
 
 	const filterPortfolio =
-		searchParams.get("portfolioId") ||
 		searchParams.get("portfolio") ||
+		searchParams.get("portfolioId") ||
 		defaultPortfolioId ||
 		"ALL";
 	const sortValue = searchParams.get("sort") || "date_desc";
@@ -74,10 +74,9 @@ const ActivityTable = ({
 		(key: string, value: string) => {
 			const params = new URLSearchParams(searchParams.toString());
 
-			if (key === "portfolioId") {
-				// Always write portfolioId explicitly (including "ALL") and drop legacy "portfolio"
-				params.delete("portfolio");
-				params.set("portfolioId", value || "ALL");
+			if (key === "portfolio") {
+				// Always write local "portfolio" explicitly (including "ALL") so global Header.tsx stays untouched
+				params.set("portfolio", value || "ALL");
 				setSelectedIds([value || "ALL"]);
 			} else if (value && value !== "ALL") {
 				params.set(key, value);
@@ -405,7 +404,7 @@ const ActivityTable = ({
 						</span>
 						<select
 							value={filterPortfolio}
-							onChange={(e) => updateUrl("portfolioId", e.target.value)}
+							onChange={(e) => updateUrl("portfolio", e.target.value)}
 							className="w-full h-full bg-transparent text-t-text-secondary text-[10px] font-bold uppercase tracking-widest outline-none cursor-pointer truncate"
 						>
 							<option value="ALL" className="bg-t-bg-panel">

@@ -1,6 +1,7 @@
 import { Activity, Banknote, ChartArea, ListOrdered } from "lucide-react";
 import { SectionNavTabs, SectionTab } from "@/components/shared/SectionNavTabs";
 
+import AccordionInfo from "@/components/shared/AccordionInfo";
 import { AlphaHeader } from "@/components/AlphaHeader";
 import AlphaLedgerTable from "@/components/AlphaLedgerTable";
 import { AlphaPnLClient } from "@/components/alpha/AlphaPnLClient";
@@ -10,12 +11,10 @@ import { SectionLayout } from "@/components/shared/SectionLayout";
 import { db } from "@/lib/db";
 import { getActivePortfolioId } from "@/lib/session";
 import { getCachedSession } from "@/app/lib/data/session-cache";
-// import { getCachedSession } from "@/lib/data/session-cache";
 import { getGuardedPortfolio } from "@/components/shared/portfolio-guard";
 import { redirect } from "next/navigation";
 import { unstable_cache } from "next/cache";
 
-// Sections mapped to the Alpha view blocks
 const ALPHA_SECTIONS: SectionTab[] = [
 	{ id: "section-alpha-analytics", label: "Analityka", iconName: "ChartArea" },
 	{ id: "section-alpha-daily-pnl", label: "Wynik", iconName: "Banknote" },
@@ -27,7 +26,6 @@ const ALPHA_SECTIONS: SectionTab[] = [
 	{ id: "section-alpha-ledger", label: "Pozycje", iconName: "ListOrdered" },
 ];
 
-// Cached snapshot query selecting only required numeric fields to minimize database egress
 const getCachedAlphaSnapshots = unstable_cache(
 	async (portfolioId: string) => {
 		const rawSnapshots = await db.portfolioSnapshot.findMany({
@@ -54,14 +52,14 @@ const getCachedAlphaSnapshots = unstable_cache(
 
 			return {
 				date: snap.date.toISOString(),
-				globalChangePLN: index === 0 ? 0 : exactChangePLN, // Volatility curve derived from the entire portfolio
+				globalChangePLN: index === 0 ? 0 : exactChangePLN,
 				globalTotalValue: currentTotal,
 			};
 		});
 	},
 	["alpha-portfolio-snapshots"],
 	{
-		revalidate: 300, // Cache for 5 minutes
+		revalidate: 300,
 		tags: ["snapshots"],
 	},
 );
@@ -71,7 +69,6 @@ export default async function AlphaSelectionPage({
 }: {
 	searchParams: Promise<{ portfolioId?: string }>;
 }) {
-	// Resolve deduplicated session and active portfolioId (from URL or cookie) in parallel
 	const [session, preResolvedPortfolioId] = await Promise.all([
 		getCachedSession(),
 		getActivePortfolioId(searchParams),
@@ -79,7 +76,6 @@ export default async function AlphaSelectionPage({
 
 	if (!session?.user?.id) redirect("/sign-in");
 
-	// Fetch guarded portfolio concurrently with cached snapshots when portfolioId is already known
 	const [guardedResult, preFetchedSnapshots] = await Promise.all([
 		getGuardedPortfolio({
 			searchParams,
@@ -97,11 +93,9 @@ export default async function AlphaSelectionPage({
 		return errorComponent;
 	}
 
-	// Fallback if portfolioId was auto-selected inside getGuardedPortfolio (single-portfolio user without cookie)
 	const absoluteChartData =
 		preFetchedSnapshots ?? (await getCachedAlphaSnapshots(portfolioId));
 
-	// Prepare numeric fields for client components
 	const formattedAssets = portfolio.assets.map((asset) => ({
 		...asset,
 		investedCapital: Number(asset.investedCapital),
@@ -116,10 +110,11 @@ export default async function AlphaSelectionPage({
 		ticker: tx.ticker || null,
 	}));
 
-	const globalTotalValue =
-		formattedAssets.reduce((sum, a) => sum + a.currentValue, 0) || 1;
+	const globalTotalValue = formattedAssets.reduce(
+		(sum, a) => sum + a.currentValue,
+		0,
+	);
 
-	// Extract only categories relevant to the Alpha section
 	const alphaCategories = ["BOOSTER", "CRYPTO"];
 	const alphaAssets = formattedAssets.filter((a) =>
 		alphaCategories.includes(a.category),
@@ -127,7 +122,11 @@ export default async function AlphaSelectionPage({
 
 	return (
 		<div>
-			<AlphaHeader assets={alphaAssets} globalTotalValue={globalTotalValue} />
+			<AlphaHeader
+				assets={alphaAssets}
+				globalTotalValue={globalTotalValue}
+				portfolioId={portfolioId}
+			/>
 
 			<SectionNavTabs sections={ALPHA_SECTIONS} />
 
@@ -139,11 +138,20 @@ export default async function AlphaSelectionPage({
 					subtitle="Wydajność strategii"
 					description="Wizualizacja trendu wartości oraz historia wpłat dla kapitału podwyższonego ryzyka (Booster i Krypto)."
 				>
-					<div className="w-full bg-t-bg-panel border border-t-border rounded-2xl p-4 sm:p-6 lg:p-8 shadow-sm">
+					<div className="flex flex-col gap-4">
 						<InteractiveChartSection
 							transactions={alphaTransactions}
 							assets={alphaAssets}
 						/>
+						<AccordionInfo title="Jak czytać wykresy Alpha?">
+							<p>
+								Lewy wykres zestawia szacowany wzrost kapitału z łączną kwotą
+								wpłat dla wybranych klas Alpha (<strong>Booster</strong> i{" "}
+								<strong>Krypto</strong>), a prawy podsumowuje miesięczne
+								przepływy pieniężne. Przy krótkiej historii transakcji linia
+								trendu zacznie się budować po kolejnych dniach notowań.
+							</p>
+						</AccordionInfo>
 					</div>
 				</SectionLayout>
 			</div>
@@ -154,13 +162,31 @@ export default async function AlphaSelectionPage({
 					title="Nominalny Wynik Dzienny"
 					titleIcon={Banknote}
 					subtitle="Faktyczna kwota wypracowana na rynku"
-					description="Wykres przedstawia dokładną kwotę w PLN, o jaką zmieniła się wartość Twoich aktywów danego dnia. Obliczenia ignorują wpłaty i wypłaty z tego dnia."
+					description="Wykres przedstawia szacowaną zmianę wartości aktywów Alpha w wybranym zakresie czasu, z wyłączeniem wpłat i wypłat z tego dnia."
 				>
-					<AlphaPnLClient
-						snapshotsData={absoluteChartData}
-						transactions={alphaTransactions}
-						assets={alphaAssets}
-					/>
+					<div className="flex flex-col gap-4">
+						<AlphaPnLClient
+							snapshotsData={absoluteChartData}
+							transactions={alphaTransactions}
+							assets={alphaAssets}
+						/>
+						<AccordionInfo title="Jak obliczany jest wynik dzienny Alpha?">
+							<div className="space-y-1.5">
+								<p>
+									Wartość wyliczana jest hybrydowo na podstawie dziennych
+									zrzutów całego portfela przeskalowanych o udział segmentu
+									Alpha.
+								</p>
+								<p>
+									Dni z przepływem gotówki przekraczającym{" "}
+									<strong>10 PLN</strong> są neutralizowane (wynik 0), aby
+									wpłaty i wypłaty nie generowały sztucznych skoków, a różnica
+									względem bieżącego wyniku jest rozkładana równomiernie na
+									aktywne dni.
+								</p>
+							</div>
+						</AccordionInfo>
+					</div>
 				</SectionLayout>
 			</div>
 
@@ -184,9 +210,7 @@ export default async function AlphaSelectionPage({
 					subtitle="Twoje aktywa Booster i Krypto"
 					description="Lista wszystkich aktywów o podwyższonym ryzyku wraz z kluczowymi informacjami, zyskami i możliwością szybkiej edycji pozycji."
 				>
-					<div className="w-full overflow-x-auto no-scrollbar rounded-2xl border border-t-border bg-t-bg-panel shadow-sm p-1 md:p-0">
-						<AlphaLedgerTable activeBoosterAssets={alphaAssets} />
-					</div>
+					<AlphaLedgerTable activeBoosterAssets={alphaAssets} />
 				</SectionLayout>
 			</div>
 		</div>

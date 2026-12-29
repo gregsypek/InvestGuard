@@ -26,6 +26,11 @@ interface AlphaHeaderProps {
 	portfolioId?: string;
 }
 
+function formatPct(value: number, digits = 1): string {
+	const safe = Math.abs(value) < Math.pow(10, -digits) / 2 ? 0 : value;
+	return safe.toFixed(digits).replace(".", ",");
+}
+
 export function AlphaHeader({
 	assets = [],
 	globalTotalValue = 0,
@@ -41,22 +46,29 @@ export function AlphaHeader({
 	const isCrypto = (a: any) => a.category === "CRYPTO";
 	const isBooster = (a: any) => a.category === "BOOSTER";
 
-	const hasCrypto = assets.some(isCrypto);
-	const hasStocks = assets.some(isBooster);
+	const allActiveAssets = useMemo(
+		() => assets.filter((a) => a.quantity > 0),
+		[assets],
+	);
+
+	const hasCrypto = allActiveAssets.some(isCrypto);
+	const hasStocks = allActiveAssets.some(isBooster);
 	const showPills = hasCrypto && hasStocks;
+	const effectiveFilterMode = showPills ? filterMode : "ALL";
 
-	const filteredAssets = useMemo(() => {
-		if (filterMode === "ALL") return assets;
-		if (filterMode === "CRYPTO") return assets.filter(isCrypto);
-		if (filterMode === "STOCKS") return assets.filter(isBooster);
-		return assets;
-	}, [assets, filterMode]);
+	const activeAssets = useMemo(() => {
+		if (effectiveFilterMode === "CRYPTO")
+			return allActiveAssets.filter(isCrypto);
+		if (effectiveFilterMode === "STOCKS")
+			return allActiveAssets.filter(isBooster);
+		return allActiveAssets;
+	}, [allActiveAssets, effectiveFilterMode]);
 
-	const alphaTotalValue = filteredAssets.reduce(
+	const alphaTotalValue = activeAssets.reduce(
 		(sum, a) => sum + a.currentValue,
 		0,
 	);
-	const alphaTotalInvested = filteredAssets.reduce(
+	const alphaTotalInvested = activeAssets.reduce(
 		(sum, a) => sum + a.investedCapital,
 		0,
 	);
@@ -67,7 +79,6 @@ export function AlphaHeader({
 			? ((alphaTotalValue - alphaTotalInvested) / alphaTotalInvested) * 100
 			: 0;
 
-	const activeAssets = filteredAssets.filter((a) => a.quantity > 0);
 	const winRate =
 		activeAssets.length > 0
 			? (activeAssets.filter((a) => a.currentValue > a.investedCapital).length /
@@ -75,23 +86,36 @@ export function AlphaHeader({
 				100
 			: 0;
 
-	const topPerformer = [...activeAssets].sort((a, b) => {
-		const roiA =
-			a.investedCapital > 0
-				? (a.currentValue - a.investedCapital) / a.investedCapital
-				: 0;
-		const roiB =
-			b.investedCapital > 0
-				? (b.currentValue - b.investedCapital) / b.investedCapital
-				: 0;
-		return roiB - roiA;
-	})[0];
+	const topPerformer = useMemo(() => {
+		if (activeAssets.length === 0) return undefined;
+		return [...activeAssets].sort((a, b) => {
+			const roiA =
+				a.investedCapital > 0
+					? (a.currentValue - a.investedCapital) / a.investedCapital
+					: 0;
+			const roiB =
+				b.investedCapital > 0
+					? (b.currentValue - b.investedCapital) / b.investedCapital
+					: 0;
+			return roiB - roiA;
+		})[0];
+	}, [activeAssets]);
+
 	const topPerformerRoi =
 		topPerformer && topPerformer.investedCapital > 0
 			? ((topPerformer.currentValue - topPerformer.investedCapital) /
 					topPerformer.investedCapital) *
 				100
 			: 0;
+
+	const shareColor =
+		realAlphaShare === 0
+			? "text-slate-400"
+			: realAlphaShare <= 15
+				? "text-emerald-400"
+				: realAlphaShare <= 25
+					? "text-amber-400"
+					: "text-rose-400";
 
 	const activePortfolioId = selectedIds?.find((id) => id !== "ALL");
 	const targetPortfolioId =
@@ -119,15 +143,15 @@ export function AlphaHeader({
 									wskaźników:
 								</span>
 
-								<div className="fheader-filter-pills">
+								<div className="header-filter-pills">
 									<FilterBadge
 										id="ALL"
 										label="Cały Booster"
-										isSelected={filterMode === "ALL"}
+										isSelected={effectiveFilterMode === "ALL"}
 										onToggle={() => setFilterMode("ALL")}
 										className={cn(
 											"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
-											filterMode === "ALL"
+											effectiveFilterMode === "ALL"
 												? "bg-theme-primary text-white border-transparent shadow-sm"
 												: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
 										)}
@@ -135,11 +159,11 @@ export function AlphaHeader({
 									<FilterBadge
 										id="STOCKS"
 										label="Tylko Akcje"
-										isSelected={filterMode === "STOCKS"}
+										isSelected={effectiveFilterMode === "STOCKS"}
 										onToggle={() => setFilterMode("STOCKS")}
 										className={cn(
 											"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
-											filterMode === "STOCKS"
+											effectiveFilterMode === "STOCKS"
 												? "bg-theme-primary text-white border-transparent shadow-sm"
 												: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
 										)}
@@ -147,11 +171,11 @@ export function AlphaHeader({
 									<FilterBadge
 										id="CRYPTO"
 										label="Kryptowaluty"
-										isSelected={filterMode === "CRYPTO"}
+										isSelected={effectiveFilterMode === "CRYPTO"}
 										onToggle={() => setFilterMode("CRYPTO")}
 										className={cn(
 											"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
-											filterMode === "CRYPTO"
+											effectiveFilterMode === "CRYPTO"
 												? "bg-theme-primary text-white border-transparent shadow-sm"
 												: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
 										)}
@@ -181,9 +205,9 @@ export function AlphaHeader({
 					<Rocket className="w-3.5 h-3.5" />
 					<span>
 						Wycena (
-						{filterMode === "ALL"
+						{effectiveFilterMode === "ALL"
 							? "Całość"
-							: filterMode === "STOCKS"
+							: effectiveFilterMode === "STOCKS"
 								? "Akcje"
 								: "Krypto"}
 						)
@@ -199,11 +223,11 @@ export function AlphaHeader({
 						icon={Briefcase}
 						className="text-white"
 					>
-						<div className="flex items-baseline gap-1.5 font-mono">
+						<div className="flex items-baseline gap-1.5 font-mono tabular-nums">
 							<span className="text-xl sm:text-2xl font-bold tracking-tight text-slate-200">
 								{formatCurrency(convertPLN(globalTotalValue), 0)}
 							</span>
-							<span className="text-sm font-bold text-slate-500 uppercase tracking-widest">
+							<span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest">
 								{currencySymbol}
 							</span>
 						</div>
@@ -214,14 +238,14 @@ export function AlphaHeader({
 						icon={PieChart}
 						className="text-white"
 					>
-						<div className="flex items-baseline gap-1.5 font-mono">
+						<div className="flex items-baseline gap-1 font-mono tabular-nums">
 							<span
 								className={cn(
 									"text-xl sm:text-2xl font-bold tracking-tight",
-									realAlphaShare > 10 ? "text-amber-400" : "text-rose-400",
+									shareColor,
 								)}
 							>
-								{realAlphaShare.toFixed(2)}
+								{formatPct(realAlphaShare, 2)}
 							</span>
 							<span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-widest">
 								%
@@ -234,15 +258,19 @@ export function AlphaHeader({
 						icon={TrendingUp}
 						className="text-white"
 					>
-						<div className="flex items-baseline gap-1.5 font-mono">
+						<div className="flex items-baseline gap-1 font-mono tabular-nums">
 							<span
 								className={cn(
 									"text-xl sm:text-2xl font-bold tracking-tight",
-									alphaRoi >= 0 ? "text-emerald-400" : "text-rose-500",
+									alphaRoi > 0
+										? "text-emerald-400"
+										: alphaRoi < 0
+											? "text-rose-400"
+											: "text-slate-300",
 								)}
 							>
-								{alphaRoi >= 0 ? "+" : ""}
-								{alphaRoi.toFixed(2)}
+								{alphaRoi > 0 ? "+" : ""}
+								{formatPct(alphaRoi, 2)}
 							</span>
 							<span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-widest">
 								%
@@ -251,14 +279,18 @@ export function AlphaHeader({
 					</ValueCard>
 
 					<ValueCard label="Win Rate" icon={Target} className="text-white">
-						<div className="flex items-baseline gap-1.5 font-mono">
+						<div className="flex items-baseline gap-1 font-mono tabular-nums">
 							<span
 								className={cn(
 									"text-xl sm:text-2xl font-bold tracking-tight",
-									winRate >= 50 ? "text-blue-400" : "text-amber-400",
+									activeAssets.length === 0
+										? "text-slate-400"
+										: winRate >= 50
+											? "text-emerald-400"
+											: "text-amber-400",
 								)}
 							>
-								{winRate.toFixed(1)}
+								{formatPct(winRate, 1)}
 							</span>
 							<span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-widest">
 								%
@@ -267,19 +299,29 @@ export function AlphaHeader({
 					</ValueCard>
 
 					<ValueCard label="Top Performer" icon={Trophy} className="text-white">
-						<div className="flex flex-col items-start justify-center h-full">
-							<span className="text-[11px] sm:text-sm font-bold tracking-tight text-white uppercase truncate max-w-[100px] sm:max-w-[120px]">
+						<div className="flex flex-col items-start justify-center h-full min-w-0">
+							<span className="text-[11px] sm:text-sm font-bold tracking-tight text-white uppercase truncate max-w-[110px] sm:max-w-[130px]">
 								{topPerformer?.name || "Brak"}
 							</span>
-							<span
-								className={cn(
-									"text-[9px] sm:text-[10px] font-mono font-bold",
-									topPerformerRoi >= 0 ? "text-emerald-400" : "text-rose-400",
-								)}
-							>
-								{topPerformerRoi >= 0 ? "+" : ""}
-								{topPerformerRoi.toFixed(1)}%
-							</span>
+							{topPerformer ? (
+								<span
+									className={cn(
+										"text-[9px] sm:text-[10px] font-mono font-bold tabular-nums",
+										topPerformerRoi > 0
+											? "text-emerald-400"
+											: topPerformerRoi < 0
+												? "text-rose-400"
+												: "text-slate-400",
+									)}
+								>
+									{topPerformerRoi > 0 ? "+" : ""}
+									{formatPct(topPerformerRoi, 1)}%
+								</span>
+							) : (
+								<span className="text-[9px] sm:text-[10px] font-mono font-bold text-slate-500">
+									—
+								</span>
+							)}
 						</div>
 					</ValueCard>
 				</>

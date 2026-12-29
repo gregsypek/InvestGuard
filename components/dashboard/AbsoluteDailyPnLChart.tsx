@@ -41,6 +41,7 @@ interface AbsoluteDailyPnLChartProps {
 	onPortfolioToggle?: (id: string) => void;
 	activeRange?: string;
 	onRangeChange?: (range: string) => void;
+	timeRanges?: string[];
 	dataMode?: "REAL" | "SIMULATED";
 	isRangeDisabled?: (range: string) => boolean;
 	// Disable header TWR pill when a parent KPI strip already shows the same values
@@ -58,7 +59,6 @@ interface CashFlowDotProps {
 
 const TIME_RANGES = ["1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"];
 
-// Format Y-axis values compactly to keep dual-axis margins clean
 function formatCompactAxisTick(converted: number): string {
 	const abs = Math.abs(converted);
 	if (abs < 0.5) return "0";
@@ -67,7 +67,7 @@ function formatCompactAxisTick(converted: number): string {
 		return `${sign}${(abs / 1000).toFixed(0)}k`;
 	}
 	if (abs >= 1_000) {
-		return `${sign}${(abs / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+		return `${sign}${(abs / 1000).toFixed(1).replace(/\.0$/, "").replace(".", ",")}k`;
 	}
 	return `${sign}${Math.round(abs)}`;
 }
@@ -82,7 +82,7 @@ function formatSignedCurrency(amount: number, decimals = 2): string {
 function formatSignedPercent(value: number): string {
 	const normalized = Math.abs(value) < 0.005 ? 0 : value;
 	const sign = normalized > 0 ? "+" : normalized < 0 ? "\u2212" : "";
-	return `${sign}${Math.abs(normalized).toFixed(2)}%`;
+	return `${sign}${Math.abs(normalized).toFixed(2).replace(".", ",")}%`;
 }
 
 export function AbsoluteDailyPnLChart({
@@ -92,6 +92,7 @@ export function AbsoluteDailyPnLChart({
 	onPortfolioToggle,
 	activeRange,
 	onRangeChange,
+	timeRanges,
 	dataMode,
 	isRangeDisabled,
 	showSummaryBadge = true,
@@ -109,24 +110,83 @@ export function AbsoluteDailyPnLChart({
 		return () => window.removeEventListener("resize", handleResize);
 	}, []);
 
+	const footerRanges = onRangeChange
+		? (timeRanges ?? TIME_RANGES).map((range) => {
+				const disabled =
+					dataMode !== "SIMULATED" && isRangeDisabled
+						? isRangeDisabled(range)
+						: false;
+				return (
+					<div
+						key={range}
+						className={cn(
+							!activeRange && "opacity-40 grayscale pointer-events-none",
+							disabled &&
+								"opacity-30 grayscale cursor-not-allowed pointer-events-none",
+						)}
+					>
+						<FilterBadge
+							id={range}
+							label={range}
+							isSelected={activeRange === range && !disabled}
+							onToggle={disabled ? () => {} : (id) => onRangeChange(id)}
+						/>
+					</div>
+				);
+			})
+		: null;
+
 	if (!data || data.length === 0) {
 		return (
-			<div className="flex items-center justify-center h-full min-h-75 opacity-60">
-				<p className="text-xs font-bold uppercase tracking-widest text-t-text-tertiary">
-					Brak danych do wyliczenia dziennego wyniku
-				</p>
-			</div>
+			<ChartCardLayout
+				title="Nominalny Wynik Dzienny"
+				subtitle={`${activeRange ? `Zakres: ${activeRange} • ` : ""}Oś Y przedstawia wynik w ${currencySymbol}`}
+				icon={TrendingUp}
+				footer={footerRanges}
+				watermarkVariant="none"
+			>
+				<div className="flex items-center justify-center flex-1 h-full min-h-[240px] opacity-60 px-4 text-center">
+					<p className="text-xs font-bold uppercase tracking-widest text-t-text-tertiary">
+						Brak danych do wyliczenia dziennego wyniku
+					</p>
+				</div>
+			</ChartCardLayout>
 		);
 	}
 
-	const maxPnL = Math.max(...data.map((d) => Math.abs(d.exactChangePLN)), 50);
-	const pnlDomain = maxPnL * 1.1;
-
-	const maxCashFlow = Math.max(
+	const maxAbsPnL = Math.max(
+		...data.map((d) => Math.abs(d.exactChangePLN)),
+		50,
+	);
+	const maxAbsCashFlow = Math.max(
 		...data.map((d) => Math.abs(d.netCashFlow)),
 		1000,
 	);
-	const cashDomain = maxCashFlow * 1.1;
+	const hasNegativeValues = data.some(
+		(d) => d.exactChangePLN < 0 || d.netCashFlow < 0,
+	);
+	// Keep y=0 aligned at the exact same vertical fraction on both axes
+	const lowerRatio = hasNegativeValues ? 1.2 : 0.2;
+	const upperRatio = 1.2;
+	const pnlDomain: [number, number] = [
+		-maxAbsPnL * lowerRatio,
+		maxAbsPnL * upperRatio,
+	];
+	const cashDomain: [number, number] = [
+		-maxAbsCashFlow * lowerRatio,
+		maxAbsCashFlow * upperRatio,
+	];
+
+	const spanDays =
+		data.length >= 2
+			? Math.abs(
+					new Date(data[data.length - 1].date).getTime() -
+						new Date(data[0].date).getTime(),
+				) / 86_400_000
+			: 0;
+	const isShortRange = activeRange
+		? ["1W", "1M", "3M", "YTD"].includes(activeRange)
+		: spanDays <= 120;
 
 	let trendBadge = undefined;
 	if (showSummaryBadge) {
@@ -151,7 +211,7 @@ export function AbsoluteDailyPnLChart({
 			<div className="flex flex-wrap justify-center md:justify-start items-center gap-2 md:gap-3">
 				<div
 					className={cn(
-						"flex items-center gap-1.5 rounded-full border px-1.5 sm:px-2.5 sm:py-1",
+						"flex items-center gap-1.5 rounded-full border px-2 py-0.5 sm:px-2.5 sm:py-1",
 						isTwrPositive
 							? "bg-emerald-500/10 border-emerald-500/20"
 							: "bg-rose-500/10 border-rose-500/20",
@@ -188,7 +248,7 @@ export function AbsoluteDailyPnLChart({
 						</span>
 					</div>
 
-					<div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-56 p-3 bg-t-bg-panel border border-t-border rounded-xl shadow-xl opacity-0 invisible scale-95 group-hover/tooltip:opacity-100 group-hover/tooltip:visible group-hover/tooltip:scale-100 transition-all duration-200 pointer-events-none z-1000">
+					<div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-56 p-3 bg-t-bg-panel border border-t-border rounded-xl shadow-xl opacity-0 invisible scale-95 group-hover/tooltip:opacity-100 group-hover/tooltip:visible group-hover/tooltip:scale-100 transition-all duration-200 pointer-events-none z-50">
 						<p className="text-[10px] text-t-text-secondary leading-relaxed normal-case">
 							<strong className="text-t-text-primary block mb-1">
 								Stopa TWR (Time-Weighted Return)
@@ -202,7 +262,6 @@ export function AbsoluteDailyPnLChart({
 		);
 	}
 
-	// Compact chart legend
 	const renderLegend = () => {
 		const liveEntry = data.find((d) => d.isLive);
 		const isTodayPositive = (liveEntry?.exactChangePLN ?? 0) >= 0;
@@ -258,32 +317,6 @@ export function AbsoluteDailyPnLChart({
 		);
 	});
 
-	const footerRanges = onRangeChange
-		? TIME_RANGES.map((range) => {
-				const disabled =
-					dataMode !== "SIMULATED" && isRangeDisabled
-						? isRangeDisabled(range)
-						: false;
-				return (
-					<div
-						key={range}
-						className={cn(
-							!activeRange && "opacity-40 grayscale pointer-events-none",
-							disabled &&
-								"opacity-30 grayscale cursor-not-allowed pointer-events-none",
-						)}
-					>
-						<FilterBadge
-							id={range}
-							label={range}
-							isSelected={activeRange === range && !disabled}
-							onToggle={disabled ? () => {} : (id) => onRangeChange(id)}
-						/>
-					</div>
-				);
-			})
-		: null;
-
 	return (
 		<ChartCardLayout
 			title="Nominalny Wynik Dzienny"
@@ -294,15 +327,20 @@ export function AbsoluteDailyPnLChart({
 			footer={footerRanges}
 		>
 			<div className="w-full flex-1 min-h-0 relative z-10 flex flex-col">
-				<div className="w-full flex-1 min-h-75 border-b border-t-border-subtle pb-2 relative h-full">
-					<ResponsiveContainer width="100%" height="100%">
+				<div className="w-full flex-1 min-h-[240px] pb-1 relative h-full">
+					<ResponsiveContainer
+						width="100%"
+						height="100%"
+						minWidth={1}
+						minHeight={1}
+					>
 						<ComposedChart
 							data={data}
 							margin={{
 								top: 10,
 								right: isMobile ? 0 : 8,
 								left: isMobile ? -8 : 4,
-								bottom: isMobile ? 40 : 25,
+								bottom: isMobile ? 28 : 20,
 							}}
 						>
 							<defs>
@@ -384,16 +422,12 @@ export function AbsoluteDailyPnLChart({
 									fill: "var(--t-text-tertiary)",
 									fontWeight: 500,
 								}}
-								tickMargin={12}
-								tickFormatter={(val) => {
-									const date = new Date(val);
-									const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
-										activeRange || "",
-									);
-									return format(date, isShortRange ? "dd MMM" : "MMM yy", {
+								tickMargin={10}
+								tickFormatter={(val) =>
+									format(new Date(val), isShortRange ? "dd MMM" : "MMM yy", {
 										locale: pl,
-									});
-								}}
+									})
+								}
 								minTickGap={25}
 							/>
 
@@ -411,7 +445,7 @@ export function AbsoluteDailyPnLChart({
 									formatCompactAxisTick(convertPLN(val))
 								}
 								width={isMobile ? 48 : 64}
-								domain={[-pnlDomain, pnlDomain]}
+								domain={pnlDomain}
 							/>
 
 							<YAxis
@@ -425,10 +459,12 @@ export function AbsoluteDailyPnLChart({
 									fontWeight: 600,
 								}}
 								tickFormatter={(val: number) =>
-									val === 0 ? "" : formatCompactAxisTick(convertPLN(val))
+									Math.abs(val) < 0.01
+										? ""
+										: formatCompactAxisTick(convertPLN(val))
 								}
 								width={isMobile ? 48 : 64}
-								domain={[-cashDomain, cashDomain]}
+								domain={cashDomain}
 							/>
 
 							<ReferenceLine

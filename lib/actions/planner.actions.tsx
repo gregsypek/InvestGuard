@@ -197,7 +197,8 @@ export async function executePlan(
 				const currentTicker = rawTicker || (isCash ? "CASH" : "");
 				const cleanBondName = finalNameParam
 					?.replace(/^Obligacje\s+/i, "")
-					.trim();
+					.trim()
+					.toUpperCase();
 
 				const resolvedTicker =
 					isBond && cleanBondName
@@ -252,9 +253,52 @@ export async function executePlan(
 						);
 					}
 				}
-				if (isBond && existingAsset) {
+
+				// Block executing a plan that duplicates an already recorded same-day transaction
+				const execDayStart = new Date(
+					Date.UTC(
+						executionDate.getUTCFullYear(),
+						executionDate.getUTCMonth(),
+						executionDate.getUTCDate(),
+					),
+				);
+				const execDayEnd = new Date(
+					execDayStart.getTime() + 24 * 60 * 60 * 1000,
+				);
+
+				const sameDayPlanTxs = await tx.transactionHistory.findMany({
+					where: isCash
+						? {
+								portfolioId: plan.portfolioId,
+								type: { in: ["DEPOSIT", "BUY"] },
+								executedAt: { gte: execDayStart, lt: execDayEnd },
+								OR: [{ ticker: "CASH" }, { category: "CASH" }],
+							}
+						: {
+								portfolioId: plan.portfolioId,
+								type: "BUY",
+								executedAt: { gte: execDayStart, lt: execDayEnd },
+								ticker: { equals: resolvedTicker, mode: "insensitive" },
+							},
+					select: { id: true, quantity: true, executedValue: true },
+				});
+
+				const hasDuplicatePlanTx = sameDayPlanTxs.some((existingTx) => {
+					const sameValue =
+						Math.abs(
+							Math.abs(existingTx.executedValue) - Math.abs(finalValue),
+						) <= 0.02;
+					if (isCash) return sameValue;
+					const sameQty =
+						Math.abs(
+							Math.abs(existingTx.quantity) - Math.abs(calculatedQuantity),
+						) <= 0.0001;
+					return sameValue && sameQty;
+				});
+
+				if (hasDuplicatePlanTx) {
 					throw new Error(
-						"Ta obligacja z tą datą zakupu jest już w portfelu (np. z importu XTB). Kliknij 'Zamknij bez księgowania'.",
+						"Taka transakcja (ten sam walor, data, ilość i kwota) jest już w portfelu. Kliknij 'Zamknij bez księgowania'.",
 					);
 				}
 
@@ -295,13 +339,31 @@ export async function executePlan(
 				if (isBond && baseTickerForDuration) {
 					const duration = BOND_DURATIONS[baseTickerForDuration] || 0;
 					if (duration > 0) {
-						maturityDate = new Date(executionDate);
+						maturityDate = new Date(executionDate.getTime());
 						if (duration < 1) {
-							maturityDate.setMonth(maturityDate.getMonth() + 3);
-						} else {
-							maturityDate.setFullYear(
-								maturityDate.getFullYear() + Math.floor(duration),
+							// Clamp day to avoid month overflow (e.g. Nov 30 + 3 months -> Feb 28)
+							const monthsToAdd = Math.round(duration * 12);
+							const originalDay = maturityDate.getUTCDate();
+							maturityDate.setUTCDate(1);
+							maturityDate.setUTCMonth(
+								maturityDate.getUTCMonth() + monthsToAdd,
 							);
+							const lastDay = new Date(
+								Date.UTC(
+									maturityDate.getUTCFullYear(),
+									maturityDate.getUTCMonth() + 1,
+									0,
+								),
+							).getUTCDate();
+							maturityDate.setUTCDate(Math.min(originalDay, lastDay));
+						} else {
+							const targetMonth = maturityDate.getUTCMonth();
+							maturityDate.setUTCFullYear(
+								maturityDate.getUTCFullYear() + Math.floor(duration),
+							);
+							if (maturityDate.getUTCMonth() !== targetMonth) {
+								maturityDate.setUTCDate(0);
+							}
 						}
 					}
 				}
@@ -393,6 +455,7 @@ export async function executePlan(
 					});
 				}
 
+				// 7. Record TransactionHistory with deterministic externalId
 				const uniqueExternalId = isBond
 					? `BOND_${resolvedTicker}_BUY`
 					: `PLAN_${resolvedTicker}_${executionDate.getTime()}_${calculatedQuantity}`;

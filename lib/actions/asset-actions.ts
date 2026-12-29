@@ -168,7 +168,10 @@ export async function addAssetAction(formData: FormData) {
 		// Smart lookup (avoiding P2002 unique constraint conflicts; only when ticker is present)
 		if (!isBond && ticker && (!targetAssetId || targetAssetId === "new")) {
 			const existing = await db.asset.findFirst({
-				where: { ticker, portfolioId },
+				where: {
+					ticker: { equals: ticker, mode: "insensitive" },
+					portfolioId,
+				},
 			});
 
 			if (existing && existing.category === category) {
@@ -181,13 +184,19 @@ export async function addAssetAction(formData: FormData) {
 
 		if (isBond && name) {
 			const purchaseDateStr = purchaseDate.toISOString().split("T")[0];
-			const cleanName = name.replace(/^Obligacje\s+/i, "").trim();
+			const cleanName = name
+				.replace(/^Obligacje\s+/i, "")
+				.trim()
+				.toUpperCase();
 
 			dbTicker = `${cleanName}_${purchaseDateStr}`;
 
-			// Block duplicate bond entry from manual form
+			// Block duplicate bond entry from manual form (case-insensitive)
 			const conflict = await db.asset.findFirst({
-				where: { ticker: dbTicker, portfolioId },
+				where: {
+					ticker: { equals: dbTicker, mode: "insensitive" },
+					portfolioId,
+				},
 			});
 			if (conflict) {
 				return {
@@ -195,13 +204,90 @@ export async function addAssetAction(formData: FormData) {
 					message: "Taka obligacja (ta sama seria i data) jest już w portfelu!",
 				};
 			}
-		} else if (targetAssetId === "new" && ticker) {
+		} else if ((!targetAssetId || targetAssetId === "new") && ticker) {
 			const conflict = await db.asset.findFirst({
-				where: { ticker, portfolioId },
+				where: {
+					ticker: { equals: ticker, mode: "insensitive" },
+					portfolioId,
+				},
 			});
 			if (conflict) {
 				dbTicker = `${ticker}_${category}`;
 			}
+		}
+
+		// Block duplicate transaction matching same UTC calendar day, quantity and value
+		const dayStart = new Date(
+			Date.UTC(
+				executedAt.getUTCFullYear(),
+				executedAt.getUTCMonth(),
+				executedAt.getUTCDate(),
+			),
+		);
+		const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+
+		const sameDayTxs = await db.transactionHistory.findMany({
+			where: isCash
+				? {
+						portfolioId,
+						type: { in: ["DEPOSIT", "BUY"] },
+						executedAt: { gte: dayStart, lt: dayEnd },
+						OR: [{ ticker: "CASH" }, { category: "CASH" }],
+					}
+				: isBond && dbTicker
+					? {
+							portfolioId,
+							type: "BUY",
+							executedAt: { gte: dayStart, lt: dayEnd },
+							ticker: { equals: dbTicker, mode: "insensitive" },
+						}
+					: ticker && dbTicker && dbTicker !== ticker
+						? {
+								portfolioId,
+								type: "BUY",
+								executedAt: { gte: dayStart, lt: dayEnd },
+								OR: [
+									{ ticker: { equals: ticker, mode: "insensitive" } },
+									{ ticker: { equals: dbTicker, mode: "insensitive" } },
+								],
+							}
+						: ticker
+							? {
+									portfolioId,
+									type: "BUY",
+									executedAt: { gte: dayStart, lt: dayEnd },
+									ticker: { equals: ticker, mode: "insensitive" },
+								}
+							: {
+									portfolioId,
+									type: "BUY",
+									executedAt: { gte: dayStart, lt: dayEnd },
+									assetName: { equals: name, mode: "insensitive" },
+									category,
+								},
+			select: { id: true, quantity: true, executedValue: true },
+		});
+
+		const QTY_EPS = 0.0001;
+		const VAL_EPS = 0.02;
+
+		const isDuplicateTx = sameDayTxs.some((tx) => {
+			const sameValue =
+				Math.abs(Math.abs(tx.executedValue) - Math.abs(investedCapital)) <=
+				VAL_EPS;
+			// CASH deposits may store quantity as 1 (manual) or equal to PLN amount (auto-fund)
+			if (isCash) return sameValue;
+			const sameQty =
+				Math.abs(Math.abs(tx.quantity) - Math.abs(quantity)) <= QTY_EPS;
+			return sameValue && sameQty;
+		});
+
+		if (isDuplicateTx) {
+			return {
+				success: false,
+				message:
+					"Taka transakcja (ten sam walor, data, ilość i kwota) już istnieje w historii tego portfela.",
+			};
 		}
 
 		// 3. Update existing (after verifying ownership) or create new asset

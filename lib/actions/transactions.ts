@@ -33,6 +33,63 @@ export async function saveXtbTransaction(
 	try {
 		const finalExternalId = `${data.uniqueKey}_${data.type}`;
 
+		const txDate = new Date(data.date);
+		if (Number.isNaN(txDate.getTime())) {
+			throw new Error("Nieprawidłowa data transakcji.");
+		}
+
+		const dayStart = new Date(
+			Date.UTC(
+				txDate.getUTCFullYear(),
+				txDate.getUTCMonth(),
+				txDate.getUTCDate(),
+			),
+		);
+		const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+		const isCashTx = data.category === "CASH" || data.ticker === "CASH";
+		const isInterest = String(data.type).toUpperCase() === "INTEREST";
+
+		const sameDayTxs = await db.transactionHistory.findMany({
+			where: isCashTx
+				? {
+						portfolioId,
+						type: data.type,
+						executedAt: { gte: dayStart, lt: dayEnd },
+						OR: [{ ticker: "CASH" }, { category: "CASH" }],
+					}
+				: data.ticker
+					? {
+							portfolioId,
+							type: data.type,
+							executedAt: { gte: dayStart, lt: dayEnd },
+							ticker: { equals: data.ticker, mode: "insensitive" },
+						}
+					: {
+							portfolioId,
+							type: data.type,
+							executedAt: { gte: dayStart, lt: dayEnd },
+							assetName: { equals: data.assetName, mode: "insensitive" },
+							category: data.category,
+						},
+			select: { id: true, quantity: true, executedValue: true },
+		});
+
+		const isDuplicateContent = sameDayTxs.some((tx) => {
+			// Keep sign for INTEREST so dividends and withholding taxes of equal magnitude do not collide
+			const sameValue = isInterest
+				? Math.abs(tx.executedValue - data.amountPLN) <= 0.02
+				: Math.abs(Math.abs(tx.executedValue) - Math.abs(data.amountPLN)) <=
+					0.02;
+			if (isCashTx) return sameValue;
+			const sameQty =
+				Math.abs(Math.abs(tx.quantity) - Math.abs(data.quantity)) <= 0.0001;
+			return sameValue && sameQty;
+		});
+
+		if (isDuplicateContent) {
+			throw new Error("Ta dokładna transakcja została już zaimportowana.");
+		}
+
 		const created = await db.transactionHistory.create({
 			data: {
 				externalId: finalExternalId,
@@ -40,7 +97,7 @@ export async function saveXtbTransaction(
 				assetName: data.assetName,
 				ticker: data.ticker,
 				quantity: data.quantity,
-				executedAt: data.date,
+				executedAt: txDate,
 				executedValue: data.amountPLN,
 				originalPrice: data.originalPrice,
 				originalCurrency: data.currency,

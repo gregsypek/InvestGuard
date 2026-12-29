@@ -193,7 +193,11 @@ export async function executePlan(
 					finalValue / (effectivePrice * exchangeRateParam);
 
 				// 1. Unified bond naming (aligned with XTB/PKO BP imports)
-				const rawTicker = finalTickerParam?.trim() || plan.ticker?.trim() || "";
+				const rawTicker = (
+					finalTickerParam?.trim() ||
+					plan.ticker?.trim() ||
+					""
+				).toUpperCase();
 				const currentTicker = rawTicker || (isCash ? "CASH" : "");
 				const cleanBondName = finalNameParam
 					?.replace(/^Obligacje\s+/i, "")

@@ -12,13 +12,13 @@ import {
 	YAxis,
 } from "recharts";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import { useEffect, useRef, useState } from "react";
 
 import { BarChartPoint } from "@/lib/chart-helpers";
 import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
 import { cn } from "@/lib/utils";
 import { useChartContext } from "../providers/ChartProvider";
-import { useState } from "react";
 
 interface MonthlyDepositsChartProps {
 	data: BarChartPoint[];
@@ -34,7 +34,7 @@ function formatCompactAxisTick(converted: number): string {
 		return `${sign}${(abs / 1000).toFixed(0)}k`;
 	}
 	if (abs >= 1_000) {
-		return `${sign}${(abs / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+		return `${sign}${(abs / 1000).toFixed(1).replace(/\.0$/, "").replace(".", ",")}k`;
 	}
 	return `${sign}${Math.round(abs)}`;
 }
@@ -49,12 +49,40 @@ export function MonthlyDepositsChart({
 	const [showDeposits, setShowDeposits] = useState(true);
 	const [showWithdrawals, setShowWithdrawals] = useState(true);
 	const [isHelpOpen, setIsHelpOpen] = useState(false);
+	const helpRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!isHelpOpen) return;
+
+		const handleClickOutside = (event: MouseEvent) => {
+			if (helpRef.current && !helpRef.current.contains(event.target as Node)) {
+				setIsHelpOpen(false);
+			}
+		};
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setIsHelpOpen(false);
+		};
+
+		document.addEventListener("mousedown", handleClickOutside);
+		document.addEventListener("keydown", handleKeyDown);
+		return () => {
+			document.removeEventListener("mousedown", handleClickOutside);
+			document.removeEventListener("keydown", handleKeyDown);
+		};
+	}, [isHelpOpen]);
 
 	if (!data || data.length === 0) {
 		return (
-			<div className="flex h-full items-center justify-center text-xs text-muted-foreground italic">
-				Brak danych do wyświetlenia
-			</div>
+			<ChartCardLayout
+				title="Przepływy"
+				subtitle={`Miesięczne przepływy (${currencySymbol})`}
+				icon={ArrowUpDown}
+				watermarkVariant="none"
+			>
+				<div className="flex flex-1 h-full min-h-[240px] items-center justify-center text-xs text-t-text-tertiary italic text-center px-4">
+					Brak danych do wyświetlenia
+				</div>
+			</ChartCardLayout>
 		);
 	}
 
@@ -77,13 +105,15 @@ export function MonthlyDepositsChart({
 	const averageAmount = showDeposits
 		? totalDeposits / data.length
 		: totalWithdrawals / data.length;
+	// A monthly average across a single month equals the bar height itself
+	const showAverageLine = data.length > 1 && averageAmount > 0;
 
 	const averageLabel = showDeposits
-		? `ŚREDNIA WPŁAT: ${formatCurrency(convertPLN(averageAmount), 0)} ${currencySymbol}`
-		: `ŚREDNIA WYPŁAT: ${formatCurrency(convertPLN(averageAmount), 0)} ${currencySymbol}`;
+		? `ŚR. WPŁAT: ${formatCurrency(convertPLN(averageAmount), 0)} ${currencySymbol}`
+		: `ŚR. WYPŁAT: ${formatCurrency(convertPLN(averageAmount), 0)} ${currencySymbol}`;
 
 	const topControls = (
-		<div className="flex items-center gap-1.5">
+		<div className="flex items-center gap-1">
 			<FilterBadge
 				id="DEPOSITS"
 				label="Wpłaty"
@@ -107,7 +137,7 @@ export function MonthlyDepositsChart({
 			)}
 		>
 			{showSummaryBadge && (
-				<div className="flex flex-wrap items-center gap-2">
+				<div className="flex flex-wrap items-center gap-1.5">
 					{showDeposits && (
 						<div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-emerald-500">
 							<span className="text-t-text-tertiary font-medium">
@@ -134,15 +164,11 @@ export function MonthlyDepositsChart({
 				</div>
 			)}
 
-			{/* Interactive legend & chart reading guide */}
-			<div
-				className="relative"
-				onMouseEnter={() => setIsHelpOpen(true)}
-				onMouseLeave={() => setIsHelpOpen(false)}
-			>
+			<div ref={helpRef} className="relative">
 				<button
 					type="button"
 					onClick={() => setIsHelpOpen((prev) => !prev)}
+					aria-expanded={isHelpOpen}
 					className="inline-flex items-center gap-1 rounded-full border border-t-border bg-t-bg-base/60 px-2 py-0.5 text-[10px] font-bold text-t-text-tertiary hover:text-t-text-primary hover:border-t-border-subtle transition-colors cursor-pointer"
 					aria-label="Jak czytać ten wykres?"
 				>
@@ -151,7 +177,7 @@ export function MonthlyDepositsChart({
 				</button>
 
 				{isHelpOpen && (
-					<div className="absolute right-0 top-full mt-2 w-72 sm:w-80 p-3.5 bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl shadow-2xl z-[1000] text-left space-y-2">
+					<div className="absolute right-0 top-full mt-2 w-72 sm:w-80 max-w-[calc(100vw-3rem)] p-3.5 bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl shadow-2xl z-50 text-left space-y-2">
 						<p className="text-[11px] font-bold text-t-text-primary border-b border-t-border pb-1.5">
 							Jak czytać wykres przepływów?
 						</p>
@@ -208,13 +234,13 @@ export function MonthlyDepositsChart({
 	return (
 		<ChartCardLayout
 			title="Przepływy"
-			subtitle={`Miesięczne wpłaty i wypłaty (${currencySymbol})`}
+			subtitle={`Miesięczne przepływy (${currencySymbol})`}
 			icon={ArrowUpDown}
 			controls={topControls}
 			headerExtra={headerBadges}
 			footer={footerLegend}
 		>
-			<div className="w-full flex-1 min-h-[240px] relative h-full">
+			<div className="w-full flex-1 min-h-[220px] relative h-full">
 				<ResponsiveContainer
 					width="100%"
 					height="100%"
@@ -223,8 +249,9 @@ export function MonthlyDepositsChart({
 				>
 					<BarChart
 						data={data}
-						margin={{ top: 20, right: 10, left: 0, bottom: 0 }}
+						margin={{ top: 24, right: 10, left: 0, bottom: 0 }}
 						barCategoryGap="15%"
+						barGap={4}
 					>
 						<CartesianGrid
 							strokeDasharray="3 3"
@@ -244,6 +271,11 @@ export function MonthlyDepositsChart({
 							fontSize={10}
 							tickLine={false}
 							axisLine={false}
+							domain={[
+								0,
+								(dataMax: number) =>
+									dataMax > 0 ? Math.ceil(dataMax * 1.2) : 100,
+							]}
 							tick={{ fill: "var(--t-text-tertiary)" }}
 							tickFormatter={(v: number) =>
 								formatCompactAxisTick(convertPLN(v))
@@ -320,20 +352,19 @@ export function MonthlyDepositsChart({
 							/>
 						)}
 
-						{/* Omit reference line when average is zero so the label never overlaps the X-axis */}
-						{averageAmount > 0 && (
+						{showAverageLine && (
 							<ReferenceLine
 								y={averageAmount}
 								stroke="var(--t-text-tertiary)"
 								strokeDasharray="4 4"
 								strokeOpacity={0.8}
 								label={{
-									position: "insideTopLeft",
+									position: "insideBottomLeft",
+									dy: -4,
 									value: averageLabel,
 									fill: "var(--t-text-primary)",
 									fontSize: 10,
 									fontWeight: "bold",
-									opacity: 1,
 								}}
 							/>
 						)}

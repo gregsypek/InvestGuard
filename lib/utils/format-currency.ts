@@ -5,6 +5,13 @@ const FALLBACK_RATES_TO_PLN: Record<string, number> = {
 	GBP: 5.0,
 };
 
+const LOCALE_MAP: Record<string, string> = {
+	PLN: "pl-PL",
+	USD: "en-US",
+	EUR: "de-DE",
+	GBP: "en-GB",
+};
+
 function getRateToPLN(
 	currencyCode: string,
 	exchangeRates: Record<string, number>,
@@ -61,39 +68,61 @@ export const formatCurrency = (
 	sourceCurrency: string = "PLN",
 	exchangeRates: Record<string, number> = {},
 ) => {
-	if (val === null || val === undefined) return "0,00";
-
-	let normalized = val.toString().replace(/\s/g, "");
-
-	if (normalized.includes(",") && normalized.includes(".")) {
-		normalized = normalized.replace(/,/g, "");
-	} else if (normalized.includes(",") && !normalized.includes(".")) {
-		if (normalized.split(",")[1]?.length === 3) {
-			normalized = normalized.replace(/,/g, "");
-		} else {
-			normalized = normalized.replace(/,/g, ".");
-		}
-	}
-
-	let num = parseFloat(normalized);
-	if (isNaN(num)) return val.toString();
-
 	const tgt = currency.toUpperCase();
-	num = convertCurrency(num, sourceCurrency, tgt, exchangeRates);
+	const locale = LOCALE_MAP[tgt] || "pl-PL";
 
-	const localeMap: Record<string, string> = {
-		PLN: "pl-PL",
-		USD: "en-US",
-		EUR: "de-DE",
-		GBP: "en-GB",
+	const formatNumber = (value: number) => {
+		const threshold = decimals > 0 ? 0.5 / Math.pow(10, decimals) : 0.5;
+		const safeValue =
+			Object.is(value, -0) || Math.abs(value) < threshold ? 0 : value;
+
+		return safeValue.toLocaleString(locale, {
+			minimumFractionDigits: decimals,
+			maximumFractionDigits: decimals,
+			// Force thousands separator on 4-digit numbers (e.g. "3 000,00" in pl-PL)
+			useGrouping: true,
+		});
 	};
 
-	const locale = localeMap[tgt] || "pl-PL";
+	if (val === null || val === undefined) return formatNumber(0);
 
-	return num.toLocaleString(locale, {
-		minimumFractionDigits: decimals,
-		maximumFractionDigits: decimals,
-	});
+	let num: number;
+	if (typeof val === "number") {
+		if (!Number.isFinite(val)) return val.toString();
+		num = val;
+	} else {
+		let normalized = val.toString().replace(/\s/g, "");
+		const lastComma = normalized.lastIndexOf(",");
+		const lastDot = normalized.lastIndexOf(".");
+
+		if (lastComma !== -1 && lastDot !== -1) {
+			if (lastComma > lastDot) {
+				// European format: "1.234,56" -> "1234.56"
+				normalized = normalized.replace(/\./g, "").replace(",", ".");
+			} else {
+				// US format: "1,234.56" -> "1234.56"
+				normalized = normalized.replace(/,/g, "");
+			}
+		} else if (lastComma !== -1) {
+			const parts = normalized.split(",");
+			if (
+				parts.length === 2 &&
+				parts[0] !== "0" &&
+				parts[0] !== "-0" &&
+				parts[1].length === 3
+			) {
+				normalized = normalized.replace(",", "");
+			} else {
+				normalized = normalized.replace(",", ".");
+			}
+		}
+
+		num = parseFloat(normalized);
+		if (isNaN(num)) return val.toString();
+	}
+
+	num = convertCurrency(num, sourceCurrency, tgt, exchangeRates);
+	return formatNumber(num);
 };
 
 // Helper to get symbol for dynamic UI labels ($ / € / £ / PLN)

@@ -50,6 +50,8 @@ export function InteractiveChartSection({
 		);
 	}, [assets]);
 
+	const availableCategoriesKey = availableCategories.join("|");
+
 	const hasCashTransactions = useMemo(
 		() =>
 			Array.isArray(transactions) &&
@@ -66,7 +68,8 @@ export function InteractiveChartSection({
 
 	useEffect(() => {
 		setSelectedCats(availableCategories);
-	}, [availableCategories]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [availableCategoriesKey]);
 
 	const allCategoriesSelected =
 		availableCategories.length > 0 &&
@@ -81,7 +84,6 @@ export function InteractiveChartSection({
 			return { areaPoints: [], barPoints: [] };
 		}
 
-		// Use real PortfolioSnapshot TWR & valuations for full investment portfolio view
 		const snapshotArea =
 			allCategoriesSelected &&
 			!isCashOnlyView &&
@@ -90,7 +92,6 @@ export function InteractiveChartSection({
 				? prepareSnapshotAreaAnalytics(snapshots)
 				: [];
 
-		// Compute cash flows independently per portfolio so CASH buffers never leak across portfolios
 		if (Array.isArray(portfolioGroups) && portfolioGroups.length > 1) {
 			const areaGroups: AreaChartPoint[][] = [];
 			const barGroups: BarChartPoint[][] = [];
@@ -194,11 +195,11 @@ export function InteractiveChartSection({
 
 	if (validChartTransactions.length === 0) {
 		return (
-			<div className="w-full bg-t-bg-panel border-t-border p-12 rounded-2xl flex flex-col items-center justify-center text-center space-y-3 my-4">
-				<p className="text-sm font-semibold text-slate-300">
+			<div className="w-full bg-t-bg-panel border border-t-border p-10 rounded-2xl flex flex-col items-center justify-center text-center space-y-2">
+				<p className="text-sm font-semibold text-t-text-primary">
 					Brak historii transakcji dla tego widoku
 				</p>
-				<p className="text-xs text-slate-500 max-w-md leading-relaxed">
+				<p className="text-xs text-t-text-tertiary max-w-md leading-relaxed">
 					Nie masz jeszcze transakcji rynkowych dla aktywów przypisanych do tego
 					wykresu.
 				</p>
@@ -207,18 +208,21 @@ export function InteractiveChartSection({
 	}
 
 	const toggleCategory = (category: string) => {
-		setSelectedCats((prev) =>
-			prev.includes(category)
-				? prev.filter((c) => c !== category)
-				: [...prev, category],
-		);
+		setSelectedCats((prev) => {
+			if (prev.includes(category)) {
+				// Prevent unchecking the last remaining category so charts never go silently blank
+				if (prev.length === 1) return prev;
+				return prev.filter((c) => c !== category);
+			}
+			return [...prev, category];
+		});
 	};
 
 	return (
-		<div className="space-y-6">
-			{/* Selektor Kategorii (ukryty dla portfela wyłącznie gotówkowego) */}
-			{availableCategories.length > 0 && (
-				<div className="flex flex-wrap items-center gap-x-2 gap-y-2 py-1.5 px-1.5 dark:bg-transparent rounded-2xl w-fit">
+		<div className="space-y-4">
+			{/* Selektor Kategorii (pokazywany tylko gdy są co najmniej 2 klasy aktywów) */}
+			{availableCategories.length > 1 && (
+				<div className="flex flex-wrap items-center gap-2">
 					{availableCategories.map((cat) => {
 						const isActive = selectedCats.includes(cat);
 						const label =
@@ -237,13 +241,13 @@ export function InteractiveChartSection({
 				</div>
 			)}
 
-			{/* KONTENERY WYKRESÓW */}
-			<div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-				<div className="xl:col-span-2 border border-t-border rounded-xl h-[440px] min-h-[440px] w-full flex flex-col">
+			{/* KONTENERY WYKRESÓW (bez zagnieżdżonej ramki — karty mają własny ChartCardLayout) */}
+			<div className="grid grid-cols-1 xl:grid-cols-3 gap-4 md:gap-6">
+				<div className="xl:col-span-2 h-[420px] sm:h-[440px] w-full flex flex-col min-w-0">
 					<AlphaChart data={areaPoints} isCashOnly={isCashOnlyView} />
 				</div>
 
-				<div className="border border-t-border rounded-xl h-[440px] min-h-[440px] w-full flex flex-col">
+				<div className="h-[420px] sm:h-[440px] w-full flex flex-col min-w-0">
 					<MonthlyDepositsChart data={barPoints} />
 				</div>
 			</div>

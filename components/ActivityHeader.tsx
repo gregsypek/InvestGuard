@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { useChartContext } from "./providers/ChartProvider";
 
 interface ActivityHeaderProps {
+	// Kept optional for compatibility with existing page.tsx callers
 	totalTransactions?: number;
 	hasActiveFilters?: boolean;
 	defaultPortfolioId?: string;
@@ -33,30 +34,41 @@ export function ActivityHeader({
 	const searchParams = useSearchParams();
 	const lastSyncedRef = useRef<string | null>(null);
 
-	// Resolve server-provided filter (falling back safely if ID no longer exists)
-	const resolvedDefaultId =
-		defaultPortfolioId &&
-		(defaultPortfolioId === "ALL" ||
-			portfolios.some((p) => p.id === defaultPortfolioId))
-			? defaultPortfolioId
+	// Mirror page.tsx resolution order while prioritizing the local "portfolio" query param
+	const urlLocalPortfolio = searchParams.get("portfolio");
+	const urlGlobalPortfolio = searchParams.get("portfolioId");
+	const rawFilterId =
+		urlLocalPortfolio || urlGlobalPortfolio || defaultPortfolioId || "ALL";
+
+	const resolvedFilterId =
+		rawFilterId === "ALL" || portfolios.some((p) => p.id === rawFilterId)
+			? rawFilterId
 			: "ALL";
 
-	// Sync ChartContext when route/URL/cookie default changes without overriding manual chart toggles
+	// Sync ChartContext when URL/default changes without fighting manual chart toggles
 	useEffect(() => {
-		if (lastSyncedRef.current !== resolvedDefaultId) {
-			lastSyncedRef.current = resolvedDefaultId;
-			setSelectedIds([resolvedDefaultId]);
+		if (lastSyncedRef.current !== resolvedFilterId) {
+			lastSyncedRef.current = resolvedFilterId;
+			setSelectedIds([resolvedFilterId]);
 		}
-	}, [resolvedDefaultId, setSelectedIds]);
+	}, [resolvedFilterId, setSelectedIds]);
 
 	const handleSelectPortfolio = (id: string) => {
+		if (
+			id === resolvedFilterId &&
+			selectedIds.length === 1 &&
+			selectedIds[0] === id
+		) {
+			return;
+		}
+
 		lastSyncedRef.current = id;
 		setSelectedIds([id]);
 
 		const params = new URLSearchParams(searchParams.toString());
-		// Always write portfolioId explicitly (including "ALL") so page.tsx does not snap back to cookie
-		params.delete("portfolio");
-		params.set("portfolioId", id);
+		// Use "portfolio" instead of "portfolioId" so global Header.tsx, cookie, and document theme stay untouched
+		// Keep "ALL" explicitly so page.tsx does not fall back to portfolioId or cookie
+		params.set("portfolio", id);
 		params.delete("page");
 
 		router.push(`${pathname}?${params.toString()}`, { scroll: false });
@@ -77,7 +89,7 @@ export function ActivityHeader({
 		(sum, p) =>
 			sum +
 			p.assets.reduce(
-				(assetSum: number, a) => assetSum + Number(a.currentValue),
+				(assetSum: number, a) => assetSum + (Number(a.currentValue) || 0),
 				0,
 			),
 		0,
@@ -88,20 +100,27 @@ export function ActivityHeader({
 		0,
 	);
 
+	const validDefaultId =
+		defaultPortfolioId && portfolios.some((p) => p.id === defaultPortfolioId)
+			? defaultPortfolioId
+			: undefined;
+
 	const targetPortfolioId =
-		selectedIds.find((id) => id !== "ALL") || portfolios[0]?.id;
+		selectedIds.find((id) => id !== "ALL") ||
+		validDefaultId ||
+		portfolios[0]?.id;
 
 	return (
 		<AppHeaderLayout
+			title="Historia aktywności"
 			breadcrumbs={
 				<nav className="text-[10px] sm:text-xs md:text-sm text-slate-400 italic flex items-center gap-1.5">
-					Historia Aktywności /{" "}
+					Historia aktywności /{" "}
 					<span className="text-theme-primary font-medium lowercase">
 						{dynamicName}
 					</span>
 				</nav>
 			}
-			title="Historia Aktywności"
 			description="Pełny rejestr zrealizowanych transakcji oraz historii kapitału."
 			filters={
 				portfolios.length > 0 && (
@@ -127,7 +146,11 @@ export function ActivityHeader({
 							{portfolios.map((p) => {
 								const isSelected = selectedIds.includes(p.id);
 								return (
-									<div key={p.id} data-theme={p.colorTheme || "blue"}>
+									<div
+										key={p.id}
+										data-theme={p.colorTheme || "blue"}
+										className="shrink-0"
+									>
 										<FilterBadge
 											id={p.id}
 											label={p.name}
@@ -160,14 +183,14 @@ export function ActivityHeader({
 			mainStatLabel={
 				<>
 					<Wallet2 className="w-3.5 h-3.5 text-slate-300" />
-					<span>Bieżąca Wycena</span>
+					<span>Bieżąca wycena</span>
 				</>
 			}
 			mainStatValue={formatCurrency(convertPLN(dynamicTotalValue))}
 			mainStatSuffix={currencySymbol}
 			secondaryStats={
 				<ValueCard
-					label="Wszystkie Zarejestrowane"
+					label="Wszystkie zarejestrowane"
 					icon={History}
 					className="text-white"
 				>
@@ -176,7 +199,7 @@ export function ActivityHeader({
 							{dynamicTotalTransactions}
 						</span>
 						<span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-							szt.
+							SZT.
 						</span>
 					</div>
 				</ValueCard>

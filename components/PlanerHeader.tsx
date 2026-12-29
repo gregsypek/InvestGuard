@@ -2,7 +2,7 @@
 
 import { CalendarClock, Plus, TrendingUp, Wallet2 } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AppHeaderLayout } from "./shared/AppHeaderLayout";
 import { FilterBadge } from "./shared/FilterBadge";
@@ -15,22 +15,54 @@ interface PlannerHeaderProps {
 	initialTotalPlannedValue: number;
 	initialPlannedCount: number;
 	portfolios: { id: string; name: string; colorTheme?: string }[];
-	plans: { portfolioId: string; value: number | string }[];
+	plans: {
+		portfolioId: string;
+		value: number | string;
+		plannedDate?: string;
+		isExecuted?: boolean;
+	}[];
 	customBreadcrumbs?: React.ReactNode;
+	defaultPortfolioId?: string;
+}
+
+// Format local calendar date as YYYY-MM to avoid UTC boundary drift
+function getLocalYearMonth(date: Date): string {
+	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+// Resolve initial pill selection against available portfolios to avoid empty states
+function resolveInitialSelection(
+	defaultPortfolioId: string,
+	portfolios: { id: string }[],
+): string[] {
+	if (
+		defaultPortfolioId !== "ALL" &&
+		portfolios.some((p) => p.id === defaultPortfolioId)
+	) {
+		return [defaultPortfolioId];
+	}
+	return ["ALL"];
 }
 
 export function PlannerHeader({
-	initialTotalPlannedValue,
-	initialPlannedCount,
+	// Kept in PlannerHeaderProps for backwards compatibility with page.tsx callers
 	portfolios,
 	plans,
 	customBreadcrumbs,
+	defaultPortfolioId = "ALL",
 }: PlannerHeaderProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	// Local state for previewing hero KPI totals per portfolio (section filters remain independent)
-	const [selectedIds, setSelectedIds] = useState<string[]>(["ALL"]);
+	// Initialize pill selection from the global header portfolio
+	const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+		resolveInitialSelection(defaultPortfolioId, portfolios),
+	);
+
+	// Keep hero preview synchronized whenever the global portfolio changes
+	useEffect(() => {
+		setSelectedIds(resolveInitialSelection(defaultPortfolioId, portfolios));
+	}, [defaultPortfolioId, portfolios]);
 
 	const togglePortfolio = useCallback((id: string) => {
 		setSelectedIds((prev) => {
@@ -44,27 +76,26 @@ export function PlannerHeader({
 		});
 	}, []);
 
-	// Dynamically recalculate planned stats based on selected portfolio preview pills
-	const dynamicStats = useMemo(() => {
-		if (selectedIds.includes("ALL")) {
-			return {
-				value: initialTotalPlannedValue,
-				count: initialPlannedCount,
-			};
-		}
+	const currentMonthStr = useMemo(() => getLocalYearMonth(new Date()), []);
 
-		const activePlans = plans.filter((p) =>
-			selectedIds.includes(p.portfolioId),
-		);
+	// Recalculate current-month pending plans strictly by plannedDate and active pill selection
+	const dynamicStats = useMemo(() => {
+		const currentMonthPlans = plans.filter((p) => {
+			const matchesMonth = p.plannedDate === currentMonthStr;
+			const isPending = p.isExecuted !== true;
+			const matchesPortfolio =
+				selectedIds.includes("ALL") || selectedIds.includes(p.portfolioId);
+			return matchesMonth && isPending && matchesPortfolio;
+		});
 
 		return {
-			value: activePlans.reduce(
+			value: currentMonthPlans.reduce(
 				(sum, plan) => sum + Number(plan.value || 0),
 				0,
 			),
-			count: activePlans.length,
+			count: currentMonthPlans.length,
 		};
-	}, [selectedIds, plans, initialTotalPlannedValue, initialPlannedCount]);
+	}, [selectedIds, plans, currentMonthStr]);
 
 	// Resolve target portfolio ID for the creation link (falls back to first portfolio when "ALL" is active)
 	const targetPortfolioId =
@@ -79,7 +110,8 @@ export function PlannerHeader({
 				portfolios.length > 0 && (
 					<>
 						<span className="sticky left-0 w-max flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest shrink-0">
-							<Wallet2 className="w-3 h-3 text-theme-primary" /> Podgląd:
+							<Wallet2 className="w-3 h-3 text-theme-primary" /> Wybierz
+							portfel:
 						</span>
 
 						<div className="header-filter-pills">
@@ -92,7 +124,7 @@ export function PlannerHeader({
 									"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
 									selectedIds.includes("ALL")
 										? "bg-theme-primary text-white border-transparent shadow-sm"
-										: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10 hover:text-white",
+										: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
 								)}
 							/>
 							{portfolios.map((p) => {
@@ -111,8 +143,8 @@ export function PlannerHeader({
 											className={cn(
 												"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
 												isSelected
-													? "bg-theme-primary/25 text-white border-theme-primary shadow-sm"
-													: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10 hover:text-white",
+													? "bg-theme-soft text-theme-primary border-theme-border shadow-sm"
+													: "bg-transparent text-slate-300 border-white/20 hover:bg-white/10",
 											)}
 										/>
 									</div>
@@ -120,7 +152,7 @@ export function PlannerHeader({
 							})}
 						</div>
 
-						{/* High-contrast creation CTA aligned to the right edge on larger screens */}
+						{/* Primary creation CTA separated visually and aligned to the right edge */}
 						{targetPortfolioId && (
 							<Link
 								href={`/dashboard/${targetPortfolioId}/add-asset?source=planner`}
@@ -135,20 +167,23 @@ export function PlannerHeader({
 			}
 			mainStatLabel={
 				<>
-					<TrendingUp className="w-3.5 h-3.5" />
-					<span>Planowana wartość na kolejny miesiąc</span>
+					<TrendingUp className="w-3.5 h-3.5 text-slate-300" />
+					<span>Planowana wartość na bieżący miesiąc</span>
+					<span suppressHydrationWarning className="font-mono text-slate-400">
+						({currentMonthStr})
+					</span>
 				</>
 			}
 			mainStatValue={formatCurrency(convertPLN(dynamicStats.value))}
 			mainStatSuffix={currencySymbol}
 			secondaryStats={
 				<ValueCard
-					label="Zaplanowane aktywa"
+					label="Oczekujące w tym miesiącu"
 					icon={CalendarClock}
 					className="text-white"
 				>
 					<div className="flex items-baseline gap-1.5 font-mono tabular-nums">
-						<span className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+						<span className="text-xl sm:text-2xl font-bold tracking-tight text-theme-primary drop-shadow-[0_0_8px_rgba(59,130,246,0.4)]">
 							{dynamicStats.count}
 						</span>
 						<span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest">

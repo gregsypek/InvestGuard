@@ -103,7 +103,9 @@ export function MonthlyPurchasesSection({
 	);
 
 	const targetPortfolioId =
-		selectedIds.find((id) => id !== "ALL") || portfolios[0]?.id;
+		selectedIds.find(
+			(id) => id !== "ALL" && portfolios.some((p) => p.id === id),
+		) || portfolios[0]?.id;
 
 	const currentMonthKey = useMemo(() => getMonthKey(new Date()), []);
 
@@ -118,6 +120,9 @@ export function MonthlyPurchasesSection({
 	}, [scopedBuyTransactions, currentMonthKey]);
 
 	const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
+	const effectiveSelectedMonth = availableMonths.includes(selectedMonth)
+		? selectedMonth
+		: currentMonthKey;
 	const [sortBy, setSortBy] = useState<SortOption>("VALUE");
 	const [filterCategory, setFilterCategory] = useState<string>("ALL");
 	const [visibleCount, setVisibleCount] = useState<number>(6);
@@ -168,7 +173,7 @@ export function MonthlyPurchasesSection({
 
 	const monthlyAggregated = useMemo<AggregatedMonthlyAsset[]>(() => {
 		const monthTxs = scopedBuyTransactions.filter(
-			(tx) => getMonthKey(tx.executedAt) === selectedMonth,
+			(tx) => getMonthKey(tx.executedAt) === effectiveSelectedMonth,
 		);
 
 		const grouped = new Map<
@@ -259,7 +264,7 @@ export function MonthlyPurchasesSection({
 					: 0;
 
 			const syntheticAsset: Asset = {
-				id: `monthly-${selectedMonth}-${item.key}`,
+				id: `monthly-${effectiveSelectedMonth}-${item.key}`,
 				portfolioId: item.portfolioId,
 				name: item.name,
 				ticker: item.ticker,
@@ -295,7 +300,7 @@ export function MonthlyPurchasesSection({
 		});
 
 		return results;
-	}, [scopedBuyTransactions, selectedMonth, assetValuationLookup]);
+	}, [scopedBuyTransactions, assetValuationLookup, effectiveSelectedMonth]);
 
 	const activeCategories = useMemo(() => {
 		const cats = new Set<string>();
@@ -305,12 +310,17 @@ export function MonthlyPurchasesSection({
 		return Array.from(cats);
 	}, [monthlyAggregated]);
 
+	const effectiveCategory =
+		filterCategory === "ALL" || activeCategories.includes(filterCategory)
+			? filterCategory
+			: "ALL";
+
 	const filteredAndSorted = useMemo(() => {
 		const filtered =
-			filterCategory === "ALL"
+			effectiveCategory === "ALL"
 				? monthlyAggregated
 				: monthlyAggregated.filter(
-						(item) => item.asset.category === filterCategory,
+						(item) => item.asset.category === effectiveCategory,
 					);
 
 		return [...filtered].sort((a, b) => {
@@ -332,7 +342,7 @@ export function MonthlyPurchasesSection({
 					);
 			}
 		});
-	}, [monthlyAggregated, filterCategory, sortBy]);
+	}, [monthlyAggregated, sortBy, effectiveCategory]);
 
 	const monthTotals = useMemo(() => {
 		let totalInvested = 0;
@@ -365,7 +375,7 @@ export function MonthlyPurchasesSection({
 		};
 	}, [filteredAndSorted]);
 
-	const selectedMonthIndex = availableMonths.indexOf(selectedMonth);
+	const selectedMonthIndex = availableMonths.indexOf(effectiveSelectedMonth);
 	const canGoPrevMonth =
 		selectedMonthIndex >= 0 && selectedMonthIndex < availableMonths.length - 1;
 	const canGoNextMonth = selectedMonthIndex > 0;
@@ -424,7 +434,7 @@ export function MonthlyPurchasesSection({
 								</button>
 
 								<select
-									value={selectedMonth}
+									value={effectiveSelectedMonth}
 									onChange={(e) => handleSelectMonth(e.target.value)}
 									className="h-8 px-3 rounded-lg border border-t-border bg-t-bg-base text-xs font-bold text-t-text-primary capitalize focus:outline-none focus:ring-2 focus:ring-theme-border cursor-pointer"
 								>
@@ -452,7 +462,7 @@ export function MonthlyPurchasesSection({
 
 							<div className="hidden sm:flex items-center gap-1.5 ml-2">
 								{availableMonths.slice(0, 3).map((mKey) => {
-									const isActive = mKey === selectedMonth;
+									const isActive = mKey === effectiveSelectedMonth;
 									return (
 										<button
 											key={mKey}
@@ -559,7 +569,8 @@ export function MonthlyPurchasesSection({
 									onClick={() => setFilterCategory("ALL")}
 									className={cn(
 										"px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer",
-										filterCategory === "ALL"
+										// Was: filterCategory === "ALL"
+										effectiveCategory === "ALL"
 											? "bg-theme-soft text-theme-primary border-theme-border"
 											: "bg-t-bg-panel text-t-text-tertiary border-t-border-subtle hover:text-t-text-primary",
 									)}
@@ -573,7 +584,8 @@ export function MonthlyPurchasesSection({
 										onClick={() => setFilterCategory(cat)}
 										className={cn(
 											"px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer",
-											filterCategory === cat
+											// Was: filterCategory === cat
+											effectiveCategory === cat
 												? "bg-theme-soft text-theme-primary border-theme-border"
 												: "bg-t-bg-panel text-t-text-tertiary border-t-border-subtle hover:text-t-text-primary",
 										)}
@@ -596,7 +608,7 @@ export function MonthlyPurchasesSection({
 								<p className="text-xs text-t-text-tertiary mt-1">
 									W okresie{" "}
 									<span className="capitalize font-semibold">
-										{formatMonthLabel(selectedMonth)}
+										{formatMonthLabel(effectiveSelectedMonth)}
 									</span>{" "}
 									nie zarejestrowano żadnych transakcji kupna.
 								</p>
@@ -639,12 +651,35 @@ export function MonthlyPurchasesSection({
 						</div>
 					)}
 
-					<AccordionInfo
-						des={
-							"Moduł grupuje wyłącznie transakcje kupna (<strong>BUY</strong>) z wybranego miesiąca i wycenia zakupione wtedy jednostki po dzisiejszym kursie rynkowym oraz walutowym (PLN). <strong>Warto wiedzieć:</strong> 1) Pozycje oznaczone stemplem <strong>SPRZEDANE</strong> zostały w całości zamknięte w portfelu — na karcie widnieje włożony wtedy kapitał, ale nie są one wliczane do wyniku otwartych pozycji. 2) Przy częściowej sprzedaży części pakietu wycena nadal opiera się na bieżącej cenie jednostkowej waloru (bez kolejkowania FIFO). 3) Dla obligacji skarbowych (EDO, ROD, COI) dokupywanych w wielu miesiącach narosłe odsetki są uśredniane proporcjonalnie do całej pozycji."
-						}
-						title="Jak czytać to zestawienie?"
-					/>
+					<AccordionInfo title="Jak czytać to zestawienie?">
+						<div className="space-y-2">
+							<p>
+								Moduł grupuje wyłącznie transakcje kupna (<strong>BUY</strong>)
+								z wybranego miesiąca i wycenia zakupione wtedy jednostki po
+								dzisiejszym kursie rynkowym oraz walutowym (PLN).
+							</p>
+							<div>
+								<strong className="block mb-1">Warto wiedzieć:</strong>
+								<ol className="list-decimal space-y-1 pl-4">
+									<li>
+										Pozycje oznaczone stemplem <strong>SPRZEDANE</strong>{" "}
+										zostały w całości zamknięte w portfelu — na karcie widnieje
+										włożony wtedy kapitał, ale nie są one wliczane do wyniku
+										otwartych pozycji.
+									</li>
+									<li>
+										Przy częściowej sprzedaży pakietu wycena nadal opiera się na
+										bieżącej cenie jednostkowej waloru (bez kolejkowania FIFO).
+									</li>
+									<li>
+										Dla obligacji skarbowych (EDO, ROD, COI) dokupywanych w
+										wielu miesiącach narosłe odsetki są uśredniane
+										proporcjonalnie do całej pozycji.
+									</li>
+								</ol>
+							</div>
+						</div>
+					</AccordionInfo>
 				</div>
 			</SectionLayout>
 		</div>

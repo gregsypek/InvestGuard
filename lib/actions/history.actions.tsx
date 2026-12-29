@@ -4,9 +4,10 @@ import { revalidatePath, revalidateTag } from "next/cache";
 
 import { TransactionHistory } from "@prisma/client";
 import { db } from "../db";
+import { getCachedSession } from "@/app/lib/data/session-cache";
 
 export type TransactionWithPortfolio = TransactionHistory & {
-	portfolio: { name: string };
+	portfolio: { name: string; colorTheme?: string | null };
 };
 
 export async function getTransactionHistory(
@@ -21,14 +22,12 @@ export async function getTransactionHistory(
 	try {
 		const skip = (page - 1) * take;
 
-		// 1. Build dynamic search filters (WHERE) scoped strictly to the logged-in user
 		const whereClause: any = {
 			portfolio: {
 				userId,
 			},
 		};
 
-		// Case-insensitive search across assetName and ticker
 		if (search) {
 			whereClause.OR = [
 				{ assetName: { contains: search, mode: "insensitive" } },
@@ -36,17 +35,14 @@ export async function getTransactionHistory(
 			];
 		}
 
-		// Filter by specific asset category
 		if (category && category !== "ALL") {
 			whereClause.category = category;
 		}
 
-		// Filter by specific portfolio ID
 		if (portfolioIdFilter && portfolioIdFilter !== "ALL") {
 			whereClause.portfolioId = portfolioIdFilter;
 		}
 
-		// 2. Build dynamic sorting (ORDER BY)
 		let orderByClause: any = { executedAt: "desc" };
 		switch (sort) {
 			case "date_desc":
@@ -63,7 +59,6 @@ export async function getTransactionHistory(
 				break;
 		}
 
-		// 3. Execute paginated query and total count in parallel with lightweight projection
 		const [transactions, totalCount] = await Promise.all([
 			db.transactionHistory.findMany({
 				where: whereClause,
@@ -79,17 +74,17 @@ export async function getTransactionHistory(
 					executedAt: true,
 					executedValue: true,
 					category: true,
+					rationale: true,
 					comment: true,
 					exchangeRate: true,
 					originalPrice: true,
 					originalCurrency: true,
 					portfolioId: true,
 					portfolio: {
-						select: { name: true },
+						select: { name: true, colorTheme: true },
 					},
 				},
 			}),
-
 			db.transactionHistory.count({
 				where: whereClause,
 			}),
@@ -114,7 +109,24 @@ export async function getTransactionHistory(
 
 export async function deleteHistoryItem(id: string) {
 	try {
-		await db.transactionHistory.delete({ where: { id } });
+		const session = await getCachedSession();
+		if (!session?.user?.id) {
+			return { success: false, error: "Brak autoryzacji" };
+		}
+
+		const deleted = await db.transactionHistory.deleteMany({
+			where: {
+				id,
+				portfolio: {
+					userId: session.user.id,
+				},
+			},
+		});
+
+		if (deleted.count === 0) {
+			return { success: false, error: "Nie znaleziono transakcji" };
+		}
+
 		revalidateTag("snapshots", "max");
 		revalidatePath("/activity");
 		return { success: true };

@@ -378,11 +378,20 @@ export function HistoryChartSection({
 	}, [earliestDate, latestDate]);
 
 	return (
-		<div className="flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-300 w-full">
-			<div className="relative h-[600px] w-full flex flex-col bg-t-bg-panel border border-t-border rounded-2xl md:p-4 shadow-sm gap-4">
+		<div className="flex flex-col gap-4 animate-in fade-in duration-300 w-full">
+			{/* Explicit height is required so Recharts ResponsiveContainer height="100%" does not collapse */}
+			<div
+				aria-busy={isPending}
+				className="relative h-[620px] sm:h-[660px] w-full flex flex-col"
+			>
 				{isPending && (
-					<div className="absolute inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px] rounded-2xl flex items-center justify-center">
-						<Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+					<div
+						role="status"
+						aria-live="polite"
+						className="absolute inset-0 z-40 bg-t-bg-panel/60 backdrop-blur-[2px] rounded-2xl flex items-center justify-center select-none"
+					>
+						<Loader2 className="w-8 h-8 text-(--theme-primary) animate-spin" />
+						<span className="sr-only">Aktualizowanie wykresu...</span>
 					</div>
 				)}
 				<PortfolioChart
@@ -395,19 +404,42 @@ export function HistoryChartSection({
 					onRangeChange={handleRangeChange}
 					isRangeDisabled={isRangeDisabled}
 					showBrush={true}
-					titleInside="Analiza Wartości Kapitału"
-					subtitleInside="Historia wyceny portfela i wkładu własnego"
+					titleInside="Analiza wartości kapitału"
+					subtitleInside={
+						chartMode === "PERCENTAGE"
+							? "Wynik procentowy i obsunięcie kapitału w wybranym okresie"
+							: "Historia wyceny portfela i wkładu własnego"
+					}
 					portfolios={portfolios}
 					onPortfolioToggle={togglePortfolio}
 					activeIds={selectedIds}
 				/>
 			</div>
 
-			<AccordionInfo
-				des={
-					"Wykres prezentuje historyczną wartość kapitału dla wybranych portfeli. <strong>W trybie wyceny (PLN/EUR/USD)</strong> widoczne są dwie główne linie: całkowita wartość aktywów (ciągła) oraz wkład własny (przerywana). <strong>W trybie procentowym (%)</strong> wykres pokazuje czystą stopę zwrotu <strong>TWR</strong> dla wybranego zakresu czasu (odporną na wpłaty i wypłaty). Dolny panel Drawdown korzysta z tej samej krzywej TWR."
-				}
-			/>
+			<AccordionInfo>
+				<div className="space-y-2">
+					<p>
+						Wykres prezentuje historyczną wartość kapitału dla wybranych
+						portfeli.
+					</p>
+					<ul className="list-disc space-y-1 pl-4">
+						<li>
+							<strong>Tryb wyceny (PLN/EUR/USD):</strong> linia ciągła oznacza
+							całkowitą wartość aktywów, a przerywana skumulowany wkład własny.
+						</li>
+						<li>
+							<strong>Tryb procentowy (%):</strong> pokazuje stopę zwrotu{" "}
+							<strong>TWR</strong> dla wybranego zakresu czasu (odporną na
+							wpłaty i wypłaty).
+						</li>
+						<li>
+							<strong>Panel Drawdown:</strong> liczy obsunięcie od
+							dotychczasowego szczytu na tej samej krzywej TWR; możesz go ukryć
+							przyciskiem nad dolnym wykresem.
+						</li>
+					</ul>
+				</div>
+			</AccordionInfo>
 		</div>
 	);
 }

@@ -2,6 +2,7 @@
 
 import { History, Plus, Wallet2 } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
+import { useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { AppHeaderLayout } from "./shared/AppHeaderLayout";
@@ -13,12 +14,16 @@ import { cn } from "@/lib/utils";
 import { useChartContext } from "./providers/ChartProvider";
 
 interface ActivityHeaderProps {
-	totalTransactions: number;
-	hasActiveFilters: boolean;
+	totalTransactions?: number;
+	hasActiveFilters?: boolean;
+	defaultPortfolioId?: string;
 	portfolios: PortfolioWithAssets[];
 }
 
-export function ActivityHeader({ portfolios }: ActivityHeaderProps) {
+export function ActivityHeader({
+	defaultPortfolioId,
+	portfolios,
+}: ActivityHeaderProps) {
 	const { selectedIds, setSelectedIds, currency, convertPLN } =
 		useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -26,19 +31,32 @@ export function ActivityHeader({ portfolios }: ActivityHeaderProps) {
 	const router = useRouter();
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
+	const lastSyncedRef = useRef<string | null>(null);
 
-	// Update local portfolio context and sync URL query param for server-side table filtering
+	// Resolve server-provided filter (falling back safely if ID no longer exists)
+	const resolvedDefaultId =
+		defaultPortfolioId &&
+		(defaultPortfolioId === "ALL" ||
+			portfolios.some((p) => p.id === defaultPortfolioId))
+			? defaultPortfolioId
+			: "ALL";
+
+	// Sync ChartContext when route/URL/cookie default changes without overriding manual chart toggles
+	useEffect(() => {
+		if (lastSyncedRef.current !== resolvedDefaultId) {
+			lastSyncedRef.current = resolvedDefaultId;
+			setSelectedIds([resolvedDefaultId]);
+		}
+	}, [resolvedDefaultId, setSelectedIds]);
+
 	const handleSelectPortfolio = (id: string) => {
+		lastSyncedRef.current = id;
 		setSelectedIds([id]);
 
 		const params = new URLSearchParams(searchParams.toString());
-
-		if (id === "ALL") {
-			params.delete("portfolio");
-		} else {
-			params.set("portfolio", id);
-		}
-
+		// Always write portfolioId explicitly (including "ALL") so page.tsx does not snap back to cookie
+		params.delete("portfolio");
+		params.set("portfolioId", id);
 		params.delete("page");
 
 		router.push(`${pathname}?${params.toString()}`, { scroll: false });
@@ -51,23 +69,25 @@ export function ActivityHeader({ portfolios }: ActivityHeaderProps) {
 				"Nieznany Portfel"
 			: "Wiele Portfeli";
 
-	const dynamicTotalValue = portfolios
-		.filter((p) => selectedIds.includes("ALL") || selectedIds.includes(p.id))
-		.reduce(
-			(sum, p) =>
-				sum +
-				p.assets.reduce(
-					(assetSum: number, a) => assetSum + Number(a.currentValue),
-					0,
-				),
-			0,
-		);
+	const activePortfolios = portfolios.filter(
+		(p) => selectedIds.includes("ALL") || selectedIds.includes(p.id),
+	);
 
-	const dynamicTotalTransactions = portfolios
-		.filter((p) => selectedIds.includes("ALL") || selectedIds.includes(p.id))
-		.reduce((sum, p) => sum + (p.transactionHistories?.length || 0), 0);
+	const dynamicTotalValue = activePortfolios.reduce(
+		(sum, p) =>
+			sum +
+			p.assets.reduce(
+				(assetSum: number, a) => assetSum + Number(a.currentValue),
+				0,
+			),
+		0,
+	);
 
-	// Resolve target portfolio ID for the creation CTA (falls back to first portfolio when "ALL" is active)
+	const dynamicTotalTransactions = activePortfolios.reduce(
+		(sum, p) => sum + (p.transactionHistories?.length || 0),
+		0,
+	);
+
 	const targetPortfolioId =
 		selectedIds.find((id) => id !== "ALL") || portfolios[0]?.id;
 
@@ -125,7 +145,6 @@ export function ActivityHeader({ portfolios }: ActivityHeaderProps) {
 							})}
 						</div>
 
-						{/* Primary creation CTA aligned to the right edge of the filter bar */}
 						{targetPortfolioId && (
 							<Link
 								href={`/dashboard/${targetPortfolioId}/add-asset?source=activity`}
@@ -140,18 +159,24 @@ export function ActivityHeader({ portfolios }: ActivityHeaderProps) {
 			}
 			mainStatLabel={
 				<>
-					<History className="w-3.5 h-3.5" />
-					<span>Wszystkie Zarejestrowane</span>
+					<Wallet2 className="w-3.5 h-3.5 text-slate-300" />
+					<span>Bieżąca Wycena</span>
 				</>
 			}
-			mainStatValue={dynamicTotalTransactions}
-			mainStatSuffix="szt."
+			mainStatValue={formatCurrency(convertPLN(dynamicTotalValue))}
+			mainStatSuffix={currencySymbol}
 			secondaryStats={
-				<ValueCard label="Bieżąca Wycena" icon={Wallet2} className="text-white">
-					<div className="flex items-baseline gap-1.5 font-mono">
-						<span className="text-xl sm:text-2xl font-bold tracking-tight text-emerald-400 drop-shadow-[0_0_8px_rgba(16,185,129,0.4)]">
-							{formatCurrency(convertPLN(dynamicTotalValue), 0)}
-							{currencySymbol}
+				<ValueCard
+					label="Wszystkie Zarejestrowane"
+					icon={History}
+					className="text-white"
+				>
+					<div className="flex items-baseline gap-1.5 font-mono tabular-nums">
+						<span className="text-xl sm:text-2xl font-bold tracking-tight text-theme-primary drop-shadow-[0_0_8px_rgba(59,130,246,0.4)]">
+							{dynamicTotalTransactions}
+						</span>
+						<span className="text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+							szt.
 						</span>
 					</div>
 				</ValueCard>

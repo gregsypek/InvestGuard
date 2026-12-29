@@ -7,7 +7,6 @@ import {
 	PaginationNext,
 	PaginationPrevious,
 } from "@/components/ui/pagination";
-import { SectionNavTabs, SectionTab } from "@/components/shared/SectionNavTabs";
 import {
 	calculateLiveBondValue,
 	getBondDictionaries,
@@ -24,17 +23,9 @@ import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { formatCurrency } from "@/lib/utils/format-currency";
 import { getCachedSession } from "@/app/lib/data/session-cache";
-// import { getCachedSession } from "@/lib/data/session-cache";
 import { getPortfolioSnapshotsHistory } from "@/lib/history-engine";
 import { getTransactionHistory } from "@/lib/actions/history.actions";
 import { redirect } from "next/navigation";
-
-const ACTIVITY_SECTIONS: SectionTab[] = [
-	{ id: "section-stats", label: "Statystyki", iconName: "BarChart3" },
-	{ id: "section-history-chart", label: "Wykres", iconName: "ChartArea" },
-	{ id: "section-monthly-cards", label: "Zakupy", iconName: "History" },
-	{ id: "section-activity-table", label: "Rejestr", iconName: "ListOrdered" },
-];
 
 export default async function ActivityPage({
 	searchParams,
@@ -49,7 +40,6 @@ export default async function ActivityPage({
 		range?: string;
 	}>;
 }) {
-	// Resolve deduplicated session, cookies, and searchParams concurrently
 	const [session, cookieStore, resolvedParams] = await Promise.all([
 		getCachedSession(),
 		cookies(),
@@ -59,16 +49,18 @@ export default async function ActivityPage({
 	if (!session?.user?.id) redirect("/sign-in");
 
 	const userId = session.user.id;
-	const defaultPortfolioId = cookieStore.get("selectedPortfolioId")?.value;
+	const defaultCookiePortfolioId = cookieStore.get(
+		"selectedPortfolioId",
+	)?.value;
 
-	const currentPage = Number(resolvedParams.page) || 1;
+	const currentPage = Math.max(1, Number(resolvedParams.page) || 1);
 	const search = resolvedParams.search || "";
 	const category = resolvedParams.category || "ALL";
 	const sort = resolvedParams.sort || "date_desc";
 	const portfolioFilter =
-		resolvedParams.portfolio ||
 		resolvedParams.portfolioId ||
-		defaultPortfolioId ||
+		resolvedParams.portfolio ||
+		defaultCookiePortfolioId ||
 		"ALL";
 
 	const hasActiveFilters =
@@ -88,7 +80,6 @@ export default async function ActivityPage({
 			: {}),
 	};
 
-	// Fetch portfolios, paginated ledger, and KPI aggregates in a single parallel batch
 	const [rawUserPortfolios, result, kpiGrouped] = await Promise.all([
 		db.portfolio.findMany({
 			where: { userId },
@@ -121,6 +112,14 @@ export default async function ActivityPage({
 		return <PortfolioEmptyState variant="PORTFOLIOS" />;
 	}
 
+	// Recover cleanly from stale cookie or invalid/unauthorized portfolioId param
+	if (
+		portfolioFilter !== "ALL" &&
+		!rawUserPortfolios.some((p) => p.id === portfolioFilter)
+	) {
+		redirect("/activity?portfolioId=ALL");
+	}
+
 	if (!result.success || !result.data) {
 		return (
 			<div className="flex flex-col items-center justify-center h-[50vh] text-rose-500 space-y-4">
@@ -136,7 +135,6 @@ export default async function ActivityPage({
 		return <PortfolioEmptyState variant="ACTIVITY" />;
 	}
 
-	// Enrich bond assets with live accrued interest only when bonds exist
 	const hasBonds = rawUserPortfolios.some((p) =>
 		p.assets.some((a) => a.category === "BONDS"),
 	);
@@ -173,20 +171,17 @@ export default async function ActivityPage({
 			userId,
 		);
 
-	// Derive filtered BUY transactions in memory from already fetched portfolio histories (avoids extra DB query)
-	const buyTransactions = rawUserPortfolios
+	// Full transaction list across user's portfolios for accurate chart markers (independent of table pagination)
+	const allChartTransactions = rawUserPortfolios
 		.flatMap((p) => p.transactionHistories)
-		.filter(
-			(tx) =>
-				tx.type === "BUY" &&
-				tx.category !== "CASH" &&
-				(portfolioFilter === "ALL" || tx.portfolioId === portfolioFilter) &&
-				(category === "ALL" || tx.category === (category as Category)),
-		)
 		.sort(
 			(a, b) =>
 				new Date(b.executedAt).getTime() - new Date(a.executedAt).getTime(),
-		)
+		);
+
+	// All non-CASH BUY rows; MonthlyPurchasesSection filters client-side by selectedIds
+	const buyTransactions = allChartTransactions
+		.filter((tx) => tx.type === "BUY" && tx.category !== "CASH")
 		.map((tx) => ({
 			id: tx.id,
 			portfolioId: tx.portfolioId,
@@ -233,10 +228,12 @@ export default async function ActivityPage({
 	const createPageUrl = (pageNumber: number) => {
 		const params = new URLSearchParams();
 		if (resolvedParams.search) params.set("search", resolvedParams.search);
-		if (resolvedParams.category)
+		if (resolvedParams.category && resolvedParams.category !== "ALL") {
 			params.set("category", resolvedParams.category);
+		}
 		if (resolvedParams.sort) params.set("sort", resolvedParams.sort);
-		if (portfolioFilter !== "ALL") params.set("portfolio", portfolioFilter);
+		if (resolvedParams.range) params.set("range", resolvedParams.range);
+		params.set("portfolioId", portfolioFilter);
 		params.set("page", pageNumber.toString());
 		return `/activity?${params.toString()}`;
 	};
@@ -246,11 +243,10 @@ export default async function ActivityPage({
 			<ActivityHeader
 				totalTransactions={meta.totalCount}
 				hasActiveFilters={hasActiveFilters}
+				defaultPortfolioId={portfolioFilter}
 				portfolios={userPortfolios}
 			/>
-			<SectionNavTabs sections={ACTIVITY_SECTIONS} />
 
-			{/* KPI summary cards for transaction history */}
 			<div id="section-stats" className="scroll-mt-20">
 				<SectionLayout
 					title="Statystyki Operacji"
@@ -281,7 +277,7 @@ export default async function ActivityPage({
 							<span className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest block mb-1">
 								Średnia Transakcja
 							</span>
-							<span className="text-2xl font-black text-blue-500 tabular-nums tracking-tight">
+							<span className="text-2xl font-black text-theme-primary tabular-nums tracking-tight">
 								{formatCurrency(avgTransactionValue, 0)}{" "}
 								<span className="text-xs font-bold text-t-text-tertiary">
 									PLN
@@ -329,7 +325,7 @@ export default async function ActivityPage({
 					</div>
 				</SectionLayout>
 			</div>
-			{/* SECTION 2: CHART ANALYSIS */}
+
 			<div id="section-history-chart" className="scroll-mt-20">
 				<SectionLayout
 					title="Analiza Wykresowa"
@@ -339,19 +335,19 @@ export default async function ActivityPage({
 				>
 					<HistoryChartSection
 						portfolios={userPortfolios}
-						transactions={transactions}
+						transactions={allChartTransactions as any}
 						simulatedSnapshots={simulatedSnapshots}
 						realSnapshots={realSnapshots}
 						oldestRealSnapshotDate={oldestRealSnapshotDate}
 					/>
 				</SectionLayout>
 			</div>
-			{/* SECTION 3: MONTHLY PURCHASES CARDS */}
+
 			<MonthlyPurchasesSection
 				buyTransactions={buyTransactions}
 				portfolios={userPortfolios}
 			/>
-			{/* SECTION 4: TRANSACTION LEDGER */}
+
 			<div id="section-activity-table" className="scroll-mt-20">
 				<SectionLayout
 					title="Rejestr Transakcji"
@@ -362,10 +358,11 @@ export default async function ActivityPage({
 					<ActivityTable
 						transactions={transactions}
 						portfolios={userPortfolios}
+						defaultPortfolioId={portfolioFilter}
 					/>
 				</SectionLayout>
 			</div>
-			{/* PAGINATION */}
+
 			{meta.totalPages > 1 && (
 				<div className="pt-2 pb-12 flex justify-center">
 					<Pagination>

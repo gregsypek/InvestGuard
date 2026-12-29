@@ -78,9 +78,36 @@ interface PortfolioChartProps {
 
 const TIME_RANGES = ["1W", "1M", "3M", "YTD", "1Y", "3Y", "5Y", "MAX"];
 
-const getEndOfDayTime = (dateStr: string) => {
-	const [year, month, day] = dateStr.split("-").map(Number);
-	return new Date(year, month - 1, day, 23, 59, 59, 999).getTime();
+const getUtcDayKey = (dateInput: string | Date): string => {
+	if (typeof dateInput === "string" && /^\d{4}-\d{2}-\d{2}/.test(dateInput)) {
+		return dateInput.slice(0, 10);
+	}
+	const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+	return d.toISOString().slice(0, 10);
+};
+
+const parseLocalDate = (dateStr: string): Date => {
+	const [year, month, day] = dateStr.slice(0, 10).split("-").map(Number);
+	return new Date(year, month - 1, day);
+};
+
+const getChartTxMeta = (type: string) => {
+	if (type === "BUY" || type === "DEPOSIT") {
+		return {
+			label: "Kupno / Wpłata",
+			colorClass: "text-emerald-500 font-bold",
+		};
+	}
+	if (type === "INTEREST") {
+		return {
+			label: "Odsetki / Dywidenda",
+			colorClass: "text-purple-500 font-bold",
+		};
+	}
+	if (type === "UPDATE") {
+		return { label: "Korekta", colorClass: "text-theme-primary font-bold" };
+	}
+	return { label: "Sprzedaż / Wypłata", colorClass: "text-rose-500 font-bold" };
 };
 
 const formatPercentageTick = (val: number) => {
@@ -175,13 +202,17 @@ export function PortfolioChart({
 
 	const mergedData: MergedDataPoint[] = useMemo(() => {
 		if (!data || data.length === 0) return [];
-		const txsWithTime = transactions.map((t) => {
-			const txDateStr = t.executedAt || t.date;
-			return {
-				...t,
-				parsedTime: txDateStr ? new Date(txDateStr).getTime() : 0,
-			};
-		});
+
+		const txsWithDay = transactions
+			.filter((t) => t.type !== "UPDATE")
+			.map((t) => {
+				const txDateStr = t.executedAt || t.date;
+				return {
+					...t,
+					dayKey: txDateStr ? getUtcDayKey(txDateStr) : "",
+				};
+			})
+			.filter((t) => t.dayKey !== "");
 
 		// Compute drawdown on TWR equity curve so cash flows do not mask real losses
 		const getDrawdownSeriesValue = (p: ChartDataPoint) => {
@@ -192,22 +223,14 @@ export function PortfolioChart({
 
 		let maxPeak = -Infinity;
 		return data.map((point, index) => {
-			const currentPointTime = getEndOfDayTime(point.date);
-			const prevPointTime =
-				index > 0
-					? getEndOfDayTime(data[index - 1].date)
-					: new Date(
-							point.date.split("-").map(Number)[0],
-							point.date.split("-").map(Number)[1] - 1,
-							point.date.split("-").map(Number)[2],
-							0,
-							0,
-							0,
-							0,
-						).getTime() - 1;
+			const pointDayKey = getUtcDayKey(point.date);
+			const prevDayKey = index > 0 ? getUtcDayKey(data[index - 1].date) : "";
 
-			const periodTxs = txsWithTime.filter(
-				(t) => t.parsedTime > prevPointTime && t.parsedTime <= currentPointTime,
+			// On the first point, keep only same-day events so pre-window history does not pile up on index 0
+			const periodTxs = txsWithDay.filter((t) =>
+				index === 0
+					? t.dayKey === pointDayKey
+					: t.dayKey > prevDayKey && t.dayKey <= pointDayKey,
 			);
 			const isMulti = periodTxs.length > 1;
 			const hasBuy =
@@ -216,6 +239,7 @@ export function PortfolioChart({
 			const hasSell =
 				!isMulti &&
 				periodTxs.some((t) => t.type === "SELL" || t.type === "WITHDRAWAL");
+			const hasMarker = isMulti || hasBuy || hasSell;
 
 			const ddValue = getDrawdownSeriesValue(point);
 			if (ddValue > maxPeak) maxPeak = ddValue;
@@ -226,7 +250,7 @@ export function PortfolioChart({
 				buyEvent: hasBuy ? point.value : null,
 				sellEvent: hasSell ? point.value : null,
 				multiEvent: isMulti ? point.value : null,
-				txDetails: periodTxs.length > 0 ? periodTxs : null,
+				txDetails: hasMarker ? periodTxs : null,
 				drawdown,
 			};
 		});
@@ -335,13 +359,14 @@ export function PortfolioChart({
 		</div>
 	) : null;
 
-	// Unified chip bar matching PortfolioBenchmarkChart style
+	// Unified chip bar matching PortfolioBenchmarkChart style with per-portfolio theme color
 	const portfoliosOverlay = portfolios?.map((p) => {
 		const isActive = activeIds.includes("ALL") || activeIds.includes(p.id);
 		return (
 			<button
 				key={p.id}
 				type="button"
+				data-theme={p.colorTheme || "blue"}
 				aria-pressed={isActive}
 				onClick={() => onPortfolioToggle?.(p.id)}
 				className={cn(
@@ -464,16 +489,13 @@ export function PortfolioChart({
 					}
 				}}
 				tickFormatter={(val) => {
-					const date = new Date(val);
+					const date = parseLocalDate(val);
 					const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
 						activeRange || "",
 					);
-					return date.toLocaleDateString(
-						"pl-PL",
-						isShortRange
-							? { day: "numeric", month: "short" }
-							: { month: "short", year: "2-digit" },
-					);
+					return format(date, isShortRange ? "d MMM" : "MMM yy", {
+						locale: pl,
+					});
 				}}
 				traveller={(props: any) => {
 					const { x, y, width, height } = props;
@@ -695,60 +717,48 @@ export function PortfolioChart({
 									<X className="w-4 h-4" />
 								</button>
 							</div>
-							{clickedData.txDetails && clickedData.txDetails[txPage] && (
-								<div className="space-y-3">
-									<div className="flex justify-between items-center text-sm border-b border-t-border-subtle pb-2">
-										<span className="text-t-text-tertiary text-xs">Data</span>
-										<span className="font-bold">
-											{format(new Date(clickedData.date), "dd.MM.yyyy")}
-										</span>
+							{(() => {
+								const activeTx = clickedData.txDetails?.[txPage];
+								if (!activeTx) return null;
+								const txMeta = getChartTxMeta(activeTx.type);
+
+								return (
+									<div className="space-y-3">
+										<div className="flex justify-between items-center text-sm border-b border-t-border-subtle pb-2">
+											<span className="text-t-text-tertiary text-xs">Data</span>
+											<span className="font-bold">
+												{format(parseLocalDate(clickedData.date), "dd.MM.yyyy")}
+											</span>
+										</div>
+										<div className="flex justify-between items-center text-sm border-b border-t-border-subtle pb-2">
+											<span className="text-t-text-tertiary text-xs">Typ</span>
+											<span className={txMeta.colorClass}>{txMeta.label}</span>
+										</div>
+										<div className="flex justify-between items-center text-sm border-b border-t-border-subtle pb-2">
+											<span className="text-t-text-tertiary text-xs">
+												Walor
+											</span>
+											<span
+												className="font-medium truncate max-w-[150px] text-right"
+												title={activeTx.assetName || activeTx.ticker || ""}
+											>
+												{activeTx.assetName || activeTx.ticker || "-"}
+											</span>
+										</div>
+										<div className="flex justify-between items-center text-sm">
+											<span className="text-t-text-tertiary text-xs">
+												Kwota
+											</span>
+											<span className="font-mono font-bold text-base tabular-nums">
+												{formatCurrency(
+													convertPLN(Math.abs(activeTx.executedValue || 0)),
+												)}{" "}
+												{currencySymbol}
+											</span>
+										</div>
 									</div>
-									<div className="flex justify-between items-center text-sm border-b border-t-border-subtle pb-2">
-										<span className="text-t-text-tertiary text-xs">Typ</span>
-										<span
-											className={
-												clickedData.txDetails[txPage].type === "BUY" ||
-												clickedData.txDetails[txPage].type === "DEPOSIT"
-													? "text-emerald-500 font-bold"
-													: "text-rose-500 font-bold"
-											}
-										>
-											{clickedData.txDetails[txPage].type === "BUY" ||
-											clickedData.txDetails[txPage].type === "DEPOSIT"
-												? "Kupno / Wpłata"
-												: "Sprzedaż / Wypłata"}
-										</span>
-									</div>
-									<div className="flex justify-between items-center text-sm border-b border-t-border-subtle pb-2">
-										<span className="text-t-text-tertiary text-xs">Walor</span>
-										<span
-											className="font-medium truncate max-w-[150px] text-right"
-											title={
-												clickedData.txDetails[txPage].assetName ||
-												clickedData.txDetails[txPage].ticker ||
-												""
-											}
-										>
-											{clickedData.txDetails[txPage].assetName ||
-												clickedData.txDetails[txPage].ticker ||
-												"-"}
-										</span>
-									</div>
-									<div className="flex justify-between items-center text-sm">
-										<span className="text-t-text-tertiary text-xs">Kwota</span>
-										<span className="font-mono font-bold text-base tabular-nums">
-											{formatCurrency(
-												convertPLN(
-													Math.abs(
-														clickedData.txDetails[txPage].executedValue || 0,
-													),
-												),
-											)}{" "}
-											{currencySymbol}
-										</span>
-									</div>
-								</div>
-							)}
+								);
+							})()}
 						</div>
 					</div>
 				)}
@@ -872,7 +882,7 @@ export function PortfolioChart({
 									}}
 									tickMargin={8}
 									tickFormatter={(val) => {
-										const date = new Date(val);
+										const date = parseLocalDate(val);
 										const isShortRange = ["1W", "1M", "3M", "YTD"].includes(
 											activeRange || "",
 										);
@@ -983,7 +993,7 @@ function CustomTooltip({ active, payload, label, mode }: CustomTooltipProps) {
 		return (
 			<div className="bg-t-bg-panel/95 backdrop-blur-md border border-t-border rounded-xl p-3 shadow-xl">
 				<p className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest mb-1.5">
-					{format(new Date(label), "dd MMM yyyy", { locale: pl })}
+					{format(parseLocalDate(label), "dd MMM yyyy", { locale: pl })}
 				</p>
 				<div className="flex items-center gap-2">
 					<span className="text-xs text-t-text-secondary">
@@ -1019,7 +1029,7 @@ function CustomTooltip({ active, payload, label, mode }: CustomTooltipProps) {
 				)}
 			/>
 			<p className="text-[10px] font-bold text-t-text-tertiary uppercase tracking-widest mb-3 border-b border-t-border pb-1.5">
-				{format(new Date(label), "dd MMMM yyyy", { locale: pl })}
+				{format(parseLocalDate(label), "dd MMMM yyyy", { locale: pl })}
 			</p>
 			<div className="space-y-2.5">
 				<div className="flex justify-between items-center text-xs gap-4">
@@ -1073,43 +1083,41 @@ function CustomTooltip({ active, payload, label, mode }: CustomTooltipProps) {
 					</>
 				)}
 			</div>
-			{totalTxs === 1 && (
-				<div className="mt-3 pt-3 border-t border-t-border-subtle flex flex-col gap-1.5">
-					<span className="text-[9px] font-black text-t-text-tertiary uppercase tracking-widest mb-1">
-						Zdarzenie (Szczegóły)
-					</span>
-					<div className="flex justify-between items-center text-xs">
-						<span className="text-t-text-tertiary">Typ</span>
-						<span
-							className={
-								txs[0].type === "BUY" || txs[0].type === "DEPOSIT"
-									? "text-emerald-500 font-bold"
-									: "text-rose-500 font-bold"
-							}
-						>
-							{txs[0].type === "BUY" || txs[0].type === "DEPOSIT"
-								? "Kupno / Wpłata"
-								: "Sprzedaż / Wypłata"}
-						</span>
-					</div>
-					<div className="flex justify-between items-center text-xs">
-						<span className="text-t-text-tertiary">Walor</span>
-						<span
-							className="font-medium truncate max-w-[120px]"
-							title={txs[0].assetName || txs[0].ticker || ""}
-						>
-							{txs[0].assetName || txs[0].ticker || "-"}
-						</span>
-					</div>
-					<div className="flex justify-between items-center text-xs">
-						<span className="text-t-text-tertiary">Kwota</span>
-						<span className="font-mono font-bold text-t-text-primary tabular-nums">
-							{formatCurrency(convertPLN(Math.abs(txs[0].executedValue || 0)))}{" "}
-							{currencySymbol}
-						</span>
-					</div>
-				</div>
-			)}
+			{totalTxs === 1 &&
+				(() => {
+					const singleTx = txs[0];
+					const txMeta = getChartTxMeta(singleTx.type);
+
+					return (
+						<div className="mt-3 pt-3 border-t border-t-border-subtle flex flex-col gap-1.5">
+							<span className="text-[9px] font-black text-t-text-tertiary uppercase tracking-widest mb-1">
+								Zdarzenie (Szczegóły)
+							</span>
+							<div className="flex justify-between items-center text-xs">
+								<span className="text-t-text-tertiary">Typ</span>
+								<span className={txMeta.colorClass}>{txMeta.label}</span>
+							</div>
+							<div className="flex justify-between items-center text-xs">
+								<span className="text-t-text-tertiary">Walor</span>
+								<span
+									className="font-medium truncate max-w-[120px]"
+									title={singleTx.assetName || singleTx.ticker || ""}
+								>
+									{singleTx.assetName || singleTx.ticker || "-"}
+								</span>
+							</div>
+							<div className="flex justify-between items-center text-xs">
+								<span className="text-t-text-tertiary">Kwota</span>
+								<span className="font-mono font-bold text-t-text-primary tabular-nums">
+									{formatCurrency(
+										convertPLN(Math.abs(singleTx.executedValue || 0)),
+									)}{" "}
+									{currencySymbol}
+								</span>
+							</div>
+						</div>
+					);
+				})()}
 			{totalTxs > 1 && (
 				<>
 					<div className="mt-3 pt-3 border-t border-t-border-subtle flex items-center justify-between mb-2">

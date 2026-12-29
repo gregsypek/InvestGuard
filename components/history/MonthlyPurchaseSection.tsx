@@ -83,28 +83,46 @@ export function MonthlyPurchasesSection({
 	const { currency, convertPLN, selectedIds } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
-	// Use the currently selected portfolio ID, or fall back to the primary portfolio when "ALL" is active
-	const activePortfolioId = selectedIds.find((id) => id !== "ALL");
-	const targetPortfolioId = activePortfolioId || portfolios[0]?.id;
+	const activePortfolios = useMemo(
+		() =>
+			selectedIds.includes("ALL")
+				? portfolios
+				: portfolios.filter((p) => selectedIds.includes(p.id)),
+		[portfolios, selectedIds],
+	);
+
+	const activePortfolioIds = useMemo(
+		() => new Set(activePortfolios.map((p) => p.id)),
+		[activePortfolios],
+	);
+
+	const scopedBuyTransactions = useMemo(
+		() =>
+			buyTransactions.filter((tx) => activePortfolioIds.has(tx.portfolioId)),
+		[buyTransactions, activePortfolioIds],
+	);
+
+	const targetPortfolioId =
+		selectedIds.find((id) => id !== "ALL") || portfolios[0]?.id;
 
 	const currentMonthKey = useMemo(() => getMonthKey(new Date()), []);
 
 	const availableMonths = useMemo(() => {
 		const monthSet = new Set<string>([currentMonthKey]);
-		buyTransactions.forEach((tx) => {
+		scopedBuyTransactions.forEach((tx) => {
 			if (tx.executedAt) {
 				monthSet.add(getMonthKey(tx.executedAt));
 			}
 		});
 		return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
-	}, [buyTransactions, currentMonthKey]);
+	}, [scopedBuyTransactions, currentMonthKey]);
 
 	const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
 	const [sortBy, setSortBy] = useState<SortOption>("VALUE");
 	const [filterCategory, setFilterCategory] = useState<string>("ALL");
 	const [visibleCount, setVisibleCount] = useState<number>(6);
 
-	// Lookup active holdings by ticker and normalized name
+	// Lookup active holdings scoped strictly to selected portfolios
 	const assetValuationLookup = useMemo(() => {
 		const byTicker = new Map<
 			string,
@@ -115,7 +133,7 @@ export function MonthlyPurchasesSection({
 			{ totalQty: number; totalCurrent: number; totalInvested: number }
 		>();
 
-		portfolios.forEach((p) => {
+		activePortfolios.forEach((p) => {
 			p.assets.forEach((asset) => {
 				const cleanTicker = asset.ticker
 					? asset.ticker.split("_")[0].toUpperCase()
@@ -146,10 +164,10 @@ export function MonthlyPurchasesSection({
 		});
 
 		return { byTicker, byName };
-	}, [portfolios]);
+	}, [activePortfolios]);
 
 	const monthlyAggregated = useMemo<AggregatedMonthlyAsset[]>(() => {
-		const monthTxs = buyTransactions.filter(
+		const monthTxs = scopedBuyTransactions.filter(
 			(tx) => getMonthKey(tx.executedAt) === selectedMonth,
 		);
 
@@ -196,7 +214,7 @@ export function MonthlyPurchasesSection({
 					portfolioId: tx.portfolioId,
 					name: displayName,
 					ticker: cleanTicker,
-					category: (tx.category || "CORE") as Category,
+					category: (tx.category || "UNKNOWN") as Category,
 					totalInvested: investedVal,
 					totalQuantity: qtyVal,
 					purchaseCount: 1,
@@ -216,7 +234,6 @@ export function MonthlyPurchasesSection({
 			);
 			const stats = tickerStats || nameStats;
 
-			// Mark position as completely sold when no active units/valuation remain in portfolio
 			const isSold = !stats || stats.totalCurrent <= 0 || stats.totalQty <= 0;
 
 			let estimatedCurrentValue = 0;
@@ -240,7 +257,7 @@ export function MonthlyPurchasesSection({
 				!isSold && item.totalInvested > 0
 					? (profitAmount / item.totalInvested) * 100
 					: 0;
-			// Match all required properties of Prisma Asset model
+
 			const syntheticAsset: Asset = {
 				id: `monthly-${selectedMonth}-${item.key}`,
 				portfolioId: item.portfolioId,
@@ -278,7 +295,7 @@ export function MonthlyPurchasesSection({
 		});
 
 		return results;
-	}, [buyTransactions, selectedMonth, assetValuationLookup]);
+	}, [scopedBuyTransactions, selectedMonth, assetValuationLookup]);
 
 	const activeCategories = useMemo(() => {
 		const cats = new Set<string>();
@@ -317,7 +334,6 @@ export function MonthlyPurchasesSection({
 		});
 	}, [monthlyAggregated, filterCategory, sortBy]);
 
-	// Compute summary separately for still-held positions vs completely sold ones
 	const monthTotals = useMemo(() => {
 		let totalInvested = 0;
 		let activeInvested = 0;
@@ -379,7 +395,7 @@ export function MonthlyPurchasesSection({
 							icon={Plus}
 							variant="outline"
 							href={`/dashboard/${targetPortfolioId}/add-asset?source=activity`}
-							className="border-slate-800 bg-slate-800 dark:hover:text-slate-300 text-slate-300 dark:text-theme-primary hover:text-theme-primary"
+							className="border-theme-border bg-theme-soft text-theme-primary hover:bg-theme-primary hover:text-white"
 						/>
 					)
 				}
@@ -389,7 +405,7 @@ export function MonthlyPurchasesSection({
 					<div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-3.5 sm:p-4 rounded-2xl border border-t-border bg-t-bg-panel">
 						<div className="flex items-center flex-wrap gap-2">
 							<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary flex items-center gap-1.5 mr-1">
-								<Calendar className="w-3.5 h-3.5 text-blue-500" />
+								<Calendar className="w-3.5 h-3.5 text-theme-primary" />
 								Miesiąc:
 							</span>
 
@@ -410,7 +426,7 @@ export function MonthlyPurchasesSection({
 								<select
 									value={selectedMonth}
 									onChange={(e) => handleSelectMonth(e.target.value)}
-									className="h-8 px-3 rounded-lg border border-t-border bg-t-bg-base text-xs font-bold text-t-text-primary capitalize focus:outline-none focus:ring-2 focus:ring-blue-500/40 cursor-pointer"
+									className="h-8 px-3 rounded-lg border border-t-border bg-t-bg-base text-xs font-bold text-t-text-primary capitalize focus:outline-none focus:ring-2 focus:ring-theme-border cursor-pointer"
 								>
 									{availableMonths.map((monthKey) => (
 										<option key={monthKey} value={monthKey}>
@@ -445,7 +461,7 @@ export function MonthlyPurchasesSection({
 											className={cn(
 												"px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer",
 												isActive
-													? "bg-blue-500/15 text-blue-400 border-blue-500/40"
+													? "bg-theme-soft text-theme-primary border-theme-border"
 													: "bg-black/5 dark:bg-white/5 text-t-text-tertiary border-t-border-subtle hover:text-t-text-primary",
 											)}
 										>
@@ -464,7 +480,7 @@ export function MonthlyPurchasesSection({
 									<span className="text-[9px] font-bold uppercase tracking-widest text-t-text-tertiary">
 										Zainwestowano
 									</span>
-									<span className="font-mono text-sm font-bold text-t-text-primary">
+									<span className="font-mono text-sm font-bold text-t-text-primary tabular-nums">
 										{formatCurrency(convertPLN(monthTotals.totalInvested))}{" "}
 										<span className="text-[10px] text-t-text-tertiary">
 											{currencySymbol}
@@ -483,7 +499,7 @@ export function MonthlyPurchasesSection({
 									<span className="text-[9px] font-bold uppercase tracking-widest text-t-text-tertiary">
 										Wartość otwartych
 									</span>
-									<span className="font-mono text-sm font-bold text-t-text-primary">
+									<span className="font-mono text-sm font-bold text-t-text-primary tabular-nums">
 										{formatCurrency(convertPLN(monthTotals.activeCurrent))}{" "}
 										<span className="text-[10px] text-t-text-tertiary">
 											{currencySymbol}
@@ -497,7 +513,7 @@ export function MonthlyPurchasesSection({
 									</span>
 									<span
 										className={cn(
-											"font-mono text-sm font-black",
+											"font-mono text-sm font-black tabular-nums",
 											monthTotals.profit >= 0
 												? "text-emerald-500"
 												: "text-rose-500",
@@ -544,7 +560,7 @@ export function MonthlyPurchasesSection({
 									className={cn(
 										"px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer",
 										filterCategory === "ALL"
-											? "bg-blue-500/15 text-blue-400 border-blue-500/40"
+											? "bg-theme-soft text-theme-primary border-theme-border"
 											: "bg-t-bg-panel text-t-text-tertiary border-t-border-subtle hover:text-t-text-primary",
 									)}
 								>
@@ -558,7 +574,7 @@ export function MonthlyPurchasesSection({
 										className={cn(
 											"px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer",
 											filterCategory === cat
-												? "bg-blue-500/15 text-blue-400 border-blue-500/40"
+												? "bg-theme-soft text-theme-primary border-theme-border"
 												: "bg-t-bg-panel text-t-text-tertiary border-t-border-subtle hover:text-t-text-primary",
 										)}
 									>
@@ -606,7 +622,7 @@ export function MonthlyPurchasesSection({
 								<button
 									type="button"
 									onClick={() => setVisibleCount((prev) => prev + 6)}
-									className="flex-1 h-11 rounded-xl bg-theme-soft border border-blue-500/20 hover:bg-blue-500/20 text-[10px] font-bold uppercase tracking-widest text-theme-primary transition-all flex items-center justify-center cursor-pointer"
+									className="flex-1 h-11 rounded-xl bg-theme-soft border border-theme-border hover:opacity-90 text-[10px] font-bold uppercase tracking-widest text-theme-primary transition-all flex items-center justify-center cursor-pointer"
 								>
 									Pokaż więcej ({filteredAndSorted.length - visibleCount})
 								</button>
@@ -623,11 +639,11 @@ export function MonthlyPurchasesSection({
 						</div>
 					)}
 
-					{/* User-facing methodology & edge-case guide */}
 					<AccordionInfo
 						des={
 							"Moduł grupuje wyłącznie transakcje kupna (<strong>BUY</strong>) z wybranego miesiąca i wycenia zakupione wtedy jednostki po dzisiejszym kursie rynkowym oraz walutowym (PLN). <strong>Warto wiedzieć:</strong> 1) Pozycje oznaczone stemplem <strong>SPRZEDANE</strong> zostały w całości zamknięte w portfelu — na karcie widnieje włożony wtedy kapitał, ale nie są one wliczane do wyniku otwartych pozycji. 2) Przy częściowej sprzedaży części pakietu wycena nadal opiera się na bieżącej cenie jednostkowej waloru (bez kolejkowania FIFO). 3) Dla obligacji skarbowych (EDO, ROD, COI) dokupywanych w wielu miesiącach narosłe odsetki są uśredniane proporcjonalnie do całej pozycji."
 						}
+						title="Jak czytać to zestawienie?"
 					/>
 				</div>
 			</SectionLayout>

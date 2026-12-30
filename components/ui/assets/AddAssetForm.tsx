@@ -4,7 +4,13 @@ import * as z from "zod";
 
 import { CATEGORY_LABELS, COLORS } from "@/lib/constants";
 import {
-	Coins,
+	Form,
+	FormControl,
+	FormField,
+	FormItem,
+	FormLabel,
+} from "@/components/ui/form";
+import {
 	Landmark,
 	Loader2,
 	PlusCircle,
@@ -12,13 +18,6 @@ import {
 	TrendingUp,
 	Wand2,
 } from "lucide-react";
-import {
-	Form,
-	FormControl,
-	FormField,
-	FormItem,
-	FormLabel,
-} from "@/components/ui/form";
 import {
 	Select,
 	SelectContent,
@@ -28,7 +27,7 @@ import {
 } from "@/components/ui/select";
 import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { AddAssetSchema } from "@/lib/validations/asset";
 import AddBondForm from "./AddBondForm";
@@ -45,11 +44,16 @@ import { zodResolver } from "@hookform/resolvers/zod";
 
 type AddAssetFormValues = z.infer<typeof AddAssetSchema>;
 
+const getTodayLocalDate = (): string => {
+	const now = new Date();
+	const offsetMs = now.getTimezoneOffset() * 60_000;
+	return new Date(now.getTime() - offsetMs).toISOString().split("T")[0];
+};
+
 export default function AddAssetForm({
 	portfolioId,
 	allowedCategories = [],
 	existingAssets = [],
-	userRole,
 }: {
 	portfolioId: string;
 	allowedCategories?: AssetCategory[];
@@ -62,16 +66,15 @@ export default function AddAssetForm({
 	userRole: "ADMIN" | "SUBSCRIBER" | "REGULAR";
 }) {
 	const searchParams = useSearchParams();
+	const pathname = usePathname();
 	const router = useRouter();
+
 	const [isPending, setIsPending] = useState(false);
 	const [isMagicLoading, setIsMagicLoading] = useState(false);
 	const [applySpread, setApplySpread] = useState(false);
 	const [spreadValue, setSpreadValue] = useState(0.5);
-
 	const [rawMagicValue, setRawMagicValue] = useState<number | null>(null);
-	const [transactionDate, setTransactionDate] = useState(
-		new Date().toISOString().split("T")[0],
-	);
+	const [transactionDate, setTransactionDate] = useState(getTodayLocalDate);
 
 	const filteredCategories = useMemo(
 		() => allowedCategories.filter((cat) => cat !== "BONDS"),
@@ -119,15 +122,13 @@ export default function AddAssetForm({
 	const quantityValue = useWatch({
 		control: form.control,
 		name: "quantity",
-	}) as number | undefined;
+	}) as number | string | undefined;
 
 	const isAddingNew = selectedAssetId === "new";
 	const isCash = selectedCategory === "CASH";
 	const isBooster = selectedCategory === "BOOSTER";
-
 	const isManualAsset =
 		selectedCategory === "REAL_ESTATE" || selectedCategory === "CUSTOM";
-
 	const isBondOnly =
 		allowedCategories.includes("BONDS") && filteredCategories.length === 0;
 
@@ -143,7 +144,7 @@ export default function AddAssetForm({
 		if (isCash) {
 			form.setValue("ticker", "CASH");
 			form.setValue("name", "Gotówka");
-			form.setValue("investedCapital", quantityValue || 0);
+			form.setValue("investedCapital", Number(quantityValue) || 0);
 		}
 	}, [isCash, quantityValue, form]);
 
@@ -153,7 +154,7 @@ export default function AddAssetForm({
 			if (!currentTicker || !currentTicker.startsWith("MANUAL_")) {
 				form.setValue("ticker", `MANUAL_${Date.now()}`);
 			}
-			if (form.getValues("quantity") === 0) {
+			if (Number(form.getValues("quantity")) === 0) {
 				form.setValue("quantity", 1);
 			}
 		}
@@ -184,7 +185,7 @@ export default function AddAssetForm({
 		const currentQty = Number(form.getValues("quantity"));
 
 		if (!currentTicker || currentQty <= 0) {
-			toast.error("Wpisz Ticker i Ilość, aby użyć magii!");
+			toast.error("Wpisz Ticker i Ilość, aby użyć kalkulatora.");
 			return;
 		}
 
@@ -227,10 +228,15 @@ export default function AddAssetForm({
 			toast.success(result.message);
 			form.reset({
 				...data,
-				quantity: 0,
-				investedCapital: 0,
 				existingAssetId: "new",
+				ticker: isCash ? "CASH" : isManualAsset ? `MANUAL_${Date.now()}` : "",
+				name: isCash ? "Gotówka" : "",
+				quantity: isManualAsset ? 1 : 0,
+				investedCapital: 0,
+				conviction: 50,
+				rationale: "",
 			});
+			setRawMagicValue(null);
 			router.refresh();
 		} else {
 			toast.error(result.message);
@@ -238,23 +244,22 @@ export default function AddAssetForm({
 		setIsPending(false);
 	};
 
-	// 🚀 ZMIANA: Zastosowano `focus:border-theme-primary` aby styl podążał za globalnym motywem!
 	const inputStyles =
-		"h-12 w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-theme-primary rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
+		"h-11 w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-theme-primary rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
 
 	return (
-		<div className="space-y-6 md:space-y-8 animate-in fade-in duration-300">
-			{/* ZAKŁADKI (Segmented Control) - 🚀 ZMIANA: Responsywny kontener w-full na mobile */}
-			<div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-1.5 w-full sm:w-fit bg-t-bg-base/50 dark:bg-black/20 rounded-xl border border-t-border-subtle">
+		<div className="space-y-6 animate-in fade-in duration-300">
+			{/* Segmented mode switcher */}
+			<div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 p-1 w-full sm:w-fit bg-t-bg-base/50 dark:bg-black/20 rounded-xl border border-t-border-subtle">
 				{!isBondOnly && (
 					<button
 						type="button"
 						onClick={() => {
-							router.push(window.location.pathname);
+							router.replace(pathname, { scroll: false });
 							form.setValue("existingAssetId", "new");
 						}}
 						className={cn(
-							"flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap",
+							"flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer",
 							viewMode === "asset" && isAddingNew
 								? "bg-t-bg-panel shadow-sm text-t-text-primary border border-t-border"
 								: "text-t-text-tertiary border border-transparent hover:text-t-text-primary",
@@ -267,11 +272,11 @@ export default function AddAssetForm({
 					<button
 						type="button"
 						onClick={() => {
-							router.push(window.location.pathname);
+							router.replace(pathname, { scroll: false });
 							form.setValue("existingAssetId", filteredExistingAssets[0].id);
 						}}
 						className={cn(
-							"flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap",
+							"flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer",
 							viewMode === "asset" && !isAddingNew
 								? "bg-t-bg-panel shadow-sm text-t-text-primary border border-t-border"
 								: "text-t-text-tertiary border border-transparent hover:text-t-text-primary",
@@ -280,13 +285,14 @@ export default function AddAssetForm({
 						<Recycle size={14} /> Dokup istniejące
 					</button>
 				)}
-
 				{allowedCategories.includes("BONDS") && (
 					<button
 						type="button"
-						onClick={() => router.push("?view=bond")}
+						onClick={() =>
+							router.replace(`${pathname}?view=bond`, { scroll: false })
+						}
 						className={cn(
-							"flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap",
+							"flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer",
 							viewMode === "bond"
 								? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
 								: "text-t-text-tertiary border border-transparent hover:text-emerald-500",
@@ -297,7 +303,6 @@ export default function AddAssetForm({
 				)}
 			</div>
 
-			{/* DYNAMICZNA ZAWARTOŚĆ */}
 			{viewMode === "bond" ? (
 				<div className="animate-in slide-in-from-bottom-2 duration-300">
 					<AddBondForm portfolioId={portfolioId} />
@@ -305,9 +310,8 @@ export default function AddAssetForm({
 			) : (
 				<Form {...form}>
 					<form onSubmit={form.handleSubmit(onSubmit)}>
-						{/* 🚀 ZMIANA: gap-4 na mobile, gap-6 na desktopie dla lepszego dopasowania */}
-						<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6 items-end">
-							{/* DOKUP: SELECTOR */}
+						<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5 items-end">
+							{/* Existing asset selector when topping up */}
 							{!isAddingNew && (
 								<FormField
 									control={form.control}
@@ -362,7 +366,7 @@ export default function AddAssetForm({
 								/>
 							)}
 
-							{/* KATEGORIA */}
+							{/* Row 1: Category / Ticker / Name */}
 							<FormField
 								control={form.control}
 								name="category"
@@ -407,7 +411,6 @@ export default function AddAssetForm({
 								)}
 							/>
 
-							{/* TICKER */}
 							{!isManualAsset && (
 								<FormField
 									control={form.control}
@@ -430,7 +433,6 @@ export default function AddAssetForm({
 								/>
 							)}
 
-							{/* NAZWA */}
 							<FormField
 								control={form.control}
 								name="name"
@@ -438,7 +440,7 @@ export default function AddAssetForm({
 									<FormItem
 										className={cn(
 											"col-span-1",
-											isManualAsset && "md:col-span-2",
+											isManualAsset && "lg:col-span-2",
 										)}
 									>
 										<FormLabel className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
@@ -462,7 +464,7 @@ export default function AddAssetForm({
 								)}
 							/>
 
-							{/* ILOŚĆ */}
+							{/* Row 2: Quantity / Capital / Operation Date (balanced 3-column grid) */}
 							<FormField
 								control={form.control}
 								name="quantity"
@@ -483,7 +485,7 @@ export default function AddAssetForm({
 													{...field}
 													value={(field.value ?? "") as string | number}
 													onChange={(e) => field.onChange(e.target.value)}
-													className={cn(inputStyles, "pr-10 font-mono")}
+													className={cn(inputStyles, "pr-12 font-mono")}
 												/>
 												<span className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary pointer-events-none">
 													{isCash ? "PLN" : "SZT"}
@@ -494,14 +496,13 @@ export default function AddAssetForm({
 								)}
 							/>
 
-							{/* WKŁAD */}
 							<FormField
 								control={form.control}
 								name="investedCapital"
 								render={({ field }) => (
 									<FormItem className="col-span-1">
 										<FormLabel className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
-											{isManualAsset ? "Wartość Początkowa" : "Wkład własny"}
+											{isManualAsset ? "Wartość początkowa" : "Wkład własny"}
 										</FormLabel>
 										<FormControl>
 											<div className="relative">
@@ -523,59 +524,8 @@ export default function AddAssetForm({
 								)}
 							/>
 
-							{/* MAGIC FILL & SPREAD PANEL - 🚀 ZMIANA: Responsywny układ w kolumnę na mobile */}
-							{!isCash && !isManualAsset && (
-								<div className="col-span-1 md:col-span-2 lg:col-span-3 flex justify-end mt-2 md:mt-0 mb-2">
-									<div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3 sm:gap-4 p-3 sm:p-2.5 bg-indigo-500/5 rounded-xl border border-indigo-500/20 shadow-inner w-full sm:w-auto">
-										<label className="flex items-center gap-2 cursor-pointer text-[10px] font-bold uppercase tracking-widest text-indigo-400 hover:text-indigo-300 transition-colors">
-											<input
-												type="checkbox"
-												checked={applySpread}
-												onChange={(e) => setApplySpread(e.target.checked)}
-												className="rounded border-indigo-500/30 bg-t-bg-panel text-indigo-500 w-4 h-4 cursor-pointer accent-indigo-500"
-											/>
-											Dolicz spread
-										</label>
-
-										{applySpread && (
-											<div className="flex items-center gap-2 animate-in slide-in-from-right-2 fade-in duration-200">
-												<Input
-													type="number"
-													step="0.1"
-													value={spreadValue}
-													onChange={(e) =>
-														setSpreadValue(Number(e.target.value))
-													}
-													className="w-full sm:w-16 h-9 text-xs text-center font-mono bg-black/20 border-indigo-500/30 text-indigo-300 focus:border-indigo-400 rounded-lg"
-												/>
-												<span className="text-[10px] font-black text-indigo-400/70">
-													%
-												</span>
-											</div>
-										)}
-
-										<div className="w-full sm:w-px h-px sm:h-6 bg-indigo-500/20 sm:mx-1 my-1 sm:my-0"></div>
-
-										<button
-											type="button"
-											onClick={handleMagicFill}
-											disabled={isMagicLoading}
-											className="flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 text-[10px] font-bold uppercase tracking-widest text-white bg-indigo-600 hover:bg-indigo-500 border border-indigo-500 rounded-lg transition-colors shadow-sm disabled:opacity-50 w-full sm:w-auto"
-										>
-											{isMagicLoading ? (
-												<Loader2 className="w-4 h-4 animate-spin" />
-											) : (
-												<Wand2 className="w-4 h-4" />
-											)}
-											Auto-Kalkulator
-										</button>
-									</div>
-								</div>
-							)}
-
-							{/* DATA TRANSAKCJI */}
-							<div className="col-span-1">
-								<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary block mb-3">
+							<div className="space-y-2 col-span-1">
+								<label className="block text-[10px] font-bold uppercase tracking-widest text-t-text-secondary leading-none">
 									Data operacji
 								</label>
 								<Input
@@ -586,8 +536,57 @@ export default function AddAssetForm({
 								/>
 							</div>
 
-							{/* PRZYCISK DODAJ */}
-							<div className="col-span-1 md:col-span-2 flex justify-end h-12">
+							{/* Unified footer bar: FX calculator controls on the left, submit on the right */}
+							<div className="col-span-1 md:col-span-2 lg:col-span-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 mt-1 border-t border-t-border-subtle">
+								{!isCash && !isManualAsset ? (
+									<div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 p-2 bg-black/[0.03] dark:bg-white/[0.03] rounded-xl border border-t-border-subtle">
+										<label className="flex items-center gap-2 px-2 cursor-pointer text-[10px] font-bold uppercase tracking-widest text-t-text-secondary hover:text-t-text-primary transition-colors">
+											<input
+												type="checkbox"
+												checked={applySpread}
+												onChange={(e) => setApplySpread(e.target.checked)}
+												className="rounded border-t-border bg-t-bg-panel w-4 h-4 cursor-pointer accent-theme-primary"
+											/>
+											Dolicz spread
+										</label>
+
+										{applySpread && (
+											<div className="flex items-center gap-1.5 px-2 sm:px-0 animate-in slide-in-from-left-2 fade-in duration-200">
+												<Input
+													type="number"
+													step="0.1"
+													value={spreadValue}
+													onChange={(e) =>
+														setSpreadValue(Number(e.target.value))
+													}
+													className="w-full sm:w-16 h-8 text-xs text-center font-mono bg-black/5 dark:bg-white/5 border-t-border text-t-text-primary focus:border-theme-primary rounded-lg"
+												/>
+												<span className="text-[10px] font-black text-t-text-tertiary">
+													%
+												</span>
+											</div>
+										)}
+
+										<div className="hidden sm:block w-px h-5 bg-t-border-subtle" />
+
+										<button
+											type="button"
+											onClick={handleMagicFill}
+											disabled={isMagicLoading}
+											className="flex items-center justify-center gap-2 px-3.5 py-2 text-[10px] font-bold uppercase tracking-widest text-theme-primary bg-theme-primary/10 hover:bg-theme-primary/20 border border-theme-border rounded-lg transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+										>
+											{isMagicLoading ? (
+												<Loader2 className="w-3.5 h-3.5 animate-spin" />
+											) : (
+												<Wand2 className="w-3.5 h-3.5" />
+											)}
+											Auto-Kalkulator
+										</button>
+									</div>
+								) : (
+									<div className="hidden sm:block" />
+								)}
+
 								<SubmitButton
 									label={
 										isCash
@@ -597,15 +596,15 @@ export default function AddAssetForm({
 												: "Dokup Pozycję"
 									}
 									isLoading={isPending}
-									disabled={(quantityValue ?? 0) <= 0}
-									className="w-full h-full rounded-xl shadow-md font-bold uppercase tracking-widest text-[10px]"
+									disabled={!(Number(quantityValue) > 0)}
+									className="w-full sm:w-auto sm:min-w-[200px] h-11 rounded-xl shadow-md font-bold uppercase tracking-widest text-[10px]"
 								/>
 							</div>
 
-							{/* SEKCJA ALPHA / BOOSTER - 🚀 ZMIANA: Zastosowano globalne `card-padding` */}
+							{/* Booster thesis section */}
 							{isBooster && (
-								<div className="col-span-1 md:col-span-2 lg:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8 card-padding mt-4 bg-rose-500/5 rounded-2xl border border-rose-500/20 animate-in slide-in-from-top duration-500 shadow-inner">
-									<div className="md:col-span-2 flex items-center gap-2 mb-2 border-b border-rose-500/20 pb-4">
+								<div className="col-span-1 md:col-span-2 lg:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8 card-padding mt-2 bg-rose-500/5 rounded-2xl border border-rose-500/20 animate-in slide-in-from-top duration-500 shadow-inner">
+									<div className="md:col-span-2 flex items-center gap-2 mb-1 border-b border-rose-500/20 pb-3">
 										<TrendingUp className="h-5 w-5 text-rose-500" />
 										<h3 className="text-sm font-black uppercase tracking-widest text-rose-500">
 											Analiza Tezy Inwestycyjnej (Booster)

@@ -2,15 +2,23 @@
 
 import * as XLSX from "xlsx";
 
-import { AlertTriangle, CheckCircle, Trash2 } from "lucide-react";
+import {
+	AlertTriangle,
+	CheckCircle,
+	ChevronLeft,
+	ChevronRight,
+	Loader2,
+	Trash2,
+} from "lucide-react";
 import { ParsedXtbTransaction, parseXtbRow } from "@/lib/utils/xtb-parser";
 import React, { useState } from "react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 import {
 	rebuildPortfolioHistoryAction,
-	saveXtbTransaction,
+	saveXtbTransactionsBatch,
 } from "@/lib/actions/transactions";
 
+import { CATEGORY_LABELS } from "@/lib/constants";
 import { Category } from "@prisma/client";
 import Image from "next/image";
 import JSZip from "jszip";
@@ -22,11 +30,11 @@ import { toast } from "sonner";
 import { useChartContext } from "../providers/ChartProvider";
 import { useRouter } from "next/navigation";
 
-// EN: Reads workbook with 3 strategies: direct -> re-zipped via JSZip -> text fallback
+// Reads workbook with 3 strategies: re-zipped via JSZip -> direct -> text fallback
 async function readWorkbookRobust(file: File): Promise<XLSX.WorkBook> {
 	const arrayBuffer = await file.arrayBuffer();
 
-	// EN: 1) Repack ZIP first (XTB files have zero-size local headers)
+	// 1) Repack ZIP first (XTB files often have zero-size local headers)
 	try {
 		const zip = await JSZip.loadAsync(arrayBuffer);
 		const repacked = await zip.generateAsync({
@@ -38,14 +46,14 @@ async function readWorkbookRobust(file: File): Promise<XLSX.WorkBook> {
 		console.debug("JSZip repack failed, trying direct read...", e);
 	}
 
-	// EN: 2) Standard read
+	// 2) Standard read
 	try {
 		return XLSX.read(arrayBuffer, { type: "array", cellDates: true });
 	} catch (e) {
 		console.debug("Standard XLSX read failed, trying text fallback...", e);
 	}
 
-	// EN: 3) Text fallback (CSV/HTML disguised as .xls)
+	// 3) Text fallback (CSV/HTML disguised as .xls)
 	const textData = await file.text();
 	return XLSX.read(textData, { type: "string", cellDates: true });
 }
@@ -56,11 +64,17 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 
 	const [previewData, setPreviewData] = useState<ParsedXtbTransaction[]>([]);
 	const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
+
+	const BATCH_SIZE = 25;
+	const [pageSize, setPageSize] = useState<number>(25);
+	const [currentPage, setCurrentPage] = useState<number>(1);
+	const [isParsing, setIsParsing] = useState(false);
 	const router = useRouter();
 	const [error, setError] = useState<string | null>(null);
 
 	const [importState, setImportState] = useState({
 		isActive: false,
+		phase: "",
 		current: 0,
 		total: 0,
 		success: 0,
@@ -70,13 +84,15 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 
 	const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
+		// Reset input value so re-uploading the same file triggers onChange
+		e.target.value = "";
 		if (!file) return;
+
 		setError(null);
+		setIsParsing(true);
 
 		try {
-			// EN: Robust read: direct -> JSZip repack -> text fallback
 			const workbook = await readWorkbookRobust(file);
-			// EN: Locate the specific sheet for cash operations
 			const sheetName = workbook.SheetNames.find((n) =>
 				n.toLowerCase().startsWith("cash operat"),
 			);
@@ -89,7 +105,6 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 			}
 
 			const worksheet = workbook.Sheets[sheetName];
-			// EN: Convert worksheet to raw rows typed safely as multidimensional unknown array
 			const rowsRaw = XLSX.utils.sheet_to_json(worksheet, {
 				header: 1,
 			}) as unknown[][];
@@ -103,7 +118,6 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				return;
 			}
 
-			// EN: Parse actual data rows typed as native object records
 			const rows = XLSX.utils.sheet_to_json(worksheet, {
 				range: headerIndex,
 			}) as Record<string, unknown>[];
@@ -117,7 +131,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				return;
 			}
 
-			// EN: Merge commissions and swap costs by position ID
+			// Merge commissions and swap costs by position ID
 			const groupedData = parsed.reduce(
 				(acc: ParsedXtbTransaction[], current: ParsedXtbTransaction) => {
 					if (!current.positionId) {
@@ -131,7 +145,6 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 
 					if (existingIdx > -1) {
 						acc[existingIdx].amountPLN += current.amountPLN;
-						// EN: Ensure we don't lose the ticker during merge
 						if (!acc[existingIdx].ticker && current.ticker) {
 							acc[existingIdx].ticker = current.ticker;
 							acc[existingIdx].assetName = current.assetName;
@@ -144,7 +157,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				[],
 			);
 
-			// EN: Generate precise unique keys to prevent duplicate collisions during rapid trades
+			// Generate unique keys to prevent duplicate collisions during rapid trades
 			const keyCounts: Record<string, number> = {};
 			const deduplicatedData = groupedData.map((tx) => {
 				const baseKey = `${tx.uniqueKey}_${tx.quantity}_${tx.amountPLN}`;
@@ -159,7 +172,6 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				return tx;
 			});
 
-			// EN: Extract unique tickers and fetch learned categories from the database
 			const uniqueTickers = Array.from(
 				new Set(deduplicatedData.map((tx) => tx.ticker).filter(Boolean)),
 			) as string[];
@@ -169,7 +181,6 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				portfolioId,
 			);
 
-			// EN: Override parsed categories with learned ones
 			const formattedPreview = deduplicatedData.map((tx) => {
 				if (tx.ticker && learnedCategories[tx.ticker]) {
 					return { ...tx, category: learnedCategories[tx.ticker] };
@@ -179,9 +190,12 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 
 			setPreviewData(formattedPreview);
 			setSelectedIndices(formattedPreview.map((_, i) => i));
+			setCurrentPage(1);
 		} catch (err: unknown) {
 			setError("Błąd podczas odczytu pliku Excel.");
 			console.error("XLSX Processing Error:", err);
+		} finally {
+			setIsParsing(false);
 		}
 	};
 
@@ -207,9 +221,9 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 			selectedIndices.includes(i),
 		);
 
-		// EN: Initialize progress state
 		setImportState({
 			isActive: true,
+			phase: "Zapisywanie transakcji...",
 			current: 0,
 			total: dataToSave.length,
 			success: 0,
@@ -218,37 +232,32 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 		});
 		setError(null);
 
-		const duplicateItems: string[] = [];
 		const errorItems: string[] = [];
-
 		let currentSuccess = 0;
 		let currentDuplicates = 0;
 		let currentFailed = 0;
 
-		for (let i = 0; i < dataToSave.length; i++) {
-			const tx = dataToSave[i];
+		for (let start = 0; start < dataToSave.length; start += BATCH_SIZE) {
+			const chunk = dataToSave.slice(start, start + BATCH_SIZE);
 
 			try {
-				await saveXtbTransaction(tx, portfolioId);
-				currentSuccess++;
+				const res = await saveXtbTransactionsBatch(chunk, portfolioId);
+				currentSuccess += res.added;
+				currentDuplicates += res.duplicates;
+				currentFailed += res.failed;
+				errorItems.push(...res.errors);
 			} catch (err: unknown) {
 				const errMsg = err instanceof Error ? err.message : String(err);
-
-				if (isDuplicateError(err)) {
-					currentDuplicates++;
-					duplicateItems.push(
-						`[${tx.type}] ${tx.assetName || tx.ticker} (${formatCurrency(convertPLN(tx.amountPLN))} ${currencySymbol})`,
-					);
-				} else {
-					currentFailed++;
-					errorItems.push(`[${tx.type}] ${tx.ticker} - Błąd: ${errMsg}`);
-				}
+				currentFailed += chunk.length;
+				errorItems.push(
+					`Paczka ${start + 1}-${start + chunk.length} - Błąd: ${errMsg}`,
+				);
 			}
 
-			// EN: Update live progress UI
 			setImportState({
 				isActive: true,
-				current: i + 1,
+				phase: "Zapisywanie transakcji...",
+				current: Math.min(start + chunk.length, dataToSave.length),
 				total: dataToSave.length,
 				success: currentSuccess,
 				duplicates: currentDuplicates,
@@ -256,11 +265,20 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 			});
 		}
 
-		// EN: Finalizing the import process and rebuilding historical TWR snapshots once
 		try {
 			if (currentSuccess > 0) {
+				setImportState((prev) => ({
+					...prev,
+					phase: "Synchronizacja sald portfela...",
+				}));
 				await syncPortfolioAssets(portfolioId);
+
+				setImportState((prev) => ({
+					...prev,
+					phase: "Przeliczanie historii TWR...",
+				}));
 				await rebuildPortfolioHistoryAction(portfolioId);
+
 				toast.success(
 					`Ukończono! Pomyślnie zapisano ${currentSuccess} nowych transakcji i przeliczono historię.`,
 				);
@@ -268,14 +286,12 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 
 			if (currentFailed > 0 || currentDuplicates > 0) {
 				let summaryMessage = `Podsumowanie importu (${dataToSave.length} pozycji):\n`;
-				if (currentSuccess > 0)
-					summaryMessage += `✅ Dodano: ${currentSuccess}\n`;
+				if (currentSuccess > 0) summaryMessage += `Dodano: ${currentSuccess}\n`;
 				if (currentDuplicates > 0)
-					summaryMessage += `⚠️ Pominięto (Duplikaty): ${currentDuplicates}\n`;
-				if (currentFailed > 0)
-					summaryMessage += `❌ Nieudane: ${currentFailed}\n`;
+					summaryMessage += `Pominięto (duplikaty): ${currentDuplicates}\n`;
+				if (currentFailed > 0) summaryMessage += `Nieudane: ${currentFailed}\n`;
 
-				if (currentFailed > 0) {
+				if (errorItems.length > 0) {
 					summaryMessage += `\nSzczegóły błędów:\n${errorItems.join("\n")}`;
 				}
 
@@ -286,12 +302,12 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 
 			setPreviewData([]);
 			setSelectedIndices([]);
+			setCurrentPage(1);
 			router.refresh();
 		} catch {
 			toast.error("Wystąpił błąd podczas finalnej synchronizacji portfela.");
 		} finally {
-			// EN: Hide progress bar
-			setImportState((prev) => ({ ...prev, isActive: false }));
+			setImportState((prev) => ({ ...prev, isActive: false, phase: "" }));
 		}
 	};
 
@@ -309,9 +325,26 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 		}
 	};
 
+	const progressPercent =
+		importState.total > 0
+			? Math.min(100, (importState.current / importState.total) * 100)
+			: 0;
+
+	const effectivePageSize =
+		pageSize === 0 ? Math.max(1, previewData.length) : pageSize;
+	const totalPages = Math.max(
+		1,
+		Math.ceil(previewData.length / effectivePageSize),
+	);
+	const safePage = Math.min(currentPage, totalPages);
+	const pageStart = (safePage - 1) * effectivePageSize;
+	const visibleRows = previewData
+		.map((tx, idx) => ({ tx, idx }))
+		.slice(pageStart, pageStart + effectivePageSize);
+
 	return (
-		<div className="flex flex-col gap-8 animate-in fade-in duration-300">
-			{/* 1. DROPZONE */}
+		<div className="flex flex-col gap-6 animate-in fade-in duration-300">
+			{/* 1. Dropzone */}
 			<div className="relative group">
 				<input
 					type="file"
@@ -319,13 +352,13 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 					accept=".xlsx, .xls, .csv"
 					className="hidden"
 					id="xtb-upload"
-					disabled={importState.isActive}
+					disabled={importState.isActive || isParsing}
 				/>
 				<label
 					htmlFor="xtb-upload"
 					className={cn(
 						"flex flex-col items-center justify-center w-full h-40 border-2 border-dashed border-t-border-subtle rounded-2xl bg-black/5 dark:bg-white/5 transition-all",
-						importState.isActive
+						importState.isActive || isParsing
 							? "opacity-50 cursor-not-allowed"
 							: "hover:border-blue-500/50 hover:bg-blue-500/5 dark:hover:bg-blue-500/10 cursor-pointer group",
 					)}
@@ -339,16 +372,19 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 							className="object-cover"
 						/>
 					</div>
-					<span className="text-xs font-bold text-t-text-primary uppercase tracking-wider">
-						Wybierz lub upuść raport XTB
+					<span className="text-xs font-bold text-t-text-primary uppercase tracking-wider flex items-center gap-2">
+						{isParsing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+						{isParsing
+							? "Analizowanie raportu..."
+							: "Wybierz lub upuść raport XTB"}
 					</span>
 					<span className="text-[10px] text-t-text-tertiary uppercase mt-1.5 tracking-widest font-medium">
-						Obsługiwane formaty: .XLSX
+						Obsługiwane formaty: .XLSX, .XLS, .CSV
 					</span>
 				</label>
 			</div>
 
-			{/* 2. ERROR / SUMMARY BANNER */}
+			{/* 2. Error / Summary Banner */}
 			{error && (
 				<div className="flex items-start gap-3 p-4 bg-t-bg-panel border border-t-border shadow-sm rounded-2xl text-xs font-medium tracking-wide animate-in slide-in-from-top-2 whitespace-pre-wrap max-h-[300px] overflow-y-auto">
 					<AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-amber-500" />
@@ -356,7 +392,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				</div>
 			)}
 
-			{/* 3. PREVIEW & VERIFICATION TABLE */}
+			{/* 3. Preview & Verification Table */}
 			{previewData.length > 0 && (
 				<div className="border border-t-border rounded-2xl bg-t-bg-panel shadow-sm flex flex-col animate-in slide-in-from-bottom-4 duration-500 relative overflow-hidden">
 					<div className="sticky top-0 z-20 p-4 sm:p-6 bg-t-bg-panel/95 backdrop-blur-xl flex flex-col justify-center gap-4 border-b border-t-border shadow-sm rounded-t-2xl min-h-[90px]">
@@ -364,7 +400,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 							<div className="flex flex-col sm:flex-row justify-between items-center gap-4 w-full animate-in fade-in">
 								<div className="flex flex-col items-center sm:items-start text-center sm:text-left">
 									<p className="text-[11px] font-black uppercase tracking-widest text-t-text-primary">
-										Wybrano:{" "}
+										Zaznaczono łącznie:{" "}
 										<span className="text-blue-500">
 											{selectedIndices.length}
 										</span>{" "}
@@ -375,23 +411,24 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 									</p>
 								</div>
 								<button
+									type="button"
 									onClick={handleFinalImport}
 									disabled={selectedIndices.length === 0}
-									className="w-full sm:w-auto flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white h-12 px-8 rounded-xl font-bold uppercase tracking-widest text-[10px] disabled:opacity-50 disabled:cursor-not-allowed shadow-md transition-all"
+									className="w-full sm:w-auto flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white h-12 px-8 rounded-xl font-bold uppercase tracking-widest text-[10px] disabled:opacity-50 disabled:cursor-not-allowed shadow-md transition-all cursor-pointer"
 								>
 									<CheckCircle className="h-4 w-4" />
-									Zatwierdź Wybrane
+									Zatwierdź wybrane
 								</button>
 							</div>
 						) : (
 							<div className="flex flex-col w-full gap-3 animate-in fade-in zoom-in-95 duration-300">
-								<div className="flex justify-between items-end">
-									<div className="flex flex-col gap-1">
+								<div className="flex justify-between items-end gap-4">
+									<div className="flex flex-col gap-1 min-w-0">
 										<span className="text-xs font-black uppercase tracking-widest text-blue-500 flex items-center gap-2">
-											<div className="w-3 h-3 border-2 border-blue-500/30 border-t-blue-500 rounded-full animate-spin" />
-											Przetwarzanie danych...
+											<span className="w-3 h-3 border-2 border-blue-500/30 border-t-blue-500 rounded-full animate-spin shrink-0" />
+											<span className="truncate">{importState.phase}</span>
 										</span>
-										<span className="text-[10px] text-t-text-tertiary uppercase tracking-widest font-bold flex gap-3">
+										<span className="text-[10px] text-t-text-tertiary uppercase tracking-widest font-bold flex flex-wrap gap-3">
 											{importState.success > 0 && (
 												<span className="text-emerald-500">
 													{importState.success} Dodano
@@ -409,16 +446,14 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 											)}
 										</span>
 									</div>
-									<span className="text-xs font-black text-t-text-primary">
+									<span className="text-xs font-black text-t-text-primary tabular-nums shrink-0">
 										{importState.current} / {importState.total}
 									</span>
 								</div>
 								<div className="w-full h-2 bg-black/5 dark:bg-white/5 rounded-full overflow-hidden shadow-inner">
 									<div
 										className="h-full bg-blue-500 transition-all duration-300 ease-out rounded-full"
-										style={{
-											width: `${(importState.current / importState.total) * 100}%`,
-										}}
+										style={{ width: `${progressPercent}%` }}
 									/>
 								</div>
 							</div>
@@ -438,7 +473,11 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 									<th className="p-4 w-12 text-center">
 										<input
 											type="checkbox"
-											checked={selectedIndices.length === previewData.length}
+											disabled={importState.isActive}
+											checked={
+												selectedIndices.length === previewData.length &&
+												previewData.length > 0
+											}
 											onChange={toggleAll}
 											className="rounded border-t-border-subtle text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer bg-black/5 dark:bg-white/5"
 										/>
@@ -446,7 +485,9 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 									<th className="p-4 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary whitespace-nowrap">
 										Data
 									</th>
-									<th className="p-3 text-left">Typ operacji</th>
+									<th className="p-3 text-left text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+										Typ operacji
+									</th>
 									<th className="p-4 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
 										Aktywo
 									</th>
@@ -456,17 +497,18 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 									<th className="p-4 text-right text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary whitespace-nowrap">
 										Kwota
 									</th>
-									<th className="p-4 w-12 text-right"></th>
+									<th className="p-4 w-12 text-right" />
 								</tr>
 							</thead>
 							<tbody>
-								{previewData.map((tx, idx) => {
+								{visibleRows.map(({ tx, idx }, rowPos) => {
 									const isSelected = selectedIndices.includes(idx);
-									const isEven = idx % 2 === 1;
+									// Use rowPos so zebra striping stays consistent on every page
+									const isEven = rowPos % 2 === 1;
 
 									return (
 										<tr
-											key={idx}
+											key={tx.uniqueKey}
 											className={cn(
 												"border-b border-t-border-subtle transition-all",
 												!isSelected && "opacity-40 grayscale",
@@ -479,6 +521,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 											<td className="p-4 text-center">
 												<input
 													type="checkbox"
+													disabled={importState.isActive}
 													checked={isSelected}
 													onChange={() => toggleRow(idx)}
 													className="rounded border-t-border-subtle text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer bg-black/5 dark:bg-white/5"
@@ -512,7 +555,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 											</td>
 											<td className="p-4">
 												<select
-													disabled={!isSelected}
+													disabled={!isSelected || importState.isActive}
 													value={tx.category}
 													onChange={(e) =>
 														handleChangeCategory(
@@ -524,7 +567,9 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 												>
 													{Object.values(Category).map((c) => (
 														<option key={c} value={c}>
-															{c}
+															{CATEGORY_LABELS[
+																c as keyof typeof CATEGORY_LABELS
+															] || c}
 														</option>
 													))}
 												</select>
@@ -539,8 +584,10 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 											</td>
 											<td className="p-4 text-right">
 												<button
+													type="button"
+													disabled={importState.isActive}
 													onClick={() => handleRemoveRow(idx)}
-													className="p-2 text-t-text-tertiary hover:text-rose-500 hover:bg-rose-500/10 rounded-lg transition-all"
+													className="p-2 text-t-text-tertiary hover:text-rose-500 hover:bg-rose-500/10 rounded-lg transition-all cursor-pointer disabled:opacity-40"
 													title="Usuń wiersz"
 												>
 													<Trash2 className="h-4 w-4" />
@@ -551,6 +598,61 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 								})}
 							</tbody>
 						</table>
+						{previewData.length > 25 && (
+							<div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-t-border-subtle bg-t-bg-base/30 dark:bg-black/20">
+								<div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+									<span>Wierszy na stronę:</span>
+									<select
+										value={pageSize}
+										disabled={importState.isActive}
+										onChange={(e) => {
+											setPageSize(Number(e.target.value));
+											setCurrentPage(1);
+										}}
+										className="h-8 bg-black/5 dark:bg-white/5 border border-t-border-subtle rounded-lg px-2 text-[10px] font-bold text-t-text-primary cursor-pointer"
+									>
+										<option value={25}>25</option>
+										<option value={50}>50</option>
+										<option value={100}>100</option>
+										<option value={0}>Wszystkie ({previewData.length})</option>
+									</select>
+								</div>
+
+								<div className="flex items-center gap-2">
+									<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary tabular-nums">
+										{pageStart + 1}–
+										{Math.min(
+											pageStart + effectivePageSize,
+											previewData.length,
+										)}{" "}
+										z {previewData.length}
+									</span>
+									<button
+										type="button"
+										onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+										disabled={safePage <= 1 || importState.isActive}
+										className="p-1.5 rounded-lg border border-t-border-subtle hover:border-t-border disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+										aria-label="Poprzednia strona"
+									>
+										<ChevronLeft className="w-4 h-4" />
+									</button>
+									<span className="text-xs font-black text-t-text-primary tabular-nums px-1">
+										{safePage} / {totalPages}
+									</span>
+									<button
+										type="button"
+										onClick={() =>
+											setCurrentPage((p) => Math.min(totalPages, p + 1))
+										}
+										disabled={safePage >= totalPages || importState.isActive}
+										className="p-1.5 rounded-lg border border-t-border-subtle hover:border-t-border disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+										aria-label="Następna strona"
+									>
+										<ChevronRight className="w-4 h-4" />
+									</button>
+								</div>
+							</div>
+						)}
 					</div>
 				</div>
 			)}

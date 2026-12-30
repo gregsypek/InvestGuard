@@ -9,6 +9,263 @@ import { db } from "../db";
 import { rebuildPortfolioHistory } from "../portfolio-replay";
 import { syncPortfolioAssetsInternal } from "@/app/lib/portfolio-sync";
 
+export interface BatchImportResult {
+	added: number;
+	duplicates: number;
+	failed: number;
+	errors: string[];
+	duplicateUniqueKeys: string[];
+	failedUniqueKeys: string[];
+}
+
+interface ExistingRangeTx {
+	type: string;
+	ticker: string | null;
+	assetName: string;
+	category: string;
+	executedAt: Date;
+	quantity: number;
+	executedValue: number;
+}
+
+function toUtcDayKey(d: Date): string {
+	const y = d.getUTCFullYear();
+	const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+	const day = String(d.getUTCDate()).padStart(2, "0");
+	return `${y}-${m}-${day}`;
+}
+
+export async function saveXtbTransactionsBatch(
+	items: ParsedXtbTransaction[],
+	portfolioId: string,
+): Promise<BatchImportResult> {
+	if (items.length === 0) {
+		return {
+			added: 0,
+			duplicates: 0,
+			failed: 0,
+			errors: [],
+			duplicateUniqueKeys: [],
+			failedUniqueKeys: [],
+		};
+	}
+
+	await assertPortfolioOwner(portfolioId);
+
+	let duplicates = 0;
+	let failed = 0;
+	const errors: string[] = [];
+	const duplicateUniqueKeys: string[] = [];
+	const failedUniqueKeys: string[] = [];
+
+	const validEntries: Array<{
+		item: ParsedXtbTransaction;
+		txDate: Date;
+		dayKey: string;
+		externalId: string;
+	}> = [];
+
+	let minDayStart: Date | null = null;
+	let maxDayEnd: Date | null = null;
+
+	for (const item of items) {
+		const txDate = new Date(item.date);
+		if (Number.isNaN(txDate.getTime())) {
+			failed++;
+			failedUniqueKeys.push(item.uniqueKey);
+			errors.push(
+				`[${item.type}] ${item.ticker || item.assetName} - Nieprawidłowa data transakcji.`,
+			);
+			continue;
+		}
+
+		const dayStart = new Date(
+			Date.UTC(
+				txDate.getUTCFullYear(),
+				txDate.getUTCMonth(),
+				txDate.getUTCDate(),
+			),
+		);
+		const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+
+		if (!minDayStart || dayStart < minDayStart) minDayStart = dayStart;
+		if (!maxDayEnd || dayEnd > maxDayEnd) maxDayEnd = dayEnd;
+
+		validEntries.push({
+			item,
+			txDate,
+			dayKey: toUtcDayKey(txDate),
+			externalId: `${item.uniqueKey}_${item.type}`,
+		});
+	}
+
+	if (validEntries.length === 0 || !minDayStart || !maxDayEnd) {
+		return {
+			added: 0,
+			duplicates,
+			failed,
+			errors,
+			duplicateUniqueKeys,
+			failedUniqueKeys,
+		};
+	}
+
+	const externalIds = validEntries.map((e) => e.externalId);
+
+	// Prefetch existing externalIds and date-range rows in parallel (2 queries per batch instead of 2 per row)
+	const [existingByExternalId, existingInRange] = await Promise.all([
+		db.transactionHistory.findMany({
+			where: {
+				portfolioId,
+				externalId: { in: externalIds },
+			},
+			select: { externalId: true },
+		}),
+		db.transactionHistory.findMany({
+			where: {
+				portfolioId,
+				executedAt: { gte: minDayStart, lt: maxDayEnd },
+			},
+			select: {
+				type: true,
+				ticker: true,
+				assetName: true,
+				category: true,
+				executedAt: true,
+				quantity: true,
+				executedValue: true,
+			},
+		}),
+	]);
+
+	const seenExternalIds = new Set<string>();
+	for (const row of existingByExternalId) {
+		if (row.externalId) seenExternalIds.add(row.externalId);
+	}
+
+	const dayBuckets = new Map<string, ExistingRangeTx[]>();
+	for (const row of existingInRange) {
+		const key = toUtcDayKey(row.executedAt);
+		const bucket = dayBuckets.get(key);
+		if (bucket) {
+			bucket.push(row);
+		} else {
+			dayBuckets.set(key, [row]);
+		}
+	}
+
+	const toInsert: Array<{
+		externalId: string;
+		type: ParsedXtbTransaction["type"];
+		assetName: string;
+		ticker: string | null;
+		quantity: number;
+		executedAt: Date;
+		executedValue: number;
+		originalPrice: ParsedXtbTransaction["originalPrice"];
+		originalCurrency: ParsedXtbTransaction["currency"];
+		exchangeRate: ParsedXtbTransaction["exchangeRate"];
+		category: ParsedXtbTransaction["category"];
+		portfolioId: string;
+		comment: ParsedXtbTransaction["comment"];
+	}> = [];
+
+	for (const entry of validEntries) {
+		const { item, txDate, dayKey, externalId } = entry;
+
+		if (seenExternalIds.has(externalId)) {
+			duplicates++;
+			duplicateUniqueKeys.push(item.uniqueKey);
+			continue;
+		}
+
+		const dayBucket = dayBuckets.get(dayKey) ?? [];
+		const isCashTx = item.category === "CASH" || item.ticker === "CASH";
+		const isInterest = String(item.type).toUpperCase() === "INTEREST";
+		const tickerLower = item.ticker ? item.ticker.toLowerCase() : "";
+		const nameLower = (item.assetName ?? "").toLowerCase();
+
+		const isDuplicateContent = dayBucket.some((tx) => {
+			if (tx.type !== item.type) return false;
+
+			if (isCashTx) {
+				if (!(tx.ticker === "CASH" || tx.category === "CASH")) return false;
+			} else if (tickerLower) {
+				if ((tx.ticker ?? "").toLowerCase() !== tickerLower) return false;
+			} else if (
+				(tx.assetName ?? "").toLowerCase() !== nameLower ||
+				tx.category !== item.category
+			) {
+				return false;
+			}
+
+			// Keep sign for INTEREST so dividends and withholding taxes of equal magnitude do not collide
+			const sameValue = isInterest
+				? Math.abs(tx.executedValue - item.amountPLN) <= 0.02
+				: Math.abs(Math.abs(tx.executedValue) - Math.abs(item.amountPLN)) <=
+					0.02;
+			if (isCashTx) return sameValue;
+
+			const sameQty =
+				Math.abs(Math.abs(tx.quantity) - Math.abs(item.quantity)) <= 0.0001;
+			return sameValue && sameQty;
+		});
+
+		if (isDuplicateContent) {
+			duplicates++;
+			duplicateUniqueKeys.push(item.uniqueKey);
+			continue;
+		}
+
+		seenExternalIds.add(externalId);
+		dayBucket.push({
+			type: item.type,
+			ticker: item.ticker ?? null,
+			assetName: item.assetName,
+			category: item.category,
+			executedAt: txDate,
+			quantity: item.quantity,
+			executedValue: item.amountPLN,
+		});
+		dayBuckets.set(dayKey, dayBucket);
+
+		toInsert.push({
+			externalId,
+			type: item.type,
+			assetName: item.assetName,
+			ticker: item.ticker ?? null,
+			quantity: item.quantity,
+			executedAt: txDate,
+			executedValue: item.amountPLN,
+			originalPrice: item.originalPrice,
+			originalCurrency: item.currency,
+			exchangeRate: item.exchangeRate,
+			category: item.category,
+			portfolioId,
+			comment: item.comment,
+		});
+	}
+
+	let added = 0;
+	if (toInsert.length > 0) {
+		const insertResult = await db.transactionHistory.createMany({
+			data: toInsert,
+			skipDuplicates: true,
+		});
+		added = insertResult.count;
+		duplicates += toInsert.length - insertResult.count;
+	}
+
+	return {
+		added,
+		duplicates,
+		failed,
+		errors,
+		duplicateUniqueKeys,
+		failedUniqueKeys,
+	};
+}
+
 async function assertPortfolioOwner(portfolioId: string): Promise<string> {
 	const session = await auth();
 	if (!session?.user?.id) {

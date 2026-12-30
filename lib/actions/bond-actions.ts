@@ -16,6 +16,128 @@ import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 import { saveXtbTransaction } from "./transactions";
 import { syncPortfolioAssetsInternal } from "@/app/lib/portfolio-sync";
 
+export interface ImportedBondSpec {
+	ticker: string;
+	currentValue: number;
+	interestRate: number;
+}
+
+export async function updateImportedBondSpecsBatch(
+	portfolioId: string,
+	specs: ImportedBondSpec[],
+) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Brak autoryzacji.", updated: 0 };
+	}
+
+	if (specs.length === 0) {
+		return { success: true, updated: 0 };
+	}
+
+	try {
+		const ownedPortfolio = await db.portfolio.findFirst({
+			where: { id: portfolioId, userId: session.user.id },
+			select: { id: true },
+		});
+		if (!ownedPortfolio) {
+			return {
+				success: false,
+				error: "Brak dostępu do portfela.",
+				updated: 0,
+			};
+		}
+
+		// Load all portfolio bonds once instead of querying inside a loop
+		const bondAssets = await db.asset.findMany({
+			where: { portfolioId, category: "BONDS" },
+			select: {
+				id: true,
+				ticker: true,
+				investedCapital: true,
+				currentValue: true,
+				interestRate: true,
+				purchaseDate: true,
+			},
+		});
+
+		const assetByExactTicker = new Map(
+			bondAssets
+				.filter((a): a is typeof a & { ticker: string } => Boolean(a.ticker))
+				.map((a) => [a.ticker.trim().toUpperCase(), a]),
+		);
+
+		const now = new Date();
+		const txUpdates: ReturnType<typeof db.asset.update>[] = [];
+
+		for (const spec of specs) {
+			if (!Number.isFinite(spec.currentValue) || spec.currentValue < 0)
+				continue;
+			if (!Number.isFinite(spec.interestRate) || spec.interestRate < 0)
+				continue;
+
+			// Exact ticker match prevents overwriting sibling tranches of the same series
+			const existingAsset = assetByExactTicker.get(
+				spec.ticker.trim().toUpperCase(),
+			);
+			if (!existingAsset) continue;
+
+			let calculatedRate = spec.interestRate;
+			if (!calculatedRate || calculatedRate === 0) {
+				const capital = Number(existingAsset.investedCapital) || 0;
+				const pDate = existingAsset.purchaseDate
+					? new Date(existingAsset.purchaseDate)
+					: null;
+				if (capital > 0 && spec.currentValue > capital && pDate) {
+					const diffYears = Math.max(
+						0.1,
+						(now.getTime() - pDate.getTime()) / (1000 * 60 * 60 * 24 * 365.25),
+					);
+					const totalGainPct = (spec.currentValue - capital) / capital;
+					calculatedRate = Number(
+						((totalGainPct / diffYears) * 100).toFixed(2),
+					);
+				}
+			}
+
+			txUpdates.push(
+				db.asset.update({
+					where: { id: existingAsset.id },
+					data: {
+						currentValue:
+							spec.currentValue > 0
+								? spec.currentValue
+								: existingAsset.currentValue,
+						interestRate:
+							calculatedRate > 0 ? calculatedRate : existingAsset.interestRate,
+					},
+				}),
+			);
+		}
+
+		if (txUpdates.length > 0) {
+			await db.$transaction(txUpdates);
+		}
+
+		await rebuildPortfolioHistory(portfolioId);
+		revalidateTag("snapshots", "max");
+		revalidatePath("/bond-reports");
+		revalidatePath(`/bond-reports/${portfolioId}`);
+		revalidatePath("/dashboard");
+		revalidatePath(`/dashboard/${portfolioId}`);
+
+		return { success: true, updated: txUpdates.length };
+	} catch (error) {
+		console.error("Failed to batch update imported bond specs:", error);
+		return {
+			success: false,
+			error:
+				"Nie udało się zaktualizować parametrów zaimportowanych obligacji.",
+			updated: 0,
+		};
+	}
+}
+
 function getBaseSeriesPrefix(ticker: string): keyof typeof BOND_TEMPLATES {
 	return ticker
 		.trim()

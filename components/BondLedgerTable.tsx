@@ -40,21 +40,58 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useChartContext } from "./providers/ChartProvider";
 
-// import {
-// 	handleDeleteBond,
-// 	sellBondAction,
-// 	updateBondInterestRate,
-// 	updateBondValue,
-// } from "@/lib/actions/bond-actions";
-
 interface ExtendedBond extends Bond {
 	currentPeriodRate?: number;
 	hasGlobalConfig?: boolean;
 }
+
 interface Props {
 	initialBonds: ExtendedBond[];
 	portfolioId: string;
 	allPortfolios: { id: string; name: string }[];
+}
+
+function formatRate(rate: number): string {
+	return `${rate.toFixed(2).replace(".", ",")}%`;
+}
+
+function formatTranchesLabel(count: number): string {
+	if (count === 1) return "1 transza";
+	const mod10 = count % 10;
+	const mod100 = count % 100;
+	if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+		return `${count} transze`;
+	}
+	return `${count} transz`;
+}
+
+function formatUnits(value: number): string {
+	return Number.isInteger(value)
+		? String(value)
+		: Number(value.toFixed(4)).toString();
+}
+
+function buildAssetFromBond(bond: ExtendedBond, portfolioId: string): Asset {
+	return {
+		...bond,
+		category: "BONDS",
+		portfolioId,
+		targetPercentage: 55,
+		isObserved: false,
+		purchaseDate: new Date(bond.purchaseDate),
+		createdAt: new Date(),
+		updatedAt: new Date(),
+		dailyChange: 0,
+		nominalValue: bond.currentValue ?? null,
+		rationale: null,
+		timeHorizon: null,
+		expectedRoi: null,
+		conviction: null,
+		riskLevel: null,
+		rateType: null,
+		interestRate: bond.interestRate ?? null,
+		maturityDate: bond.maturityDate ? new Date(bond.maturityDate) : null,
+	};
 }
 
 export default function BondLedgerTable({
@@ -69,11 +106,8 @@ export default function BondLedgerTable({
 	const [assetToSell, setAssetToSell] = useState<Asset | null>(null);
 	const [isPending, startTransition] = useTransition();
 
-	const [selectedYear, setSelectedYear] = useState<string>(
-		new Date().getFullYear().toString(),
-	);
-
-	// 🚀 NOWY STAN: Przełącznik widoku (Tabela / Kafelki)
+	// Default to ALL so the ledger never opens empty at the start of a new calendar year
+	const [selectedYear, setSelectedYear] = useState<string>("ALL");
 	const [viewMode, setViewMode] = useState<"table" | "cards">("table");
 
 	const portfoliosWithCash = allPortfolios.map((p) => ({
@@ -94,7 +128,6 @@ export default function BondLedgerTable({
 		const groups: Record<string, ExtendedBond[]> = {};
 		initialBonds.forEach((bond) => {
 			const bondYear = new Date(bond.purchaseDate).getFullYear().toString();
-
 			if (selectedYear !== "ALL" && bondYear !== selectedYear) return;
 
 			const ticker = bond.ticker ?? "NIEZNANE";
@@ -116,18 +149,18 @@ export default function BondLedgerTable({
 	const calculateProgress = (start: Date | string, end: Date | string) => {
 		const startTime = new Date(start).getTime();
 		const endTime = new Date(end).getTime();
-		const now = new Date().getTime();
+		const now = Date.now();
 
-		if (now >= endTime) return 100;
-		const total = endTime - startTime;
-		const current = now - startTime;
-
-		return Math.max(0, Math.min(100, (current / total) * 100));
+		if (endTime <= startTime || now >= endTime) return 100;
+		return Math.max(
+			0,
+			Math.min(100, ((now - startTime) / (endTime - startTime)) * 100),
+		);
 	};
 
 	const getCurrentPeriod = (purchaseDate: Date | string) => {
 		const start = new Date(purchaseDate).getTime();
-		const now = new Date().getTime();
+		const now = Date.now();
 		if (now < start) return 1;
 
 		const yearsDiff = (now - start) / (1000 * 60 * 60 * 24 * 365.25);
@@ -138,7 +171,7 @@ export default function BondLedgerTable({
 		if (bond.maturityDate) return new Date(bond.maturityDate);
 
 		const cleanTicker = bond.ticker?.split("_")[0].toUpperCase() || "";
-		const prefix = cleanTicker.substring(0, 3);
+		const prefix = cleanTicker.match(/^[A-Z]+/)?.[0] || "";
 		const years = BOND_DURATIONS[prefix] || 10;
 
 		const d = new Date(bond.purchaseDate);
@@ -155,6 +188,7 @@ export default function BondLedgerTable({
 		price: number;
 		targetId: string;
 		note: string;
+		executedAt?: string;
 	}) => {
 		if (!assetToSell) return;
 		const formData = new FormData();
@@ -162,7 +196,7 @@ export default function BondLedgerTable({
 		formData.append("quantity", data.quantity.toString());
 		formData.append("sellPrice", data.price.toString());
 		formData.append("targetPortfolioId", data.targetId);
-		formData.append("executedAt", new Date().toISOString());
+		formData.append("executedAt", data.executedAt || new Date().toISOString());
 		if (data.note) formData.append("note", data.note);
 
 		startTransition(async () => {
@@ -176,21 +210,24 @@ export default function BondLedgerTable({
 		});
 	};
 
+	const deleteConfirmMessage =
+		"Transza zostanie trwale usunięta z portfela i historii (jakby nigdy nie istniała). Aby zaksięgować wykup lub sprzedaż z zachowaniem historii, użyj przycisku Wykup / Sprzedaż.";
+
 	return (
 		<div className="w-full flex flex-col gap-4">
-			{/* FILTRY I PRZEŁĄCZNIK WIDOKU */}
+			{/* Filters and view mode toggle */}
 			{availableYears.length > 0 && (
 				<div className="flex flex-col md:flex-row md:items-center gap-3 p-3 w-full bg-t-bg-panel border-b border-t-border-subtle rounded-t-2xl">
-					{/* LEWA STRONA (na mobile to góra): Etykieta i przełącznik widoku */}
 					<div className="flex items-center justify-between w-full md:w-auto gap-4 shrink-0">
 						<div className="flex items-center gap-1.5 px-3 py-1.5 bg-black/5 dark:bg-white/5 border border-t-border-subtle rounded-lg text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
 							<Filter size={12} />
 							Rok Zakupu
 						</div>
 
-						{/* Przełącznik Widoku -> TYLKO MOBILE (Na małym ekranie jest obok etykiety) */}
+						{/* Mobile view toggle */}
 						<div className="flex md:hidden items-center gap-1 bg-black/5 dark:bg-white/5 p-1 rounded-lg border border-t-border-subtle shrink-0">
 							<button
+								type="button"
 								onClick={() => setViewMode("table")}
 								className={cn(
 									"p-1.5 rounded-md transition-all",
@@ -203,6 +240,7 @@ export default function BondLedgerTable({
 								<LayoutList size={14} />
 							</button>
 							<button
+								type="button"
 								onClick={() => setViewMode("cards")}
 								className={cn(
 									"p-1.5 rounded-md transition-all",
@@ -217,9 +255,10 @@ export default function BondLedgerTable({
 						</div>
 					</div>
 
-					{/* ŚRODEK (na mobile to dół): Przewijana lista lat (Scrolluje się niezależnie od reszty paska!) */}
+					{/* Independently scrollable purchase year pills */}
 					<div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden w-full flex-1 md:px-2">
 						<button
+							type="button"
 							onClick={() => setSelectedYear("ALL")}
 							className={cn(
 								"px-4 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all shrink-0",
@@ -233,6 +272,7 @@ export default function BondLedgerTable({
 
 						{availableYears.map((year) => (
 							<button
+								type="button"
 								key={year}
 								onClick={() => setSelectedYear(year)}
 								className={cn(
@@ -247,9 +287,10 @@ export default function BondLedgerTable({
 						))}
 					</div>
 
-					{/* PRAWA STRONA: Przełącznik Widoku -> TYLKO DESKTOP (Zawsze przypięty do prawej) */}
+					{/* Desktop view toggle */}
 					<div className="hidden md:flex items-center gap-1 bg-black/5 dark:bg-white/5 p-1 rounded-lg border border-t-border-subtle shrink-0 ml-auto">
 						<button
+							type="button"
 							onClick={() => setViewMode("table")}
 							className={cn(
 								"p-1.5 rounded-md transition-all",
@@ -262,6 +303,7 @@ export default function BondLedgerTable({
 							<LayoutList size={14} />
 						</button>
 						<button
+							type="button"
 							onClick={() => setViewMode("cards")}
 							className={cn(
 								"p-1.5 rounded-md transition-all",
@@ -277,9 +319,7 @@ export default function BondLedgerTable({
 				</div>
 			)}
 
-			{/* ========================================= */}
-			{/* WIDOK 1: TABELA (Horyzontalnie Przewijana) */}
-			{/* ========================================= */}
+			{/* Table view */}
 			{viewMode === "table" && (
 				<div className="w-full overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden pb-2">
 					<Table className="w-full min-w-[750px]">
@@ -310,7 +350,9 @@ export default function BondLedgerTable({
 										className="py-12 text-center text-t-text-tertiary text-sm font-bold border-none"
 										colSpan={5}
 									>
-										Brak obligacji dla wybranego roku ({selectedYear}).
+										{selectedYear === "ALL"
+											? "Brak aktywnych obligacji w tym portfelu."
+											: `Brak obligacji dla wybranego roku (${selectedYear}).`}
 									</TableCell>
 								</TableRow>
 							)}
@@ -319,6 +361,10 @@ export default function BondLedgerTable({
 								([ticker, transzes], groupIndex) => {
 									const totalVal = transzes.reduce(
 										(s, t) => s + (t.currentValue || 0),
+										0,
+									);
+									const totalQty = transzes.reduce(
+										(s, t) => s + (t.quantity || 0),
 										0,
 									);
 									const isOpen = openGroups.includes(ticker);
@@ -355,7 +401,8 @@ export default function BondLedgerTable({
 																{ticker}
 															</span>
 															<span className="text-[9px] sm:text-[10px] font-bold tracking-widest text-blue-600 dark:text-blue-400 uppercase mt-0.5 truncate">
-																{transzes.length} szt.
+																{formatUnits(totalQty)} szt. ·{" "}
+																{formatTranchesLabel(transzes.length)}
 															</span>
 														</div>
 													</div>
@@ -388,6 +435,9 @@ export default function BondLedgerTable({
 														bond.purchaseDate,
 													);
 													const isEvenChild = childIndex % 2 === 1;
+													const bondPnl =
+														(bond.currentValue || 0) -
+														(bond.investedCapital || 0);
 
 													return (
 														<TableRow
@@ -421,7 +471,7 @@ export default function BondLedgerTable({
 																		</div>
 																		<div className="flex flex-col">
 																			<span className="text-[9px] sm:text-[10px] font-black text-t-text-primary tracking-widest uppercase whitespace-nowrap">
-																				{bond.quantity} szt.
+																				{formatUnits(bond.quantity)} szt.
 																			</span>
 																		</div>
 																	</div>
@@ -457,7 +507,7 @@ export default function BondLedgerTable({
 																				size={12}
 																			/>
 																			<span className="text-[10px] sm:text-[11px] font-bold text-t-text-primary">
-																				{bond.interestRate?.toFixed(2)}%
+																				{formatRate(bond.interestRate ?? 0)}
 																			</span>
 																		</div>
 																	) : (
@@ -465,7 +515,7 @@ export default function BondLedgerTable({
 																			currentValue={bond.interestRate || 0}
 																			assetId={bond.id}
 																			onUpdate={updateBondInterestRate}
-																			label={`${bond.interestRate || 0}%`}
+																			label={formatRate(bond.interestRate || 0)}
 																		/>
 																	)}
 
@@ -474,7 +524,7 @@ export default function BondLedgerTable({
 																			bond.interestRate && (
 																			<span className="text-[9px] sm:text-[10px] font-black text-blue-600 dark:text-blue-400 bg-blue-500/10 px-1.5 sm:px-2 py-0.5 rounded border border-blue-500/20 whitespace-nowrap">
 																				Bieżące:{" "}
-																				{bond.currentPeriodRate.toFixed(2)}%
+																				{formatRate(bond.currentPeriodRate)}
 																			</span>
 																		)}
 																	<span className="text-[8px] sm:text-[9px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 whitespace-nowrap">
@@ -489,7 +539,7 @@ export default function BondLedgerTable({
 																		Wkład:{" "}
 																		{formatCurrency(
 																			convertPLN(bond.investedCapital),
-																		)}
+																		)}{" "}
 																		{currencySymbol}
 																	</span>
 
@@ -500,53 +550,32 @@ export default function BondLedgerTable({
 																		label={`${formatCurrency(convertPLN(bond.currentValue || 0))} ${currencySymbol}`}
 																	/>
 
-																	{bond.currentValue &&
-																	bond.investedCapital &&
-																	bond.currentValue > bond.investedCapital ? (
-																		<span className="text-[8px] sm:text-[9px] font-black uppercase tracking-widest text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded mt-0.5 whitespace-nowrap">
-																			+
-																			{formatCurrency(
-																				convertPLN(
-																					bond.currentValue -
-																						bond.investedCapital,
-																				),
+																	{Math.abs(bondPnl) >= 0.01 && (
+																		<span
+																			className={cn(
+																				"text-[8px] sm:text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded mt-0.5 whitespace-nowrap border",
+																				bondPnl > 0
+																					? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20"
+																					: "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/20",
 																			)}
+																		>
+																			{bondPnl > 0 ? "+" : ""}
+																			{formatCurrency(convertPLN(bondPnl))}{" "}
 																			{currencySymbol}
 																		</span>
-																	) : null}
+																	)}
 																</div>
 															</TableCell>
 
 															<TableCell className="pr-4 sm:pr-6 py-3 sm:py-4 border-none">
 																<div className="flex justify-end gap-1 sm:gap-1.5">
 																	<button
+																		type="button"
 																		onClick={(e) => {
 																			e.stopPropagation();
-																			const assetFromBond: Asset = {
-																				...bond,
-																				category: "BONDS",
-																				portfolioId: portfolioId,
-																				targetPercentage: 55,
-																				isObserved: false,
-																				purchaseDate: new Date(
-																					bond.purchaseDate,
-																				),
-																				createdAt: new Date(),
-																				updatedAt: new Date(),
-																				dailyChange: 0,
-																				nominalValue: bond.currentValue ?? null,
-																				rationale: null,
-																				timeHorizon: null,
-																				expectedRoi: null,
-																				conviction: null,
-																				riskLevel: null,
-																				rateType: null,
-																				interestRate: bond.interestRate ?? null,
-																				maturityDate: bond.maturityDate
-																					? new Date(bond.maturityDate)
-																					: null,
-																			};
-																			setAssetToSell(assetFromBond);
+																			setAssetToSell(
+																				buildAssetFromBond(bond, portfolioId),
+																			);
 																		}}
 																		className="p-1.5 sm:p-2 bg-blue-500/10 hover:bg-blue-500 text-blue-600 dark:text-blue-400 hover:text-white rounded-xl transition-all border border-blue-500/20 shrink-0"
 																		title="Wykup / Sprzedaż"
@@ -560,8 +589,8 @@ export default function BondLedgerTable({
 																	<DeleteButton
 																		id={bond.id}
 																		onDelete={handleDeleteBond}
-																		title="Usuwanie Transzy Obligacji"
-																		confirmMsg="Czy na pewno chcesz usunąć wybraną transzę obligacji?"
+																		title="Trwałe usunięcie transzy"
+																		confirmMsg={deleteConfirmMessage}
 																	/>
 																</div>
 															</TableCell>
@@ -577,193 +606,199 @@ export default function BondLedgerTable({
 				</div>
 			)}
 
-			{/* ========================================= */}
-			{/* WIDOK 2: KAFELKI (Elastyczny Grid Szklisty) */}
-			{/* ========================================= */}
+			{/* Cards view */}
 			{viewMode === "cards" && (
 				<div className="flex flex-col gap-4 p-2 sm:p-0 w-full animate-in fade-in duration-300">
 					{Object.keys(groupedBonds).length === 0 && (
 						<div className="py-12 text-center text-t-text-tertiary text-sm font-bold">
-							Brak obligacji dla wybranego roku ({selectedYear}).
+							{selectedYear === "ALL"
+								? "Brak aktywnych obligacji w tym portfelu."
+								: `Brak obligacji dla wybranego roku (${selectedYear}).`}
 						</div>
 					)}
 
-					{Object.entries(groupedBonds).map(([ticker, transzes]) => (
-						<div
-							key={ticker}
-							className="flex flex-col bg-t-bg-panel rounded-2xl overflow-hidden shadow-sm border border-t-border-subtle"
-						>
-							{/* Nagłówek Grupy Kafelka */}
-							<div className="bg-black/5 dark:bg-white/5 p-4 border-b border-t-border-subtle flex justify-between items-center">
-								<div className="flex flex-col">
-									<span className="text-sm sm:text-base font-black text-t-text-primary uppercase tracking-wider">
-										{ticker}
-									</span>
-									<span className="text-[10px] font-bold tracking-widest text-blue-500 uppercase mt-0.5">
-										{transzes.length} szt.
-									</span>
-								</div>
-								<div className="text-right font-mono text-sm sm:text-base font-bold text-t-text-primary">
-									{formatCurrency(
-										convertPLN(
-											transzes.reduce((s, t) => s + (t.currentValue || 0), 0),
-										),
-										0,
-									)}
-									<span className="text-[10px] text-t-text-tertiary ">
-										{currencySymbol}
-									</span>
-								</div>
-							</div>
+					{Object.entries(groupedBonds).map(([ticker, transzes]) => {
+						const totalQty = transzes.reduce(
+							(s, t) => s + (t.quantity || 0),
+							0,
+						);
 
-							{/* Lista Transzy w Grupie */}
-							<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
-								{/* <div className="flex flex-col"> */}
-								{transzes.map((bond, idx) => {
-									const mDate = getMaturityDate(bond);
-									const progressValue = calculateProgress(
-										bond.purchaseDate,
-										mDate,
-									);
-									const currentPeriod = getCurrentPeriod(bond.purchaseDate);
-									const isLast = idx === transzes.length - 1;
+						return (
+							<div
+								key={ticker}
+								className="flex flex-col bg-t-bg-panel rounded-2xl overflow-hidden shadow-sm border border-t-border-subtle"
+							>
+								{/* Group header */}
+								<div className="bg-black/5 dark:bg-white/5 p-4 border-b border-t-border-subtle flex justify-between items-center">
+									<div className="flex flex-col">
+										<span className="text-sm sm:text-base font-black text-t-text-primary uppercase tracking-wider">
+											{ticker}
+										</span>
+										<span className="text-[10px] font-bold tracking-widest text-blue-500 uppercase mt-0.5">
+											{formatUnits(totalQty)} szt. ·{" "}
+											{formatTranchesLabel(transzes.length)}
+										</span>
+									</div>
+									<div className="text-right font-mono text-sm sm:text-base font-bold text-t-text-primary">
+										{formatCurrency(
+											convertPLN(
+												transzes.reduce((s, t) => s + (t.currentValue || 0), 0),
+											),
+											0,
+										)}{" "}
+										<span className="text-[10px] text-t-text-tertiary">
+											{currencySymbol}
+										</span>
+									</div>
+								</div>
 
-									return (
-										<div
-											key={bond.id}
-											className={cn(
-												"p-4 sm:p-5 flex flex-col gap-4 relative hover:bg-t-hover transition-colors",
-												!isLast && "border-b border-t-border-subtle/50",
-											)}
-										>
-											{/* Top: Nazwa, Ilość, Akcje */}
-											<div className="flex justify-between items-start gap-4">
-												<div className="flex flex-col gap-1 min-w-0">
-													<span className="font-bold text-sm text-t-text-primary uppercase truncate w-full">
-														{(bond.name || ticker)
-															.replace(/obligacje/gi, "")
-															.trim()}
-													</span>
-													<div className="flex items-center gap-1.5 text-[10px] text-t-text-secondary font-bold tracking-widest uppercase">
-														<Calendar
-															size={12}
-															className="text-blue-500 shrink-0"
+								{/* Tranche cards grid */}
+								<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
+									{transzes.map((bond) => {
+										const mDate = getMaturityDate(bond);
+										const progressValue = calculateProgress(
+											bond.purchaseDate,
+											mDate,
+										);
+										const currentPeriod = getCurrentPeriod(bond.purchaseDate);
+										const bondPnl =
+											(bond.currentValue || 0) - (bond.investedCapital || 0);
+
+										return (
+											<div
+												key={bond.id}
+												className="p-4 sm:p-5 flex flex-col gap-4 relative rounded-xl border border-t-border-subtle bg-t-bg-base/30 dark:bg-black/20 hover:bg-t-hover transition-colors"
+											>
+												<div className="flex justify-between items-start gap-4">
+													<div className="flex flex-col gap-1 min-w-0">
+														<span className="font-bold text-sm text-t-text-primary uppercase truncate w-full">
+															{(bond.name || ticker)
+																.replace(/obligacje/gi, "")
+																.trim()}
+														</span>
+														<div className="flex items-center gap-1.5 text-[10px] text-t-text-secondary font-bold tracking-widest uppercase">
+															<Calendar
+																size={12}
+																className="text-blue-500 shrink-0"
+															/>
+															{new Date(bond.purchaseDate).toLocaleDateString(
+																"pl-PL",
+															)}
+														</div>
+													</div>
+													<div className="flex items-center gap-2 shrink-0">
+														<span className="text-[10px] font-black text-t-text-primary tracking-widest uppercase bg-black/5 dark:bg-white/5 px-2 py-1 rounded-md border border-t-border-subtle">
+															{formatUnits(bond.quantity)} szt.
+														</span>
+														<button
+															type="button"
+															onClick={() =>
+																setAssetToSell(
+																	buildAssetFromBond(bond, portfolioId),
+																)
+															}
+															className="p-1.5 bg-blue-500/10 hover:bg-blue-500 text-blue-600 dark:text-blue-400 hover:text-white rounded-lg transition-all border border-blue-500/20"
+															title="Wykup / Sprzedaż"
+														>
+															<HandCoins size={14} />
+														</button>
+														<DeleteButton
+															id={bond.id}
+															onDelete={handleDeleteBond}
+															title="Trwałe usunięcie transzy"
+															confirmMsg={deleteConfirmMessage}
 														/>
-														{new Date(bond.purchaseDate).toLocaleDateString(
-															"pl-PL",
-														)}
 													</div>
 												</div>
-												<div className="flex items-center gap-2 shrink-0">
-													<span className="text-[10px] font-black text-t-text-primary tracking-widest uppercase bg-black/5 dark:bg-white/5 px-2 py-1 rounded-md border border-t-border-subtle">
-														{bond.quantity} szt.
-													</span>
-													<button
-														onClick={() => {
-															const assetFromBond: Asset = {
-																...bond,
-																category: "BONDS",
-																portfolioId: portfolioId,
-																targetPercentage: 55,
-																isObserved: false,
-																purchaseDate: new Date(bond.purchaseDate),
-																createdAt: new Date(),
-																updatedAt: new Date(),
-																dailyChange: 0,
-																nominalValue: bond.currentValue ?? null,
-																rationale: null,
-																timeHorizon: null,
-																expectedRoi: null,
-																conviction: null,
-																riskLevel: null,
-																rateType: null,
-																interestRate: bond.interestRate ?? null,
-																maturityDate: bond.maturityDate
-																	? new Date(bond.maturityDate)
-																	: null,
-															};
-															setAssetToSell(assetFromBond);
-														}}
-														className="p-1.5 bg-blue-500/10 hover:bg-blue-500 text-blue-600 dark:text-blue-400 hover:text-white rounded-lg transition-all border border-blue-500/20"
-													>
-														<HandCoins size={14} />
-													</button>
-													<DeleteButton
-														id={bond.id}
-														onDelete={handleDeleteBond}
-														title="Usuwanie Transzy Obligacji"
-														confirmMsg="Czy na pewno chcesz usunąć wybraną transzę obligacji?"
-													/>
-												</div>
-											</div>
 
-											{/* Middle: Postęp */}
-											<div className="flex flex-col gap-1.5">
-												<div className="flex justify-between items-center text-[10px] font-bold tracking-widest uppercase text-t-text-secondary">
-													<span>Wykup:</span>
-													<span className="flex items-center gap-1.5">
-														<Clock size={12} className="text-blue-400" />
-														{mDate.toLocaleDateString("pl-PL")}
-													</span>
-												</div>
-												<Progress
-													value={progressValue}
-													className="h-1.5 w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle"
-													indicatorColor="bg-blue-500"
-												/>
-											</div>
-
-											{/* Bottom: Oprocentowanie i Wycena */}
-											<div className="flex flex-wrap justify-between items-end gap-4 bg-black/5 dark:bg-white/5 p-3 rounded-xl border border-t-border-subtle mt-1">
 												<div className="flex flex-col gap-1.5">
-													<span className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest">
-														Oprocentowanie
-													</span>
-													<div className="flex flex-wrap items-center gap-2">
-														{bond.hasGlobalConfig ? (
-															<span className="text-xs font-black text-t-text-primary flex items-center gap-1">
-																<Lock
-																	size={10}
-																	className="text-t-text-tertiary"
-																/>
-																{bond.interestRate?.toFixed(2)}%
-															</span>
-														) : (
-															<QuickAdjustCell
-																currentValue={bond.interestRate || 0}
-																assetId={bond.id}
-																onUpdate={updateBondInterestRate}
-																label={`${bond.interestRate || 0}%`}
-															/>
-														)}
-														<span className="text-[9px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
-															Okres: {currentPeriod}
+													<div className="flex justify-between items-center text-[10px] font-bold tracking-widest uppercase text-t-text-secondary">
+														<span>Wykup:</span>
+														<span className="flex items-center gap-1.5">
+															<Clock size={12} className="text-blue-400" />
+															{mDate.toLocaleDateString("pl-PL")}
 														</span>
 													</div>
-												</div>
-
-												<div className="flex flex-col items-end gap-1.5 shrink-0 text-right">
-													<span className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest">
-														Wycena {currencySymbol}
-													</span>
-													<QuickAdjustCell
-														currentValue={bond.currentValue || 0}
-														assetId={bond.id}
-														onUpdate={updateBondValue}
-														label={`${formatCurrency(convertPLN(bond.currentValue || 0))}`}
+													<Progress
+														value={progressValue}
+														className="h-1.5 w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle"
+														indicatorColor="bg-blue-500"
 													/>
 												</div>
+
+												<div className="flex flex-wrap justify-between items-end gap-4 bg-black/5 dark:bg-white/5 p-3 rounded-xl border border-t-border-subtle mt-1">
+													<div className="flex flex-col gap-1.5">
+														<span className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest">
+															Oprocentowanie
+														</span>
+														<div className="flex flex-wrap items-center gap-2">
+															{bond.hasGlobalConfig ? (
+																<span className="text-xs font-black text-t-text-primary flex items-center gap-1">
+																	<Lock
+																		size={10}
+																		className="text-t-text-tertiary"
+																	/>
+																	{formatRate(bond.interestRate ?? 0)}
+																</span>
+															) : (
+																<QuickAdjustCell
+																	currentValue={bond.interestRate || 0}
+																	assetId={bond.id}
+																	onUpdate={updateBondInterestRate}
+																	label={formatRate(bond.interestRate || 0)}
+																/>
+															)}
+															{bond.currentPeriodRate !== undefined &&
+																bond.currentPeriodRate !==
+																	bond.interestRate && (
+																	<span className="text-[9px] font-black text-blue-600 dark:text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/20">
+																		Bieżące:{" "}
+																		{formatRate(bond.currentPeriodRate)}
+																	</span>
+																)}
+															<span className="text-[9px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
+																Okres: {currentPeriod}
+															</span>
+														</div>
+													</div>
+
+													<div className="flex flex-col items-end gap-1 shrink-0 text-right">
+														<span className="text-[9px] font-bold text-t-text-tertiary uppercase tracking-widest">
+															Wycena {currencySymbol}
+														</span>
+														<QuickAdjustCell
+															currentValue={bond.currentValue || 0}
+															assetId={bond.id}
+															onUpdate={updateBondValue}
+															label={`${formatCurrency(convertPLN(bond.currentValue || 0))}`}
+														/>
+														{Math.abs(bondPnl) >= 0.01 && (
+															<span
+																className={cn(
+																	"text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded border",
+																	bondPnl > 0
+																		? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20"
+																		: "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/20",
+																)}
+															>
+																{bondPnl > 0 ? "+" : ""}
+																{formatCurrency(convertPLN(bondPnl))}{" "}
+																{currencySymbol}
+															</span>
+														)}
+													</div>
+												</div>
 											</div>
-										</div>
-									);
-								})}
+										);
+									})}
+								</div>
 							</div>
-						</div>
-					))}
+						);
+					})}
 				</div>
 			)}
 
-			{/* MODAL SPRZEDAŻY */}
+			{/* Sell / redemption modal */}
 			{assetToSell && (
 				<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
 					<SellAssetModal

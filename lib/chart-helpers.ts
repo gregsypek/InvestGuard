@@ -278,6 +278,7 @@ export const prepareCashBalanceAnalytics = (
 
 	return points;
 };
+
 /**
  * EN: Sums monthly bar cash flows computed independently per portfolio
  * PL: Sumuje miesięczne przepływy wyliczone niezależnie dla każdego portfela
@@ -423,6 +424,76 @@ export const prepareChartAnalytics = (
 			new Date(a.executedAt).getTime() - new Date(b.executedAt).getTime(),
 	);
 
+	const getSortKey = (rawDate: Date | string) => {
+		const d = new Date(rawDate);
+		return d.getFullYear() * 100 + d.getMonth();
+	};
+
+	const getPairKey = (t: Transaction) =>
+		`${getSortKey(t.executedAt)}_${Math.round(Math.abs(Number(t.executedValue) || 0) * 100)}`;
+
+	// Symmetrically pair internal BONDS SELL -> CASH BUY rows within the same portfolio and month
+	const taggedBondSells = new Map<string, number[]>();
+	const untaggedBondSells = new Map<string, number[]>();
+
+	sortedTx.forEach((t, idx) => {
+		const r = t.rationale ?? "";
+		if (
+			t.category === "BONDS" &&
+			String(t.type).toUpperCase() === "SELL" &&
+			!r.startsWith("[WYPŁATA POZA PORTFEL]") &&
+			!r.startsWith("[TRANSFER ZEWNĘTRZNY")
+		) {
+			const key = getPairKey(t);
+			const targetMap = r.startsWith("[TRANSFER WEWNĘTRZNY]")
+				? taggedBondSells
+				: untaggedBondSells;
+			const queue = targetMap.get(key) ?? [];
+			queue.push(idx);
+			targetMap.set(key, queue);
+		}
+	});
+
+	const pairedBondSellIndices = new Set<number>();
+	const internalCashBuyIndices = new Set<number>();
+
+	// Pass 1: explicitly tagged internal bond redemption inflows
+	sortedTx.forEach((t, idx) => {
+		const r = t.rationale ?? "";
+		if (
+			t.category === "CASH" &&
+			String(t.type).toUpperCase() === "BUY" &&
+			r.startsWith("[TRANSFER WEWNĘTRZNY] Wpływ ze sprzedaży obligacji")
+		) {
+			const key = getPairKey(t);
+			const taggedQueue = taggedBondSells.get(key);
+			const untaggedQueue = untaggedBondSells.get(key);
+			if (taggedQueue && taggedQueue.length > 0) {
+				pairedBondSellIndices.add(taggedQueue.shift()!);
+			} else if (untaggedQueue && untaggedQueue.length > 0) {
+				pairedBondSellIndices.add(untaggedQueue.shift()!);
+			}
+			internalCashBuyIndices.add(idx);
+		}
+	});
+
+	// Pass 2: legacy untagged bond redemption inflows matching an eligible BONDS SELL in the same month
+	sortedTx.forEach((t, idx) => {
+		const r = t.rationale ?? "";
+		if (
+			t.category === "CASH" &&
+			String(t.type).toUpperCase() === "BUY" &&
+			r.startsWith("Wpływ ze sprzedaży obligacji")
+		) {
+			const key = getPairKey(t);
+			const untaggedQueue = untaggedBondSells.get(key);
+			if (untaggedQueue && untaggedQueue.length > 0) {
+				pairedBondSellIndices.add(untaggedQueue.shift()!);
+				internalCashBuyIndices.add(idx);
+			}
+		}
+	});
+
 	const monthlyMap: Record<
 		number,
 		{
@@ -462,7 +533,7 @@ export const prepareChartAnalytics = (
 		return monthlyMap[sortKey];
 	};
 
-	sortedTx.forEach((t) => {
+	sortedTx.forEach((t, idx) => {
 		const date = new Date(t.executedAt);
 		const bucket = getBucket(date);
 		const val = Math.abs(Number(t.executedValue)) || 0;
@@ -476,6 +547,17 @@ export const prepareChartAnalytics = (
 			t.rationale?.startsWith("Transfer środków na:")
 		) {
 			bucket.bookedCashTransfers += val;
+			return;
+		}
+
+		// Internal BONDS -> CASH inflow funds same-month purchases without counting as a new external deposit
+		if (internalCashBuyIndices.has(idx)) {
+			bucket.sameMonthCashDeposits += val;
+			return;
+		}
+
+		// Paired internal BONDS SELL already credited CASH above (skip from unspent sales pool)
+		if (pairedBondSellIndices.has(idx)) {
 			return;
 		}
 
@@ -549,28 +631,6 @@ export const prepareChartAnalytics = (
 		}
 	});
 
-	// Temporary debug: inspect August transactions and final computed bucket totals
-	// if (process.env.NODE_ENV === "development") {
-	// 	const augustRows = sortedTx
-	// 		.filter((t) => new Date(t.executedAt).getMonth() === 7)
-	// 		.map((t) => ({
-	// 			date: new Date(t.executedAt).toISOString(),
-	// 			type: String(t.type),
-	// 			category: t.category,
-	// 			value: Number(t.executedValue),
-	// 			rationale: t.rationale ?? "",
-	// 		}));
-
-	// 	if (augustRows.length > 0) {
-	// 		console.group("[chart-helpers] August transactions");
-	// 		console.table(augustRows);
-	// 		console.log(
-	// 			"Computed August buckets:",
-	// 			sortedBuckets.filter((b) => b.sortKey % 100 === 7),
-	// 		);
-	// 		console.groupEnd();
-	// 	}
-	// }
 	const netFlows = sortedBuckets.map((b) => b.deposits - b.withdrawals);
 	const totalNetCapital = Math.max(
 		0,

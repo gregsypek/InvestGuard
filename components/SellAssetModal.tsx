@@ -17,9 +17,28 @@ interface SellAssetModalProps {
 		price: number;
 		targetId: string;
 		note: string;
+		executedAt?: string;
 	}) => void;
 	onClose: () => void;
 	isLoading?: boolean;
+}
+
+function getTodayLocalDateStr(): string {
+	const now = new Date();
+	const yyyy = now.getFullYear();
+	const mm = String(now.getMonth() + 1).padStart(2, "0");
+	const dd = String(now.getDate()).padStart(2, "0");
+	return `${yyyy}-${mm}-${dd}`;
+}
+
+function roundPriceInput(value: number): number {
+	return Number(value.toFixed(4));
+}
+
+function formatMaxQuantity(value: number): string {
+	return Number.isInteger(value)
+		? String(value)
+		: Number(value.toFixed(4)).toString();
 }
 
 export function SellAssetModal({
@@ -34,6 +53,7 @@ export function SellAssetModal({
 	const currencySymbol = getCurrencySymbol(currency);
 
 	const isCash = asset.category === "CASH";
+	const todayStr = getTodayLocalDateStr();
 
 	// Exchange rate factor: 1 PLN -> active display currency (e.g., ~0.24 for USD, 1 for PLN)
 	const plnToActiveRate = convertPLN(1) || 1;
@@ -41,19 +61,21 @@ export function SellAssetModal({
 
 	const baseUnitPricePLN = isCash
 		? 1
-		: asset.currentValue / asset.quantity || 0;
+		: asset.quantity > 0
+			? asset.currentValue / asset.quantity
+			: 0;
 
 	// For cash: `quantity` represents the withdrawal amount in active display currency.
-	// For assets: `quantity` represents the number of shares (SZT), never currency-converted.
+	// For assets: `quantity` represents the number of units (SZT), never currency-converted.
 	const [quantity, setQuantity] = useState<number>(0);
 	const [unitPriceDisplay, setUnitPriceDisplay] = useState<number>(() =>
-		isCash ? 1 : Number(convertPLN(baseUnitPricePLN).toFixed(2)),
+		isCash ? 1 : roundPriceInput(convertPLN(baseUnitPricePLN)),
 	);
 
-	// Only react to actual currency or base asset price changes
+	// Preserve up to 4 decimals so bond unit values like 101.387 do not drift on full sales
 	useEffect(() => {
 		if (!isCash) {
-			setUnitPriceDisplay(Number(convertPLN(baseUnitPricePLN).toFixed(2)));
+			setUnitPriceDisplay(roundPriceInput(convertPLN(baseUnitPricePLN)));
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [currency, baseUnitPricePLN, isCash]);
@@ -64,6 +86,7 @@ export function SellAssetModal({
 	const [targetId, setTargetId] = useState<string>(
 		isCash ? "none" : currentPortfolioId,
 	);
+	const [executedAtDate, setExecutedAtDate] = useState<string>(todayStr);
 	const [note, setNote] = useState("");
 
 	// Convert inputs back to base PLN for validation, profit calculation, and DB persistence
@@ -74,21 +97,29 @@ export function SellAssetModal({
 
 	const avgPurchasePricePLN = isCash
 		? 1
-		: asset.investedCapital / asset.quantity;
+		: asset.quantity > 0
+			? asset.investedCapital / asset.quantity
+			: 0;
 	const estimatedProfitPLN = (unitPricePLN - avgPurchasePricePLN) * quantity;
-	const isLoss = estimatedProfitPLN < 0;
+	const roundedProfitDisplay =
+		Math.round(convertPLN(estimatedProfitPLN) * 100) / 100;
+	const isLoss = roundedProfitDisplay < 0;
 
+	const maxTolerance = isCash ? 0.01 : 1e-4;
 	const isValid =
+		Number.isFinite(quantity) &&
 		quantity > 0 &&
-		quantityPLN <= asset.quantity + 0.01 &&
+		quantityPLN <= asset.quantity + maxTolerance &&
+		Number.isFinite(unitPricePLN) &&
 		unitPricePLN > 0 &&
-		targetId !== "";
+		targetId !== "" &&
+		Boolean(executedAtDate);
 
 	const inputStyles =
 		"h-12 bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-blue-500 rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed outline-none w-full";
 
 	return (
-		<div className="bg-t-bg-panel border border-t-border rounded-3xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
+		<div className="bg-t-bg-panel border border-t-border rounded-3xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200">
 			{/* ================= HEADER ================= */}
 			<div className="flex items-center justify-between p-6 border-b border-t-border-subtle">
 				<div>
@@ -100,6 +131,7 @@ export function SellAssetModal({
 					</p>
 				</div>
 				<button
+					type="button"
 					onClick={onClose}
 					className="p-2 text-t-text-tertiary hover:text-rose-500 hover:bg-rose-500/10 rounded-full transition-all"
 				>
@@ -108,7 +140,7 @@ export function SellAssetModal({
 			</div>
 
 			{/* ================= BODY ================= */}
-			<div className="p-6 space-y-6">
+			<div className="p-6 space-y-5">
 				{isCash ? (
 					// Cash view (input and MAX button operate in active display currency, converted to PLN on submit)
 					<div className="space-y-2">
@@ -118,6 +150,8 @@ export function SellAssetModal({
 						<div className="relative">
 							<input
 								type="number"
+								step="any"
+								min="0"
 								className={cn(inputStyles, "pr-12 font-mono")}
 								placeholder="0.00"
 								onChange={(e) => setQuantity(Number(e.target.value))}
@@ -137,7 +171,7 @@ export function SellAssetModal({
 						</button>
 					</div>
 				) : (
-					// Standard asset view (share count in SZT + unit price in active display currency)
+					// Standard asset view (unit count in SZT + unit price in active display currency)
 					<div className="grid grid-cols-2 gap-4">
 						<div className="space-y-2">
 							<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
@@ -146,8 +180,10 @@ export function SellAssetModal({
 							<div className="relative">
 								<input
 									type="number"
+									step="any"
+									min="0"
 									className={cn(inputStyles, "pr-12 font-mono")}
-									placeholder="0.00"
+									placeholder="0"
 									onChange={(e) => setQuantity(Number(e.target.value))}
 									value={quantity || ""}
 								/>
@@ -157,10 +193,16 @@ export function SellAssetModal({
 							</div>
 							<button
 								type="button"
-								onClick={() => setQuantity(Number(asset.quantity.toFixed(4)))}
+								onClick={() =>
+									setQuantity(
+										Number.isInteger(asset.quantity)
+											? asset.quantity
+											: Number(asset.quantity.toFixed(4)),
+									)
+								}
 								className="text-[9px] font-bold text-blue-500 hover:text-blue-400 uppercase tracking-widest text-left w-full transition-colors mt-1"
 							>
-								Wstaw MAX: {asset.quantity.toFixed(4)} SZT
+								Wstaw MAX: {formatMaxQuantity(asset.quantity)} SZT
 							</button>
 						</div>
 
@@ -171,6 +213,8 @@ export function SellAssetModal({
 							<div className="relative">
 								<input
 									type="number"
+									step="any"
+									min="0"
 									value={unitPriceDisplay || ""}
 									className={cn(inputStyles, "pr-12 font-mono")}
 									onChange={(e) => setUnitPriceDisplay(Number(e.target.value))}
@@ -182,6 +226,20 @@ export function SellAssetModal({
 						</div>
 					</div>
 				)}
+
+				{/* Execution date (sent at noon UTC to prevent timezone day shifts) */}
+				<div className="space-y-2">
+					<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
+						{isCash ? "Data wypłaty / przelewu" : "Data sprzedaży / wykupu"}
+					</label>
+					<input
+						type="date"
+						max={todayStr}
+						value={executedAtDate}
+						onChange={(e) => setExecutedAtDate(e.target.value)}
+						className={cn(inputStyles, "font-mono")}
+					/>
+				</div>
 
 				{/* Cash settlement target options */}
 				<div className="space-y-2">
@@ -211,7 +269,8 @@ export function SellAssetModal({
 							.filter((p) => p.id !== currentPortfolioId)
 							.map((p) => (
 								<option key={p.id} value={p.id}>
-									➡️ Zaksięguj na osobnym portfelu o nazwie: '{p.name}'
+									➡️ Zaksięguj na osobnym portfelu o nazwie: &apos;{p.name}
+									&apos;
 								</option>
 							))}
 					</select>
@@ -229,7 +288,7 @@ export function SellAssetModal({
 						placeholder={
 							isCash
 								? "Np. Wypłata na wakacje, transfer..."
-								: "Np. realizacja zysków, rebalansowanie..."
+								: "Np. wykup przedterminowy, opłata, rebalansowanie..."
 						}
 					/>
 				</div>
@@ -254,7 +313,7 @@ export function SellAssetModal({
 						</div>
 						<div className="flex justify-between items-center">
 							<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
-								Szacowany {isLoss ? "Strata:" : "Zysk:"}
+								{isLoss ? "Szacowana strata:" : "Szacowany zysk:"}
 							</span>
 							<span
 								className={cn(
@@ -264,9 +323,8 @@ export function SellAssetModal({
 										: "text-emerald-600 dark:text-emerald-400",
 								)}
 							>
-								{isLoss ? "" : "+"}
-								{convertPLN(Number(estimatedProfitPLN)).toFixed(2)}{" "}
-								{currencySymbol}
+								{roundedProfitDisplay > 0 ? "+" : ""}
+								{formatCurrency(roundedProfitDisplay, 2)} {currencySymbol}
 							</span>
 						</div>
 					</div>
@@ -276,6 +334,7 @@ export function SellAssetModal({
 			{/* ================= FOOTER ================= */}
 			<div className="p-6 bg-t-bg-base/30 dark:bg-black/20 border-t border-t-border-subtle">
 				<button
+					type="button"
 					disabled={!isValid || isLoading}
 					onClick={() =>
 						onConfirm({
@@ -283,6 +342,7 @@ export function SellAssetModal({
 							price: Number(totalValuePLN.toFixed(2)),
 							targetId,
 							note,
+							executedAt: `${executedAtDate}T12:00:00.000Z`,
 						})
 					}
 					className={cn(

@@ -11,10 +11,30 @@ import {
 import { db } from "@/lib/db";
 
 interface BondLot {
+	ticker: string | null;
 	seriesCode: string;
+	quantity: number;
 	investedCapital: number;
 	purchaseDate: Date;
 	interestRate: number;
+}
+
+export interface BondOnlyTxInput {
+	id?: string;
+	ticker?: string | null;
+	assetName?: string | null;
+	type: string;
+	category?: string | null;
+	quantity: number;
+	executedValue: number;
+	executedAt: Date | string;
+	rationale?: string | null;
+}
+
+export interface BondOnlyAssetInput {
+	ticker?: string | null;
+	category?: string | null;
+	interestRate?: number | null;
 }
 
 export interface ReplayedSnapshot {
@@ -79,6 +99,115 @@ function isBondTransaction(tx: {
 		tx.category === "BONDS" ||
 		BOND_SYMBOL_REGEX.test(`${tx.ticker ?? ""} ${tx.assetName ?? ""}`)
 	);
+}
+
+function extractBondSeriesCode(tx: {
+	ticker?: string | null;
+	assetName?: string | null;
+}): string {
+	const rawTickerPrefix = (tx.ticker || "").split("_")[0].trim().toUpperCase();
+	const labelMatch = `${tx.ticker ?? ""} ${tx.assetName ?? ""}`
+		.toUpperCase()
+		.match(/\b(EDO|TOS|COI|ROS|ROD|DOR|ROR|OTS)\d*/)?.[0];
+
+	return rawTickerPrefix && rawTickerPrefix !== "UNKNOWN"
+		? rawTickerPrefix
+		: labelMatch || "UNKNOWN";
+}
+
+/**
+ * Redeems matching bond lots by quantity (exact ticker first, then series prefix),
+ * returning the released cost basis instead of gross sale proceeds.
+ */
+function redeemBondLots(
+	bondLots: BondLot[],
+	tx: {
+		ticker?: string | null;
+		assetName?: string | null;
+		quantity: number;
+		executedValue: number;
+	},
+	dictionaries: Awaited<ReturnType<typeof getBondDictionaries>>,
+	asOfDateObj: Date,
+): number {
+	const openLots = bondLots.filter((lot) => lot.investedCapital > 0.01);
+	if (openLots.length === 0) return 0;
+
+	const txTicker = tx.ticker?.trim() || null;
+	const txSeriesCode = extractBondSeriesCode(tx);
+
+	const exactMatches =
+		txTicker && txTicker !== "UNKNOWN"
+			? openLots.filter((lot) => lot.ticker === txTicker)
+			: [];
+	const seriesMatches =
+		exactMatches.length === 0 && txSeriesCode !== "UNKNOWN"
+			? openLots.filter((lot) => lot.seriesCode === txSeriesCode)
+			: [];
+	const candidateLots =
+		exactMatches.length > 0
+			? exactMatches
+			: seriesMatches.length > 0
+				? seriesMatches
+				: openLots;
+
+	let releasedCapital = 0;
+	const soldQty = Math.abs(tx.quantity);
+
+	if (soldQty > 1e-8) {
+		let remainingQty = soldQty;
+		for (const lot of candidateLots) {
+			if (remainingQty <= 1e-8) break;
+			if (lot.quantity <= 1e-8) continue;
+
+			const takeQty = Math.min(lot.quantity, remainingQty);
+			const ratio = takeQty / lot.quantity;
+			const deducted = lot.investedCapital * ratio;
+
+			lot.investedCapital = Math.max(0, lot.investedCapital - deducted);
+			lot.quantity = Math.max(0, lot.quantity - takeQty);
+			releasedCapital += deducted;
+			remainingQty -= takeQty;
+
+			if (lot.investedCapital <= 0.01 || lot.quantity <= 1e-6) {
+				lot.investedCapital = 0;
+				lot.quantity = 0;
+			}
+		}
+		return releasedCapital;
+	}
+
+	// Fallback only for legacy SELL rows missing quantity: scale by live value ratio
+	let remainingVal = Math.abs(tx.executedValue);
+	for (const lot of candidateLots) {
+		if (remainingVal <= 0.01) break;
+		const computed = calculateLiveBondValue(
+			lot.investedCapital,
+			lot.interestRate,
+			lot.purchaseDate,
+			lot.seriesCode,
+			dictionaries.inflationMap,
+			dictionaries.configMap,
+			asOfDateObj,
+		).value;
+		const lotLiveVal = Math.max(computed, lot.investedCapital);
+		if (lotLiveVal <= 0.01) continue;
+
+		const ratio = Math.min(1, remainingVal / lotLiveVal);
+		const deducted = lot.investedCapital * ratio;
+
+		lot.investedCapital = Math.max(0, lot.investedCapital - deducted);
+		lot.quantity = Math.max(0, lot.quantity * (1 - ratio));
+		releasedCapital += deducted;
+		remainingVal -= lotLiveVal * ratio;
+
+		if (lot.investedCapital <= 0.01 || lot.quantity <= 1e-6) {
+			lot.investedCapital = 0;
+			lot.quantity = 0;
+		}
+	}
+
+	return releasedCapital;
 }
 
 const activeRebuilds = new Map<string, Promise<{ count: number }>>();
@@ -353,6 +482,48 @@ async function runRebuildPortfolioHistory(
 			});
 		}
 
+		// Pair same-day internal BONDS -> CASH transfers (tagged and legacy) to avoid double counting cash
+		const bondSellsByCents = new Map<number, string[]>();
+		for (const tx of dayTxs) {
+			const rStr = (tx as { rationale?: string | null }).rationale ?? "";
+			if (
+				isBondTransaction(tx) &&
+				String(tx.type).toUpperCase() === "SELL" &&
+				!rStr.startsWith("[WYPŁATA POZA PORTFEL]") &&
+				!rStr.startsWith("[TRANSFER ZEWNĘTRZNY")
+			) {
+				const cents = Math.round(Math.abs(tx.executedValue) * 100);
+				const list = bondSellsByCents.get(cents) ?? [];
+				list.push(tx.id);
+				bondSellsByCents.set(cents, list);
+			}
+		}
+
+		const skippedInternalCashIds = new Set<string>();
+		const internalBondSellIds = new Set<string>();
+
+		for (const tx of dayTxs) {
+			const { isCashRow, txType } = classifyTx(tx);
+			const rStr = (tx as { rationale?: string | null }).rationale ?? "";
+			if (isCashRow && txType === "BUY") {
+				if (
+					rStr.startsWith("[TRANSFER WEWNĘTRZNY] Wpływ ze sprzedaży obligacji")
+				) {
+					skippedInternalCashIds.add(tx.id);
+					continue;
+				}
+				if (rStr.startsWith("Wpływ ze sprzedaży obligacji")) {
+					const cents = Math.round(Math.abs(tx.executedValue) * 100);
+					const matchedSellId = bondSellsByCents.get(cents)?.shift();
+					if (matchedSellId) {
+						skippedInternalCashIds.add(tx.id);
+						internalBondSellIds.add(matchedSellId);
+					}
+				}
+			}
+		}
+
+		const dayAsOfDate = new Date(`${dayStr}T23:59:59.000Z`);
 		let externalCashFlowPln = 0;
 
 		for (const tx of dayTxs) {
@@ -360,8 +531,8 @@ async function runRebuildPortfolioHistory(
 			const { txType, isPlannerCashTransfer, isWithdrawal, isDeposit } =
 				classifyTx(tx);
 
-			// Skip internal CASH deduction created by the planner; the paired BUY consumes cashPln directly
-			if (isPlannerCashTransfer) continue;
+			// Skip internal CASH deduction created by the planner or paired BONDS -> CASH transfer
+			if (isPlannerCashTransfer || skippedInternalCashIds.has(tx.id)) continue;
 
 			if (isDeposit) {
 				cashPln += absVal;
@@ -381,20 +552,14 @@ async function runRebuildPortfolioHistory(
 				externalCashFlowPln += directContribution;
 
 				if (isBondTransaction(tx)) {
-					const rawTickerPrefix = (tx.ticker || "")
-						.split("_")[0]
-						.trim()
-						.toUpperCase();
-					const labelMatch = `${tx.ticker ?? ""} ${tx.assetName ?? ""}`
-						.toUpperCase()
-						.match(/\b(EDO|TOS|COI|ROS|ROD|DOR|ROR|OTS)\d*/)?.[0];
-
-					const seriesCode =
-						rawTickerPrefix && rawTickerPrefix !== "UNKNOWN"
-							? rawTickerPrefix
-							: labelMatch || "UNKNOWN";
-
+					const seriesCode = extractBondSeriesCode(tx);
 					const bondCapital = absVal > 0 ? absVal : Math.abs(tx.quantity) * 100;
+					const bondQty =
+						Math.abs(tx.quantity) > 0
+							? Math.abs(tx.quantity)
+							: bondCapital > 0
+								? bondCapital / 100
+								: 0;
 					const basePrefix = seriesCode.replace(/\d+$/, "");
 
 					const fallbackRate =
@@ -404,7 +569,9 @@ async function runRebuildPortfolioHistory(
 						6.0;
 
 					bondLots.push({
+						ticker: tx.ticker?.trim() || null,
 						seriesCode,
+						quantity: bondQty,
 						investedCapital: bondCapital,
 						purchaseDate: tx.executedAt,
 						interestRate: fallbackRate,
@@ -429,49 +596,59 @@ async function runRebuildPortfolioHistory(
 					untickeredAssetsPln += absVal;
 				}
 			} else if (txType === "SELL") {
-				if (tracksCash) {
-					cashPln += absVal;
-				} else {
-					externalCashFlowPln -= absVal;
-				}
+				const rStr = (tx as { rationale?: string | null }).rationale ?? "";
 
 				if (isBondTransaction(tx)) {
-					let remainingToRedeem = absVal;
-					for (const lot of bondLots) {
-						if (remainingToRedeem <= 0) break;
-						const deducted = Math.min(lot.investedCapital, remainingToRedeem);
-						lot.investedCapital -= deducted;
-						remainingToRedeem -= deducted;
-					}
-					if (!tracksCash) {
-						netInvestedPln = Math.max(0, netInvestedPln - absVal);
-					}
-				} else if (
-					tx.ticker &&
-					tx.ticker !== "CASH" &&
-					tx.ticker !== "UNKNOWN"
-				) {
-					const yahooSym = resolveYahooSymbol(tx.ticker);
-					if (yahooSym) {
-						const prev = holdings.get(yahooSym) ?? { qty: 0, costPln: 0 };
-						const soldQty = Math.abs(tx.quantity);
-						const soldRatio =
-							prev.qty > 0 ? Math.min(1, soldQty / prev.qty) : 1;
-						const releasedCost = prev.costPln * soldRatio;
+					const releasedCost = redeemBondLots(
+						bondLots,
+						tx,
+						dictionaries,
+						dayAsOfDate,
+					);
 
-						holdings.set(yahooSym, {
-							qty: Math.max(0, prev.qty - soldQty),
-							costPln: Math.max(0, prev.costPln - releasedCost),
-						});
+					const isInternalToCash =
+						rStr.startsWith("[TRANSFER WEWNĘTRZNY]") ||
+						internalBondSellIds.has(tx.id);
+					const isExternalBondSale =
+						rStr.startsWith("[WYPŁATA POZA PORTFEL]") ||
+						rStr.startsWith("[TRANSFER ZEWNĘTRZNY");
 
-						if (!tracksCash) {
-							netInvestedPln = Math.max(0, netInvestedPln - releasedCost);
+					if (isInternalToCash || (!isExternalBondSale && tracksCash)) {
+						cashPln += absVal;
+					} else {
+						externalCashFlowPln -= absVal;
+						netInvestedPln = Math.max(0, netInvestedPln - releasedCost);
+					}
+				} else {
+					if (tracksCash) {
+						cashPln += absVal;
+					} else {
+						externalCashFlowPln -= absVal;
+					}
+
+					if (tx.ticker && tx.ticker !== "CASH" && tx.ticker !== "UNKNOWN") {
+						const yahooSym = resolveYahooSymbol(tx.ticker);
+						if (yahooSym) {
+							const prev = holdings.get(yahooSym) ?? { qty: 0, costPln: 0 };
+							const soldQty = Math.abs(tx.quantity);
+							const soldRatio =
+								prev.qty > 0 ? Math.min(1, soldQty / prev.qty) : 1;
+							const releasedCost = prev.costPln * soldRatio;
+
+							holdings.set(yahooSym, {
+								qty: Math.max(0, prev.qty - soldQty),
+								costPln: Math.max(0, prev.costPln - releasedCost),
+							});
+
+							if (!tracksCash) {
+								netInvestedPln = Math.max(0, netInvestedPln - releasedCost);
+							}
 						}
-					}
-				} else if (tx.category !== "CASH") {
-					untickeredAssetsPln = Math.max(0, untickeredAssetsPln - absVal);
-					if (!tracksCash) {
-						netInvestedPln = Math.max(0, netInvestedPln - absVal);
+					} else if (tx.category !== "CASH") {
+						untickeredAssetsPln = Math.max(0, untickeredAssetsPln - absVal);
+						if (!tracksCash) {
+							netInvestedPln = Math.max(0, netInvestedPln - absVal);
+						}
 					}
 				}
 			} else if (txType === "INTEREST") {
@@ -506,7 +683,6 @@ async function runRebuildPortfolioHistory(
 		}
 
 		let bondsValuePln = 0;
-		const asOfDateObj = new Date(`${dayStr}T23:59:59.000Z`);
 		for (const lot of bondLots) {
 			if (lot.investedCapital <= 0.01) continue;
 			const computed = calculateLiveBondValue(
@@ -516,7 +692,7 @@ async function runRebuildPortfolioHistory(
 				lot.seriesCode,
 				dictionaries.inflationMap,
 				dictionaries.configMap,
-				asOfDateObj,
+				dayAsOfDate,
 			).value;
 
 			// Never allow a valid bond lot to drop to 0 PLN if series metadata is missing
@@ -529,7 +705,8 @@ async function runRebuildPortfolioHistory(
 			marketAssetsPln + bondsValuePln + effectiveCashPln,
 		);
 
-		const capitalAtRisk = prevTotalValuePln + externalCashFlowPln;
+		// Add only inflows to the denominator so full redemptions/withdrawals never collapse TWR to -100%
+		const capitalAtRisk = prevTotalValuePln + Math.max(0, externalCashFlowPln);
 		const dailyTwrReturn =
 			capitalAtRisk > 0.01
 				? (totalValuePln - capitalAtRisk) / capitalAtRisk
@@ -651,7 +828,7 @@ export async function getPortfolioAnalytics(
 
 	for (const dStr of sortedDates) {
 		const row = byDate.get(dStr)!;
-		const capitalAtRisk = prevVal + row.externalCashFlow;
+		const capitalAtRisk = prevVal + Math.max(0, row.externalCashFlow);
 		const dailyR =
 			capitalAtRisk > 0.01
 				? (row.totalValue - capitalAtRisk) / capitalAtRisk
@@ -833,6 +1010,144 @@ export async function getPortfolioAnalytics(
 			topMovers,
 		},
 	};
+}
+
+/**
+ * Computes a standalone daily valuation, profit, and TWR series strictly for BONDS
+ * (no Yahoo calls; works identically for bond-only, mixed, and fully redeemed portfolios).
+ */
+export function computeBondOnlyDailySeries(
+	transactions: BondOnlyTxInput[],
+	assets: BondOnlyAssetInput[],
+	dictionaries: Awaited<ReturnType<typeof getBondDictionaries>>,
+): ReplayedSnapshot[] {
+	const bondTxs = transactions.filter(isBondTransaction).sort((a, b) => {
+		const tDiff =
+			new Date(a.executedAt).getTime() - new Date(b.executedAt).getTime();
+		if (tDiff !== 0) return tDiff;
+		return (a.id ?? "").localeCompare(b.id ?? "");
+	});
+
+	if (bondTxs.length === 0) return [];
+
+	const bondRateBySeries = new Map<string, number>();
+	for (const asset of assets) {
+		if (
+			asset.category === "BONDS" &&
+			asset.ticker &&
+			asset.interestRate != null &&
+			asset.interestRate > 0
+		) {
+			const cleanSeries = asset.ticker.split("_")[0].trim().toUpperCase();
+			bondRateBySeries.set(cleanSeries, asset.interestRate);
+		}
+	}
+
+	const todayStr = new Date().toISOString().slice(0, 10);
+	const startDateStr = new Date(bondTxs[0].executedAt)
+		.toISOString()
+		.slice(0, 10);
+	if (startDateStr > todayStr) return [];
+
+	const txByDate = new Map<string, BondOnlyTxInput[]>();
+	for (const tx of bondTxs) {
+		const dStr = new Date(tx.executedAt).toISOString().slice(0, 10);
+		const list = txByDate.get(dStr) ?? [];
+		list.push(tx);
+		txByDate.set(dStr, list);
+	}
+
+	const bondLots: BondLot[] = [];
+	let netInvestedPln = 0;
+	let prevTotalValuePln = 0;
+	let twrIndex = 1.0;
+
+	return generateCalendarDates(startDateStr, todayStr).map((dayStr) => {
+		const dayTxs = [...(txByDate.get(dayStr) ?? [])].sort((a, b) => {
+			const aIsBuy = String(a.type).toUpperCase() === "BUY" ? 0 : 1;
+			const bIsBuy = String(b.type).toUpperCase() === "BUY" ? 0 : 1;
+			return aIsBuy - bIsBuy;
+		});
+		const dayAsOfDate = new Date(`${dayStr}T23:59:59.000Z`);
+		let externalCashFlowPln = 0;
+
+		for (const tx of dayTxs) {
+			const txType = String(tx.type).toUpperCase();
+			const absVal = Math.abs(Number(tx.executedValue)) || 0;
+
+			if (txType === "BUY") {
+				const seriesCode = extractBondSeriesCode(tx);
+				const bondCapital = absVal > 0 ? absVal : Math.abs(tx.quantity) * 100;
+				const bondQty =
+					Math.abs(tx.quantity) > 0
+						? Math.abs(tx.quantity)
+						: bondCapital > 0
+							? bondCapital / 100
+							: 0;
+				const basePrefix = seriesCode.replace(/\d+$/, "");
+				const fallbackRate =
+					bondRateBySeries.get(seriesCode) ??
+					dictionaries.configMap[seriesCode]?.firstYearRate ??
+					dictionaries.configMap[basePrefix]?.firstYearRate ??
+					6.0;
+
+				bondLots.push({
+					ticker: tx.ticker?.trim() || null,
+					seriesCode,
+					quantity: bondQty,
+					investedCapital: bondCapital,
+					purchaseDate: new Date(tx.executedAt),
+					interestRate: fallbackRate,
+				});
+
+				netInvestedPln += bondCapital;
+				externalCashFlowPln += bondCapital;
+			} else if (txType === "SELL") {
+				const releasedCost = redeemBondLots(
+					bondLots,
+					tx,
+					dictionaries,
+					dayAsOfDate,
+				);
+				externalCashFlowPln -= absVal;
+				netInvestedPln = Math.max(0, netInvestedPln - releasedCost);
+			}
+		}
+
+		let bondsValuePln = 0;
+		for (const lot of bondLots) {
+			if (lot.investedCapital <= 0.01) continue;
+			const computed = calculateLiveBondValue(
+				lot.investedCapital,
+				lot.interestRate,
+				lot.purchaseDate,
+				lot.seriesCode,
+				dictionaries.inflationMap,
+				dictionaries.configMap,
+				dayAsOfDate,
+			).value;
+			bondsValuePln += computed > 0 ? computed : lot.investedCapital;
+		}
+
+		const totalValuePln = Math.max(0, bondsValuePln);
+		const dailyProfit = totalValuePln - prevTotalValuePln - externalCashFlowPln;
+		const capitalAtRisk = prevTotalValuePln + Math.max(0, externalCashFlowPln);
+		const dailyTwrReturn =
+			capitalAtRisk > 0.01 ? dailyProfit / capitalAtRisk : 0;
+
+		twrIndex = twrIndex * (1 + dailyTwrReturn);
+		prevTotalValuePln = totalValuePln;
+
+		return {
+			date: dayStr,
+			totalValue: round2(totalValuePln),
+			investedValue: round2(netInvestedPln),
+			externalCashFlow: round2(externalCashFlowPln),
+			dailyTwrReturn: Number(dailyTwrReturn.toFixed(8)),
+			twrIndex: Number(twrIndex.toFixed(8)),
+			dailyProfit: round2(dailyProfit),
+		};
+	});
 }
 
 function calculateMwrXirrFromSeries(

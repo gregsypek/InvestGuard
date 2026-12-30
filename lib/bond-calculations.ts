@@ -152,39 +152,36 @@ function determineRateForYear(
 
 	return calculatedRate / 100;
 }
-
 function getGusInflationMonth(anniversary: Date): string {
 	const d = new Date(anniversary.getTime());
 	// Pin day to 1 before shifting months to avoid overflow (e.g. Apr 30 -> Feb 30 -> Mar 2)
-	d.setDate(1);
-	d.setMonth(d.getMonth() - 2);
-	const yyyy = d.getFullYear();
-	const mm = String(d.getMonth() + 1).padStart(2, "0");
+	d.setUTCDate(1);
+	d.setUTCMonth(d.getUTCMonth() - 2);
+	const yyyy = d.getUTCFullYear();
+	const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
 	return `${yyyy}-${mm}`;
 }
 
 function addYearsClamped(base: Date, years: number): Date {
 	const d = new Date(base.getTime());
-	const targetMonth = d.getMonth();
-	d.setFullYear(d.getFullYear() + years);
+	const targetMonth = d.getUTCMonth();
+	d.setUTCFullYear(d.getUTCFullYear() + years);
 	// Clamp leap day (e.g. Feb 29 -> Feb 28 in non-leap years)
-	if (d.getMonth() !== targetMonth) {
-		d.setDate(0);
+	if (d.getUTCMonth() !== targetMonth) {
+		d.setUTCDate(0);
 	}
 	return d;
 }
 
 function addMonthsClamped(base: Date, months: number): Date {
 	const d = new Date(base.getTime());
-	const originalDay = d.getDate();
-	d.setDate(1);
-	d.setMonth(d.getMonth() + months);
+	const originalDay = d.getUTCDate();
+	d.setUTCDate(1);
+	d.setUTCMonth(d.getUTCMonth() + months);
 	const lastDayOfMonth = new Date(
-		d.getFullYear(),
-		d.getMonth() + 1,
-		0,
-	).getDate();
-	d.setDate(Math.min(originalDay, lastDayOfMonth));
+		Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+	).getUTCDate();
+	d.setUTCDate(Math.min(originalDay, lastDayOfMonth));
 	return d;
 }
 

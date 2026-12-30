@@ -7,6 +7,7 @@ import {
 	History,
 	Plus,
 	ShieldCheck,
+	TrendingDown,
 	TrendingUp,
 } from "lucide-react";
 import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
@@ -20,28 +21,44 @@ import { cn } from "@/lib/utils";
 import { useChartContext } from "./providers/ChartProvider";
 import { useParams } from "next/navigation";
 
-export interface BondHeaderStats {
-	totalInvested: string;
-	currentValue: string;
-	profit: string;
-	avgYield: string;
+export interface BondHeaderBond {
+	id?: string;
+	ticker?: string | null;
+	portfolioId?: string;
+	currentValue?: number | null;
+	investedCapital?: number | null;
+	quantity?: number | null;
 }
 
 interface BondHeaderProps {
 	title: string;
-	totalBonds: number;
 	portfolioId?: string;
 	portfolioName?: string;
-	stats: BondHeaderStats;
 	customBreadcrumbs?: React.ReactNode;
 	backHref?: string;
-	bonds?: any[];
+	bonds?: BondHeaderBond[];
 }
 
-// Helper function to extract base ticker (e.g., EDO0635 -> EDO)
-const getBaseTicker = (ticker?: string) => {
+// Helper to extract base bond prefix (e.g., EDO0635_2025-06-01 -> EDO)
+const getBaseTicker = (ticker?: string | null): string => {
 	if (!ticker) return "INNE";
-	return ticker.replace(/[^A-Za-z]/g, "").toUpperCase();
+	const clean = ticker.split("_")[0].trim().toUpperCase();
+	return clean.match(/^[A-Z]+/)?.[0] || "INNE";
+};
+
+const getSeriesCode = (ticker?: string | null, fallbackId?: string): string => {
+	const clean = (ticker ?? "").split("_")[0].trim().toUpperCase();
+	return clean || fallbackId || "INNE";
+};
+
+const getSeriesUnitLabel = (count: number): string => {
+	if (count === 1) return "seria";
+	const mod10 = count % 10;
+	const mod100 = count % 100;
+	if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) {
+		return "serie";
+	}
+	return "serii";
 };
 
 export function BondHeader({
@@ -62,7 +79,7 @@ export function BondHeader({
 		const types = new Set(
 			bonds.map((b) => getBaseTicker(b.ticker)).filter(Boolean),
 		);
-		return Array.from(types) as string[];
+		return Array.from(types);
 	}, [bonds]);
 
 	const toggleType = useCallback((ticker: string) => {
@@ -92,7 +109,10 @@ export function BondHeader({
 			0,
 		);
 		const prof = currentVal - invested;
-		const cnt = filteredBonds.reduce(
+		const seriesCount = new Set(
+			filteredBonds.map((b) => getSeriesCode(b.ticker, b.id)),
+		).size;
+		const unitsCount = filteredBonds.reduce(
 			(sum, b) => sum + Number(b.quantity || 0),
 			0,
 		);
@@ -101,9 +121,17 @@ export function BondHeader({
 			currentValue: currentVal,
 			totalInvested: invested,
 			profit: prof,
-			count: cnt,
+			seriesCount,
+			unitsCount,
 		};
 	}, [selectedTypes, bonds]);
+
+	const convertedProfit = convertPLN(dynamicStats.profit);
+	const roundedProfit = Math.abs(convertedProfit) < 0.005 ? 0 : convertedProfit;
+	const isProfitNegative = roundedProfit < 0;
+	const isProfitPositive = roundedProfit > 0;
+	const profitSign = isProfitPositive ? "+" : isProfitNegative ? "\u2212" : "";
+	const formattedProfit = `${profitSign}${formatCurrency(Math.abs(roundedProfit))}`;
 
 	// Resolve target portfolio ID from props, dynamic route params, bond items, or chart context
 	const routePortfolioId =
@@ -197,7 +225,7 @@ export function BondHeader({
 						{/* Primary creation CTA aligned to the right edge of the filter bar */}
 						{targetPortfolioId && (
 							<Link
-								href={`/dashboard/${targetPortfolioId}/add-asset?source=bonds`}
+								href={`/dashboard/${targetPortfolioId}/add-asset?cat=BONDS&source=bonds`}
 								className="inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-dashed border-white/30 bg-white/10 hover:bg-theme-primary hover:text-white hover:border-transparent text-white text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all shrink-0 sm:ml-auto cursor-pointer shadow-xs"
 							>
 								<Plus className="w-3.5 h-3.5" />
@@ -240,12 +268,21 @@ export function BondHeader({
 
 					<ValueCard
 						label="Zysk (Odsetki)"
-						icon={TrendingUp}
+						icon={isProfitNegative ? TrendingDown : TrendingUp}
 						className="text-white"
 					>
 						<div className="flex items-baseline gap-1.5 font-mono">
-							<span className="text-xl sm:text-2xl font-bold tracking-tight text-emerald-400 drop-shadow-[0_0_8px_rgba(16,185,129,0.4)]">
-								+{formatCurrency(convertPLN(dynamicStats.profit))}
+							<span
+								className={cn(
+									"text-xl sm:text-2xl font-bold tracking-tight",
+									isProfitPositive &&
+										"text-emerald-400 drop-shadow-[0_0_8px_rgba(16,185,129,0.4)]",
+									isProfitNegative &&
+										"text-rose-400 drop-shadow-[0_0_8px_rgba(244,63,94,0.4)]",
+									!isProfitPositive && !isProfitNegative && "text-slate-200",
+								)}
+							>
+								{formattedProfit}
 							</span>
 							<span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-widest">
 								{currencySymbol}
@@ -260,11 +297,16 @@ export function BondHeader({
 					>
 						<div className="flex items-baseline gap-1.5 font-mono">
 							<span className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-								{dynamicStats.count}
+								{dynamicStats.seriesCount}
 							</span>
 							<span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-								szt.
+								{getSeriesUnitLabel(dynamicStats.seriesCount)}
 							</span>
+							{dynamicStats.unitsCount > 0 && (
+								<span className="text-[10px] font-bold text-slate-400 ml-1">
+									· {dynamicStats.unitsCount.toLocaleString("pl-PL")} szt.
+								</span>
+							)}
 						</div>
 					</ValueCard>
 				</>

@@ -14,7 +14,6 @@ import { formatCurrency } from "@/lib/utils/format-currency";
 import { notFound } from "next/navigation";
 import { rebuildPortfolioHistory } from "@/lib/portfolio-replay";
 import { saveXtbTransaction } from "./transactions";
-import { syncPortfolioAssets } from "./asset-actions";
 import { syncPortfolioAssetsInternal } from "@/app/lib/portfolio-sync";
 
 function getBaseSeriesPrefix(ticker: string): keyof typeof BOND_TEMPLATES {
@@ -41,30 +40,18 @@ export async function getBonds(portfolioId?: string) {
 		return [];
 	}
 
-	const bonds = await db.asset.findMany({
+	return db.asset.findMany({
 		where: {
 			category: "BONDS",
 			portfolioId: portfolioId,
 			portfolio: {
 				userId: session.user.id,
 			},
-			OR: [
-				{ ticker: { contains: "EDO" } },
-				{ ticker: { contains: "DOR" } },
-				{ ticker: { contains: "COI" } },
-				{ ticker: { contains: "ROD" } },
-				{ ticker: { contains: "OTS" } },
-				{ ticker: { contains: "ROS" } },
-				{ ticker: { contains: "ROR" } },
-				{ ticker: { contains: "TOS" } },
-			],
 		},
 		orderBy: {
 			purchaseDate: "desc",
 		},
 	});
-
-	return bonds;
 }
 
 export async function getBondsData(portfolioId: string) {
@@ -105,13 +92,17 @@ export async function getBondsData(portfolioId: string) {
 
 	const hasDictionaries = Object.keys(inflationMap).length > 0;
 
-	const bonds: Bond[] = rawBonds.map((b) => {
+	const bonds: Array<
+		Bond & { currentPeriodRate?: number; hasGlobalConfig?: boolean }
+	> = rawBonds.map((b) => {
 		const cleanTicker = b.ticker
 			? b.ticker.split("_")[0].trim().toUpperCase()
 			: "NIEZNANY";
+		const baseSeries = cleanTicker.replace(/\d+$/, "");
+		const seriesConfig = configMap[cleanTicker] ?? configMap[baseSeries];
 
-		let effectiveInterestRate = configMap[cleanTicker]
-			? configMap[cleanTicker].firstYearRate
+		let effectiveInterestRate = seriesConfig
+			? seriesConfig.firstYearRate
 			: (b.interestRate ?? 0);
 
 		if (
@@ -172,15 +163,16 @@ export async function getBondsData(portfolioId: string) {
 				hasDictionaries && calculated.currentRate
 					? calculated.currentRate
 					: effectiveInterestRate,
-			hasGlobalConfig: !!configMap[cleanTicker],
-		} as Bond & { currentPeriodRate?: number; hasGlobalConfig?: boolean };
+			hasGlobalConfig: Boolean(seriesConfig),
+		};
 	});
 
 	const totals = bonds.reduce(
 		(acc, bond) => {
 			acc.totalInvested += bond.investedCapital;
 			acc.currentValue += bond.currentValue;
-			acc.weightedSum += (bond.interestRate ?? 0) * bond.investedCapital;
+			const activeRate = bond.currentPeriodRate ?? bond.interestRate ?? 0;
+			acc.weightedSum += activeRate * bond.currentValue;
 			return acc;
 		},
 		{ totalInvested: 0, currentValue: 0, weightedSum: 0 },
@@ -194,50 +186,104 @@ export async function getBondsData(portfolioId: string) {
 			currentValue: formatCurrency(totals.currentValue),
 			profit: formatCurrency(totals.currentValue - totals.totalInvested),
 			avgYield:
-				totals.totalInvested > 0
-					? (totals.weightedSum / totals.totalInvested).toFixed(2)
-					: "0",
+				totals.currentValue > 0
+					? (totals.weightedSum / totals.currentValue).toFixed(2)
+					: "0.00",
 		},
 	};
 }
 
 export async function deleteBond(id: string) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, message: "Brak autoryzacji" };
+	}
+
 	try {
-		const bond = await db.asset.findUnique({
-			where: { id },
+		const bond = await db.asset.findFirst({
+			where: { id, portfolio: { userId: session.user.id } },
 		});
 
-		if (!bond) return { success: false, message: "Nie znaleziono obligacji" };
+		if (!bond) {
+			return { success: false, message: "Nie znaleziono obligacji" };
+		}
 
-		await db.$transaction([
-			db.transactionHistory.create({
-				data: {
-					portfolioId: bond.portfolioId,
-					assetName: bond.name || (bond.ticker ?? "NIE PODANO"),
-					ticker: bond.ticker,
-					type: "SELL",
-					quantity: Math.abs(bond.quantity),
-					executedValue: Math.abs(bond.currentValue),
-					executedAt: new Date(),
-					category: "BONDS",
-					rationale: "[ZAMKNIĘCIE POZYCJI] Usunięcie transzy z portfela",
-					comment: "[ZAMKNIĘCIE POZYCJI] Usunięcie transzy z portfela",
-				},
-			}),
-			db.asset.delete({
-				where: { id },
-			}),
-		]);
+		const matchingTxs = bond.ticker
+			? await db.transactionHistory.findMany({
+					where: {
+						portfolioId: bond.portfolioId,
+						category: "BONDS",
+						ticker: bond.ticker,
+					},
+					orderBy: { executedAt: "asc" },
+				})
+			: [];
+
+		const hasSellHistory = matchingTxs.some(
+			(tx) => String(tx.type).toUpperCase() === "SELL",
+		);
+		if (hasSellHistory) {
+			return {
+				success: false,
+				message:
+					"Ta transza ma już historię sprzedaży. Aby zamknąć pozostałe sztuki z zachowaniem spójnej historii, użyj przycisku Wykup / Sprzedaż.",
+			};
+		}
+
+		const buyTxs = matchingTxs.filter(
+			(tx) => String(tx.type).toUpperCase() === "BUY",
+		);
+
+		let buyIdsToDelete: string[] = [];
+		if (buyTxs.length === 1) {
+			buyIdsToDelete = [buyTxs[0].id];
+		} else if (buyTxs.length > 1) {
+			const purchaseDay = bond.purchaseDate.toISOString().slice(0, 10);
+			const exactMatch = buyTxs.find(
+				(tx) =>
+					tx.executedAt.toISOString().slice(0, 10) === purchaseDay &&
+					Math.abs(Math.abs(tx.executedValue) - bond.investedCapital) < 0.05 &&
+					Math.abs(Math.abs(tx.quantity) - bond.quantity) < 1e-4,
+			);
+			const dayAndValueMatch = buyTxs.find(
+				(tx) =>
+					tx.executedAt.toISOString().slice(0, 10) === purchaseDay &&
+					Math.abs(Math.abs(tx.executedValue) - bond.investedCapital) < 0.05,
+			);
+			const dayMatch = buyTxs.find(
+				(tx) => tx.executedAt.toISOString().slice(0, 10) === purchaseDay,
+			);
+
+			const chosen = exactMatch ?? dayAndValueMatch ?? dayMatch;
+			if (!chosen) {
+				return {
+					success: false,
+					message:
+						"Znaleziono kilka podobnych wpisów zakupu dla tego tickera — usuń właściwy wpis ręcznie z historii transakcji.",
+				};
+			}
+			buyIdsToDelete = [chosen.id];
+		}
+
+		await db.$transaction(async (tx) => {
+			if (buyIdsToDelete.length > 0) {
+				await tx.transactionHistory.deleteMany({
+					where: { id: { in: buyIdsToDelete } },
+				});
+			}
+			await tx.asset.delete({ where: { id } });
+		});
 
 		await rebuildPortfolioHistory(bond.portfolioId);
 		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
+		revalidatePath(`/bond-reports/${bond.portfolioId}`);
 		revalidatePath("/dashboard");
 		revalidatePath(`/dashboard/${bond.portfolioId}`);
 
 		return {
 			success: true,
-			message: "Obligacja usunięta i zarchiwizowana w historii",
+			message: "Obligacja została trwale usunięta z portfela i historii.",
 		};
 	} catch (error) {
 		console.error("Delete error:", error);
@@ -246,19 +292,14 @@ export async function deleteBond(id: string) {
 }
 
 export const handleDeleteBond = async (id: string): Promise<ActionResponse> => {
-	try {
-		await deleteBond(id);
-		return {
-			success: true,
-			id: id,
-		};
-	} catch (error) {
-		console.error("Delete Error:", error);
+	const result = await deleteBond(id);
+	if (!result.success) {
 		return {
 			success: false,
-			error: "Niestety nie udało się usunąć tej obligacji",
+			error: result.message || "Niestety nie udało się usunąć tej obligacji",
 		};
 	}
+	return { success: true, id };
 };
 
 function getRateTypeByTicker(ticker: string): "VARIABLE" | "FIXED" {
@@ -282,13 +323,48 @@ export async function getBondMaturityDate(
 }
 
 export async function addBond(formData: FormData, portfolioId: string) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Brak autoryzacji." };
+	}
+
 	try {
-		const rawTicker = (formData.get("ticker") as string).trim().toUpperCase();
-		const purchaseDate = new Date(formData.get("purchaseDate") as string);
-		const quantity = Number(formData.get("quantity")) || 1;
+		const ownedPortfolio = await db.portfolio.findFirst({
+			where: { id: portfolioId, userId: session.user.id },
+			select: { id: true },
+		});
+		if (!ownedPortfolio) {
+			return { success: false, error: "Brak dostępu do portfela." };
+		}
+
+		const rawTicker = String(formData.get("ticker") ?? "")
+			.trim()
+			.toUpperCase();
+		const rawPurchaseDate = String(formData.get("purchaseDate") ?? "").trim();
+		const purchaseDate = new Date(rawPurchaseDate);
+		const quantity = Number(formData.get("quantity"));
 		const investedCapital = Number(formData.get("investedCapital"));
-		const interestRate = Number(formData.get("interestRate")) || 0;
+		const interestRate = Number(formData.get("interestRate") ?? 0);
 		const manualCurrentValueRaw = formData.get("manualCurrentValue");
+		const hasManualCurrentValue =
+			manualCurrentValueRaw !== null &&
+			String(manualCurrentValueRaw).trim() !== "";
+
+		if (!rawTicker) {
+			return { success: false, error: "Podaj ticker serii obligacji." };
+		}
+		if (!rawPurchaseDate || Number.isNaN(purchaseDate.getTime())) {
+			return { success: false, error: "Nieprawidłowa data zakupu." };
+		}
+		if (!Number.isFinite(quantity) || quantity <= 0) {
+			return { success: false, error: "Nieprawidłowa liczba sztuk." };
+		}
+		if (!Number.isFinite(investedCapital) || investedCapital <= 0) {
+			return { success: false, error: "Nieprawidłowa kwota kapitału." };
+		}
+		if (!Number.isFinite(interestRate) || interestRate < 0) {
+			return { success: false, error: "Nieprawidłowe oprocentowanie." };
+		}
 
 		const rateType = getRateTypeByTicker(rawTicker);
 		const maturityDate = await getBondMaturityDate(purchaseDate, rawTicker);
@@ -300,7 +376,7 @@ export async function addBond(formData: FormData, portfolioId: string) {
 			? rawTicker
 			: `${basePrefix}${matMonth}${matYear}`;
 
-		let name = formData.get("name") as string;
+		let name = String(formData.get("name") ?? "").trim();
 		if (!name || name === rawTicker) {
 			name = `Obligacje ${prettyTicker}`;
 		}
@@ -311,8 +387,15 @@ export async function addBond(formData: FormData, portfolioId: string) {
 
 		let startingCurrentValue = investedCapital;
 
-		if (manualCurrentValueRaw) {
-			startingCurrentValue = Number(manualCurrentValueRaw);
+		if (hasManualCurrentValue) {
+			const parsedManual = Number(manualCurrentValueRaw);
+			if (!Number.isFinite(parsedManual) || parsedManual < 0) {
+				return {
+					success: false,
+					error: "Nieprawidłowa ręczna wartość początkowa.",
+				};
+			}
+			startingCurrentValue = parsedManual;
 		} else if (interestRate > 0) {
 			const now = new Date();
 			const diffYears = Math.max(
@@ -410,9 +493,21 @@ export async function addBond(formData: FormData, portfolioId: string) {
 }
 
 export async function updateBondValue(id: string, newValue: number) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Brak autoryzacji." };
+	}
+	if (!Number.isFinite(newValue) || newValue < 0) {
+		return { success: false, error: "Nieprawidłowa kwota PLN." };
+	}
+
 	try {
-		const bond = await db.asset.findUnique({ where: { id } });
-		if (!bond) throw new Error("Bond not found");
+		const bond = await db.asset.findFirst({
+			where: { id, portfolio: { userId: session.user.id } },
+		});
+		if (!bond) {
+			return { success: false, error: "Nie znaleziono obligacji." };
+		}
 
 		const valueDelta = newValue - bond.currentValue;
 
@@ -438,6 +533,7 @@ export async function updateBondValue(id: string, newValue: number) {
 		await rebuildPortfolioHistory(bond.portfolioId);
 		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
+		revalidatePath(`/bond-reports/${bond.portfolioId}`);
 		revalidatePath("/dashboard");
 		revalidatePath(`/dashboard/${bond.portfolioId}`);
 		return { success: true };
@@ -448,11 +544,26 @@ export async function updateBondValue(id: string, newValue: number) {
 }
 
 export async function updateBondInterestRate(id: string, newRate: number) {
-	try {
-		const bond = await db.asset.findUnique({ where: { id } });
-		if (!bond) throw new Error("Bond not found");
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Brak autoryzacji." };
+	}
+	if (!Number.isFinite(newRate) || newRate < 0) {
+		return { success: false, error: "Nieprawidłowa stopa procentowa." };
+	}
 
-		const purchaseDate = new Date(bond.purchaseDate!);
+	try {
+		const bond = await db.asset.findFirst({
+			where: { id, portfolio: { userId: session.user.id } },
+		});
+		if (!bond) {
+			return { success: false, error: "Nie znaleziono obligacji." };
+		}
+		if (!bond.purchaseDate) {
+			return { success: false, error: "Brak daty zakupu dla tej transzy." };
+		}
+
+		const purchaseDate = new Date(bond.purchaseDate);
 		const now = new Date();
 
 		const diffYears = Math.max(
@@ -506,6 +617,7 @@ export async function updateBondInterestRate(id: string, newRate: number) {
 		await rebuildPortfolioHistory(bond.portfolioId);
 		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
+		revalidatePath(`/bond-reports/${bond.portfolioId}`);
 		revalidatePath("/dashboard");
 		revalidatePath(`/dashboard/${bond.portfolioId}`);
 		return { success: true };
@@ -516,27 +628,72 @@ export async function updateBondInterestRate(id: string, newRate: number) {
 }
 
 export async function sellBondAction(formData: FormData) {
-	const bondId = formData.get("bondId") as string;
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Brak autoryzacji." };
+	}
+
+	const bondId = String(formData.get("bondId") ?? "");
 	const quantityToSell = Number(formData.get("quantity"));
 	const totalSellValue = Number(formData.get("sellPrice"));
-	const targetPortfolioId = formData.get("targetPortfolioId") as string;
-	const note = (formData.get("note") as string) || "";
+	const targetPortfolioId = String(formData.get("targetPortfolioId") ?? "none");
+	const note = String(formData.get("note") ?? "").trim();
+
+	const rawExecutedAt = formData.get("executedAt") as string | null;
+	const parsedExecutedAt = rawExecutedAt ? new Date(rawExecutedAt) : null;
 	const executedAt =
-		new Date(formData.get("executedAt") as string) || new Date();
+		parsedExecutedAt && !Number.isNaN(parsedExecutedAt.getTime())
+			? parsedExecutedAt
+			: new Date();
+
+	if (!Number.isFinite(quantityToSell) || quantityToSell <= 0) {
+		return { success: false, error: "Nieprawidłowa liczba sztuk." };
+	}
+	if (!Number.isFinite(totalSellValue) || totalSellValue < 0) {
+		return { success: false, error: "Nieprawidłowa kwota sprzedaży." };
+	}
 
 	try {
-		const bond = await db.asset.findUnique({ where: { id: bondId } });
-		if (!bond || bond.quantity < quantityToSell) {
+		const bond = await db.asset.findFirst({
+			where: { id: bondId, portfolio: { userId: session.user.id } },
+		});
+		if (!bond || bond.quantity + 1e-6 < quantityToSell) {
 			return {
 				success: false,
 				error: "Niewystarczająca ilość jednostek obligacji.",
 			};
 		}
 
-		const ratio = quantityToSell / bond.quantity;
-		const capitalReduction = bond.investedCapital * ratio;
-		const realizedProfit = totalSellValue - capitalReduction;
-		const isFullSale = bond.quantity === quantityToSell;
+		const hasCashTarget =
+			Boolean(targetPortfolioId) && targetPortfolioId !== "none";
+		if (hasCashTarget) {
+			const ownedTarget = await db.portfolio.findFirst({
+				where: { id: targetPortfolioId, userId: session.user.id },
+				select: { id: true },
+			});
+			if (!ownedTarget) {
+				return {
+					success: false,
+					error: "Brak dostępu do portfela docelowego.",
+				};
+			}
+		}
+
+		const isSamePortfolio =
+			hasCashTarget && targetPortfolioId === bond.portfolioId;
+		const isFullSale = Math.abs(bond.quantity - quantityToSell) <= 1e-6;
+		const ratio = isFullSale ? 1 : quantityToSell / bond.quantity;
+		const capitalReduction = Number((bond.investedCapital * ratio).toFixed(2));
+		const realizedProfit = Number(
+			(totalSellValue - capitalReduction).toFixed(2),
+		);
+		const profitSign = realizedProfit >= 0 ? "+" : "";
+
+		const destinationTag = isSamePortfolio
+			? "[TRANSFER WEWNĘTRZNY]"
+			: hasCashTarget
+				? `[TRANSFER ZEWNĘTRZNY -> ${targetPortfolioId}]`
+				: "[WYPŁATA POZA PORTFEL]";
 
 		await db.$transaction(async (tx) => {
 			if (isFullSale) {
@@ -562,17 +719,16 @@ export async function sellBondAction(formData: FormData) {
 					executedValue: totalSellValue,
 					category: "BONDS",
 					executedAt,
-					rationale:
-						note ||
-						`Sprzedaż: ${quantityToSell} szt. Zysk: +${realizedProfit.toFixed(2)} PLN`,
+					rationale: `${destinationTag} ${note || `Sprzedaż: ${quantityToSell} szt. Wynik: ${profitSign}${realizedProfit.toFixed(2)} PLN`}`,
 				},
 			});
 
-			if (targetPortfolioId && targetPortfolioId !== "none") {
+			if (hasCashTarget) {
 				const existingCash = await tx.asset.findFirst({
 					where: { portfolioId: targetPortfolioId, ticker: "CASH" },
 				});
 
+				// Keep CASH.investedCapital aligned with CASH.currentValue until planner deductions separate cost basis
 				if (existingCash) {
 					await tx.asset.update({
 						where: { id: existingCash.id },
@@ -607,14 +763,14 @@ export async function sellBondAction(formData: FormData) {
 						executedValue: totalSellValue,
 						category: "CASH",
 						executedAt,
-						rationale: `Wpływ ze sprzedaży obligacji ${bond.name}`,
+						rationale: `${isSamePortfolio ? "[TRANSFER WEWNĘTRZNY] " : ""}Wpływ ze sprzedaży obligacji ${bond.name}`,
 					},
 				});
 			}
 		});
 
 		const portfoliosToRebuild = new Set<string>([bond.portfolioId]);
-		if (targetPortfolioId && targetPortfolioId !== "none") {
+		if (hasCashTarget) {
 			portfoliosToRebuild.add(targetPortfolioId);
 		}
 		await Promise.all(
@@ -623,8 +779,13 @@ export async function sellBondAction(formData: FormData) {
 
 		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
+		revalidatePath(`/bond-reports/${bond.portfolioId}`);
 		revalidatePath("/dashboard");
 		revalidatePath(`/dashboard/${bond.portfolioId}`);
+		if (hasCashTarget && !isSamePortfolio) {
+			revalidatePath(`/dashboard/${targetPortfolioId}`);
+			revalidatePath(`/bond-reports/${targetPortfolioId}`);
+		}
 		return { success: true };
 	} catch (error) {
 		console.error("Błąd sprzedaży obligacji:", error);
@@ -826,6 +987,7 @@ export async function importBondsAction(
 
 		revalidateTag("snapshots", "max");
 		revalidatePath("/bond-reports");
+		revalidatePath(`/bond-reports/${portfolioId}`);
 		revalidatePath("/dashboard");
 		revalidatePath(`/dashboard/${portfolioId}`);
 		revalidatePath("/", "layout");
@@ -836,13 +998,33 @@ export async function importBondsAction(
 		return { success: false, error: "Błąd podczas zapisu w bazie danych" };
 	}
 }
+
 export async function updateImportedBondSpecs(
 	portfolioId: string,
 	ticker: string,
 	currentValue: number,
 	interestRate: number,
 ) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Brak autoryzacji." };
+	}
+	if (!Number.isFinite(currentValue) || currentValue < 0) {
+		return { success: false, error: "Nieprawidłowa wycena obligacji." };
+	}
+	if (!Number.isFinite(interestRate) || interestRate < 0) {
+		return { success: false, error: "Nieprawidłowa stopa procentowa." };
+	}
+
 	try {
+		const ownedPortfolio = await db.portfolio.findFirst({
+			where: { id: portfolioId, userId: session.user.id },
+			select: { id: true },
+		});
+		if (!ownedPortfolio) {
+			return { success: false, error: "Brak dostępu do portfela." };
+		}
+
 		const cleanTicker = ticker.split("_")[0].trim().toUpperCase();
 
 		const existingAsset = await db.asset.findFirst({
@@ -895,6 +1077,8 @@ export async function updateImportedBondSpecs(
 
 		await rebuildPortfolioHistory(portfolioId);
 		revalidateTag("snapshots", "max");
+		revalidatePath("/bond-reports");
+		revalidatePath(`/bond-reports/${portfolioId}`);
 		revalidatePath("/dashboard");
 		revalidatePath(`/dashboard/${portfolioId}`);
 
@@ -934,7 +1118,7 @@ export async function syncBondsWithMarket(portfolioId: string) {
 		if (bonds.length === 0) return;
 
 		const startOfToday = new Date();
-		startOfToday.setHours(0, 0, 0, 0);
+		startOfToday.setUTCHours(0, 0, 0, 0);
 
 		const allSyncedToday = bonds.every((b) => b.updatedAt >= startOfToday);
 		if (allSyncedToday) return;

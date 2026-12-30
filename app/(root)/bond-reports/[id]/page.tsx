@@ -199,53 +199,6 @@ export default async function BondReportsPage({ params, searchParams }: Props) {
 
 			{/* <SectionNavTabs sections={BONDS_SECTIONS} /> */}
 
-			<div id="section-bond-history" className="scroll-mt-20">
-				<SectionLayout
-					title="Historia Aktywności"
-					titleIcon={History}
-					subtitle="Ostatnio dodane serie"
-					description="Lista ostatnio zakupionych transz obligacji z możliwością szybkiego podglądu."
-				>
-					<div className="flex flex-wrap gap-4">
-						{recentBonds.length === 0 ? (
-							<div className="flex flex-col items-center justify-center p-8 border border-t-border-subtle rounded-2xl bg-t-bg-base/30 text-center w-full shadow-sm">
-								<p className="text-sm font-bold text-t-text-primary">
-									Brak aktywności
-								</p>
-								<p className="text-xs text-t-text-tertiary mt-2 max-w-md">
-									Twój portfel obligacji jest obecnie pusty. Kliknij &quot;Dodaj
-									Serię&quot;, aby zarejestrować pierwszą inwestycję.
-								</p>
-							</div>
-						) : (
-							recentBonds.map((bond) => {
-								const assetFromBond: any = {
-									...bond,
-									category: "BONDS",
-									targetPercentage: 55,
-									dailyChange: 0,
-									nominalValue: bond.currentValue ?? null,
-									rationale: null,
-									timeHorizon: null,
-									expectedRoi: null,
-									conviction: null,
-									riskLevel: null,
-									rateType: null,
-								};
-
-								return (
-									<AssetCard
-										asset={assetFromBond}
-										isHighlighted={bond.id === highlightedId}
-										key={bond.id}
-									/>
-								);
-							})
-						)}
-					</div>
-				</SectionLayout>
-			</div>
-
 			<div id="section-bond-analytics" className="scroll-mt-20">
 				<BondAnalyticsSection
 					seriesByFilter={seriesByFilter}
@@ -302,6 +255,53 @@ export default async function BondReportsPage({ params, searchParams }: Props) {
 							/>
 						</div>
 					)}
+				</SectionLayout>
+			</div>
+
+			<div id="section-bond-history" className="scroll-mt-20">
+				<SectionLayout
+					title="Historia Aktywności"
+					titleIcon={History}
+					subtitle="Ostatnio dodane serie"
+					description="Lista ostatnio zakupionych transz obligacji z możliwością szybkiego podglądu."
+				>
+					<div className="flex flex-wrap gap-4">
+						{recentBonds.length === 0 ? (
+							<div className="flex flex-col items-center justify-center p-8 border border-t-border-subtle rounded-2xl bg-t-bg-base/30 text-center w-full shadow-sm">
+								<p className="text-sm font-bold text-t-text-primary">
+									Brak aktywności
+								</p>
+								<p className="text-xs text-t-text-tertiary mt-2 max-w-md">
+									Twój portfel obligacji jest obecnie pusty. Kliknij &quot;Dodaj
+									Serię&quot;, aby zarejestrować pierwszą inwestycję.
+								</p>
+							</div>
+						) : (
+							recentBonds.map((bond) => {
+								const assetFromBond: any = {
+									...bond,
+									category: "BONDS",
+									targetPercentage: 55,
+									dailyChange: 0,
+									nominalValue: bond.currentValue ?? null,
+									rationale: null,
+									timeHorizon: null,
+									expectedRoi: null,
+									conviction: null,
+									riskLevel: null,
+									rateType: null,
+								};
+
+								return (
+									<AssetCard
+										asset={assetFromBond}
+										isHighlighted={bond.id === highlightedId}
+										key={bond.id}
+									/>
+								);
+							})
+						)}
+					</div>
 				</SectionLayout>
 			</div>
 		</div>

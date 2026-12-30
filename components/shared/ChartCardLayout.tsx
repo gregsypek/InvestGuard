@@ -11,13 +11,14 @@ import { format } from "date-fns";
 import { toPng } from "html-to-image";
 import { toast } from "sonner";
 
-// Add watermark variant control to ChartCardLayoutProps
 export interface ChartCardLayoutProps {
 	title?: string;
 	subtitle?: React.ReactNode;
 	icon?: React.ElementType;
 	controls?: React.ReactNode;
 	headerExtra?: React.ReactNode;
+	// Optional block (e.g. KpiStrip) rendered strictly in fullscreen and PNG exports
+	expandedHeaderExtra?: React.ReactNode;
 	topOverlay?: React.ReactNode;
 	footer?: React.ReactNode;
 	watermarkVariant?: "full" | "logo" | "none";
@@ -30,18 +31,39 @@ export function ChartCardLayout({
 	icon: Icon = Wallet2,
 	controls,
 	headerExtra,
+	expandedHeaderExtra,
 	topOverlay,
 	footer,
 	watermarkVariant = "full",
 	children,
 }: ChartCardLayoutProps) {
 	const [isExpanded, setIsExpanded] = useState(false);
+	const [isCapturing, setIsCapturing] = useState(false);
+	const [capturedPlotHeight, setCapturedPlotHeight] = useState<number | null>(
+		null,
+	);
 	const chartRef = useRef<HTMLDivElement>(null);
+	const plotAreaRef = useRef<HTMLDivElement>(null);
 
 	const handleDownload = async () => {
 		if (!chartRef.current) return;
 		const toastId = toast.loading("Generowanie zrzutu ekranu...");
+		const needsTempExtra = !isExpanded && Boolean(expandedHeaderExtra);
+
 		try {
+			if (needsTempExtra) {
+				// Freeze plot height so inserting KPI strip during capture never squeezes the chart
+				const currentPlotHeight =
+					plotAreaRef.current?.getBoundingClientRect().height ?? null;
+				setCapturedPlotHeight(
+					currentPlotHeight && currentPlotHeight > 0 ? currentPlotHeight : null,
+				);
+				setIsCapturing(true);
+				await new Promise<void>((resolve) =>
+					requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+				);
+			}
+
 			const computedBg = window.getComputedStyle(
 				chartRef.current,
 			).backgroundColor;
@@ -72,6 +94,11 @@ export function ChartCardLayout({
 			toast.error("Nie udało się utworzyć obrazu. Spróbuj ponownie.", {
 				id: toastId,
 			});
+		} finally {
+			if (needsTempExtra) {
+				setIsCapturing(false);
+				setCapturedPlotHeight(null);
+			}
 		}
 	};
 
@@ -106,6 +133,9 @@ export function ChartCardLayout({
 			</button>
 		</div>
 	);
+
+	const showExpandedExtra =
+		Boolean(expandedHeaderExtra) && (isExpanded || isCapturing);
 
 	const renderHeader = (expanded: boolean) => (
 		<div
@@ -160,6 +190,12 @@ export function ChartCardLayout({
 				</div>
 			</div>
 
+			{showExpandedExtra && (
+				<div className="w-full rounded-xl border border-t-border-subtle bg-t-bg-base/40 px-1 py-0.5">
+					{expandedHeaderExtra}
+				</div>
+			)}
+
 			{headerExtra && <div className="w-full">{headerExtra}</div>}
 		</div>
 	);
@@ -178,8 +214,15 @@ export function ChartCardLayout({
 				</div>
 			)}
 
-			<div className="relative flex-1 min-h-0 w-full flex flex-col">
-				{/* Watermark anchored strictly to plot area so it never overlaps controls */}
+			<div
+				ref={plotAreaRef}
+				style={
+					capturedPlotHeight
+						? { height: `${capturedPlotHeight}px`, flex: "none" }
+						: undefined
+				}
+				className="relative flex-1 min-h-0 w-full flex flex-col"
+			>
 				{watermarkVariant !== "none" && (
 					<div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 opacity-[0.06] dark:opacity-[0.08]">
 						<div className="flex items-center gap-2 grayscale select-none">
@@ -248,10 +291,14 @@ export function ChartCardLayout({
 			</div>
 		);
 	}
+
 	return (
 		<div
 			ref={chartRef}
-			className="relative w-full h-full flex flex-col group bg-t-bg-panel border border-t-border rounded-2xl p-3 sm:p-4 shadow-sm"
+			className={cn(
+				"relative w-full flex flex-col group bg-t-bg-panel border border-t-border rounded-2xl p-3 sm:p-4 shadow-sm",
+				isCapturing ? "h-auto min-h-full z-40" : "h-full",
+			)}
 		>
 			{renderHeader(false)}
 			<div className="flex-1 w-full min-h-0 relative z-10 flex flex-col pt-2">
@@ -261,7 +308,6 @@ export function ChartCardLayout({
 		</div>
 	);
 }
-
 // ============================================================================
 // REUSABLE CHART PILLS (Recharts end labels)
 // ============================================================================

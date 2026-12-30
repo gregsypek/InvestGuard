@@ -17,6 +17,7 @@ import { formatCurrency, getCurrencySymbol } from "@/lib/utils/format-currency";
 
 import { ChartCardLayout } from "../shared/ChartCardLayout";
 import { FilterBadge } from "../shared/FilterBadge";
+import { KpiStrip } from "../shared/KpiStrip";
 import { WalletCards } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
@@ -46,6 +47,7 @@ interface PortfoliosComparisonChartProps {
 	titleInside?: string;
 	subtitleInside?: string;
 	isRangeDisabled?: (range: string) => boolean;
+	expandedHeaderExtra?: React.ReactNode;
 }
 
 interface TooltipPayloadItem {
@@ -77,6 +79,7 @@ export function PortfoliosComparisonChart({
 	titleInside,
 	subtitleInside,
 	isRangeDisabled,
+	expandedHeaderExtra,
 }: PortfoliosComparisonChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -323,7 +326,6 @@ export function PortfoliosComparisonChart({
 				);
 			})
 		: null;
-
 	return (
 		<ChartCardLayout
 			title={titleInside || "Wyścig Portfeli"}
@@ -331,6 +333,7 @@ export function PortfoliosComparisonChart({
 			icon={WalletCards}
 			controls={topControls}
 			headerExtra={headerExtra}
+			expandedHeaderExtra={expandedHeaderExtra}
 			topOverlay={portfoliosOverlay}
 			footer={footerRanges}
 		>

@@ -27,6 +27,7 @@ interface AlphaChartProps {
 	defaultYAxisScale?: "FULL" | "CROPPED";
 	// Disable header balance/TWR pill when a parent KPI strip already shows the same values
 	showSummaryBadge?: boolean;
+	expandedHeaderExtra?: React.ReactNode;
 }
 
 interface AlphaChartPoint extends AlphaPoint {
@@ -57,6 +58,7 @@ export function AlphaChart({
 	isEstimatedReturn = false,
 	defaultYAxisScale = "FULL",
 	showSummaryBadge = true,
+	expandedHeaderExtra,
 }: AlphaChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -163,6 +165,7 @@ export function AlphaChart({
 				}
 				icon={isCashOnly ? Wallet2 : TrendingUp}
 				watermarkVariant="none"
+				expandedHeaderExtra={expandedHeaderExtra}
 			>
 				<div className="flex flex-1 h-full min-h-[220px] items-center justify-center text-xs text-t-text-tertiary italic text-center px-4">
 					Brak danych do wyświetlenia
@@ -399,6 +402,7 @@ export function AlphaChart({
 			icon={isCashOnly ? Wallet2 : TrendingUp}
 			controls={topControls}
 			headerExtra={headerBadge}
+			expandedHeaderExtra={expandedHeaderExtra}
 			footer={footerLegend}
 		>
 			<div className="w-full flex-1 min-h-[220px] relative h-full">

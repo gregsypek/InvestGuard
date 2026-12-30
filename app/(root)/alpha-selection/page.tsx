@@ -1,12 +1,10 @@
-import { Activity, Banknote, ChartArea, ListOrdered } from "lucide-react";
+import { Activity, ListOrdered } from "lucide-react";
 import { SectionNavTabs, SectionTab } from "@/components/shared/SectionNavTabs";
 
-import AccordionInfo from "@/components/shared/AccordionInfo";
+import { AlphaAnalyticsSection } from "@/components/alpha/AlphaAnalyticsSection";
 import { AlphaHeader } from "@/components/AlphaHeader";
 import AlphaLedgerTable from "@/components/AlphaLedgerTable";
-import { AlphaPnLClient } from "@/components/alpha/AlphaPnLClient";
 import { AlphaStressTest } from "@/components/alpha/AlphaStressTest";
-import { InteractiveChartSection } from "@/components/InteractiveChartSection";
 import { SectionLayout } from "@/components/shared/SectionLayout";
 import { db } from "@/lib/db";
 import { getActivePortfolioId } from "@/lib/session";
@@ -17,7 +15,6 @@ import { unstable_cache } from "next/cache";
 
 const ALPHA_SECTIONS: SectionTab[] = [
 	{ id: "section-alpha-analytics", label: "Analityka", iconName: "ChartArea" },
-	{ id: "section-alpha-daily-pnl", label: "Wynik", iconName: "Banknote" },
 	{
 		id: "section-alpha-stress-test",
 		label: "Stress Test",
@@ -130,64 +127,14 @@ export default async function AlphaSelectionPage({
 
 			<SectionNavTabs sections={ALPHA_SECTIONS} />
 
-			{/* MAIN SECTION: Analytics and Interactive Chart */}
+			{/* MAIN SECTION: Unified Alpha Analytics (Daily PnL, Growth, Cashflows) */}
 			<div id="section-alpha-analytics" className="scroll-mt-20">
-				<SectionLayout
-					title="Analityka Wyników Alpha"
-					titleIcon={ChartArea}
-					subtitle="Wydajność strategii"
-					description="Wizualizacja trendu wartości oraz historia wpłat dla kapitału podwyższonego ryzyka (Booster i Krypto)."
-				>
-					<div className="flex flex-col gap-4">
-						<InteractiveChartSection
-							transactions={alphaTransactions}
-							assets={alphaAssets}
-						/>
-						<AccordionInfo title="Jak czytać wykresy Alpha?">
-							<p>
-								Lewy wykres zestawia szacowany wzrost kapitału z łączną kwotą
-								wpłat dla wybranych klas Alpha (<strong>Booster</strong> i{" "}
-								<strong>Krypto</strong>), a prawy podsumowuje miesięczne
-								przepływy pieniężne. Przy krótkiej historii transakcji linia
-								trendu zacznie się budować po kolejnych dniach notowań.
-							</p>
-						</AccordionInfo>
-					</div>
-				</SectionLayout>
-			</div>
-
-			{/* SECTION: Nominal Daily PnL with hybrid calculation */}
-			<div id="section-alpha-daily-pnl" className="scroll-mt-20">
-				<SectionLayout
-					title="Nominalny Wynik Dzienny"
-					titleIcon={Banknote}
-					subtitle="Faktyczna kwota wypracowana na rynku"
-					description="Wykres przedstawia szacowaną zmianę wartości aktywów Alpha w wybranym zakresie czasu, z wyłączeniem wpłat i wypłat z tego dnia."
-				>
-					<div className="flex flex-col gap-4">
-						<AlphaPnLClient
-							snapshotsData={absoluteChartData}
-							transactions={alphaTransactions}
-							assets={alphaAssets}
-						/>
-						<AccordionInfo title="Jak obliczany jest wynik dzienny Alpha?">
-							<div className="space-y-1.5">
-								<p>
-									Wartość wyliczana jest hybrydowo na podstawie dziennych
-									zrzutów całego portfela przeskalowanych o udział segmentu
-									Alpha.
-								</p>
-								<p>
-									Dni z przepływem gotówki przekraczającym{" "}
-									<strong>10 PLN</strong> są neutralizowane (wynik 0), aby
-									wpłaty i wypłaty nie generowały sztucznych skoków, a różnica
-									względem bieżącego wyniku jest rozkładana równomiernie na
-									aktywne dni.
-								</p>
-							</div>
-						</AccordionInfo>
-					</div>
-				</SectionLayout>
+				<AlphaAnalyticsSection
+					snapshotsData={absoluteChartData}
+					transactions={alphaTransactions}
+					assets={alphaAssets}
+					globalTotalValue={globalTotalValue}
+				/>
 			</div>
 
 			{/* SECTION: Market Shock Simulator (Stress Test) */}

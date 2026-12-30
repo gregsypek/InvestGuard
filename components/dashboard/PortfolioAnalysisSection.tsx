@@ -449,7 +449,7 @@ export function PortfoliosAnalysisSection({
 			tone: "neutral",
 		},
 	];
-
+	const kpiStrip = <KpiStrip items={kpiItems} columns={4} />;
 	const chartLoader = isPending ? (
 		<div className="absolute inset-0 z-40 flex items-center justify-center rounded-2xl bg-t-bg-base/50 backdrop-blur-[2px] transition-opacity duration-200">
 			<div className="flex flex-col items-center gap-2.5 rounded-2xl border border-t-border bg-t-bg-panel/95 px-5 py-4 shadow-xl">
@@ -497,8 +497,7 @@ export function PortfoliosAnalysisSection({
 					</div>
 
 					{/* Compact KPI summary strip for active portfolio scope */}
-					<KpiStrip items={kpiItems} columns={4} />
-
+					{kpiStrip}
 					{/* Category filters apply strictly to monthly GROWTH and CASHFLOWS tabs */}
 					{(activeTab === "GROWTH" || activeTab === "CASHFLOWS") &&
 						availableGrowthCategories.length > 0 && (
@@ -539,6 +538,7 @@ export function PortfoliosAnalysisSection({
 										activeRange={activeRange}
 										onRangeChange={handleRangeChange}
 										isRangeDisabled={isRangeDisabled}
+										expandedHeaderExtra={kpiStrip}
 									/>
 								</div>
 								<AccordionInfo>
@@ -558,6 +558,7 @@ export function PortfoliosAnalysisSection({
 											data={areaPoints}
 											isCashOnly={isCashOnlyView}
 											isEstimatedReturn={!isCashOnlyView && !isUsingSnapshotTwr}
+											expandedHeaderExtra={kpiStrip}
 										/>
 									</div>
 								) : (
@@ -585,7 +586,10 @@ export function PortfoliosAnalysisSection({
 								{hasHistoryForGrowth && barPoints.length > 0 ? (
 									<div className="relative h-[500px] sm:h-[540px] w-full flex flex-col">
 										{chartLoader}
-										<MonthlyDepositsChart data={barPoints} />
+										<MonthlyDepositsChart
+											data={barPoints}
+											expandedHeaderExtra={kpiStrip}
+										/>
 									</div>
 								) : (
 									<div className="w-full rounded-2xl border border-t-border bg-t-bg-panel p-12 flex flex-col items-center justify-center text-center space-y-2">

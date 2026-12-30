@@ -20,10 +20,13 @@ import { FilterBadge } from "../shared/FilterBadge";
 import { cn } from "@/lib/utils";
 import { useChartContext } from "../providers/ChartProvider";
 
+// 1. Add optional prop to MonthlyDepositsChartProps
 interface MonthlyDepositsChartProps {
 	data: BarChartPoint[];
 	// Disable header total pills when a parent KPI strip already shows the same values
 	showSummaryBadge?: boolean;
+	// Optional block (e.g. KpiStrip) rendered in fullscreen and PNG exports
+	expandedHeaderExtra?: React.ReactNode;
 }
 
 function formatCompactAxisTick(converted: number): string {
@@ -39,9 +42,11 @@ function formatCompactAxisTick(converted: number): string {
 	return `${sign}${Math.round(abs)}`;
 }
 
+// 2. Destructure the prop in component parameters
 export function MonthlyDepositsChart({
 	data,
 	showSummaryBadge = true,
+	expandedHeaderExtra,
 }: MonthlyDepositsChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -231,13 +236,15 @@ export function MonthlyDepositsChart({
 		</div>
 	);
 
+	// 3. Forward it to ChartCardLayout
 	return (
 		<ChartCardLayout
 			title="Przepływy"
-			subtitle={`Miesięczne przepływy (${currencySymbol})`}
+			subtitle={`Miesięczne wpłaty i wypłaty (${currencySymbol})`}
 			icon={ArrowUpDown}
 			controls={topControls}
 			headerExtra={headerBadges}
+			expandedHeaderExtra={expandedHeaderExtra}
 			footer={footerLegend}
 		>
 			<div className="w-full flex-1 min-h-[220px] relative h-full">

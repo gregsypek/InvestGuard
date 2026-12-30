@@ -34,6 +34,7 @@ export interface AbsolutePnLDataPoint {
 	isLive?: boolean;
 }
 
+// 1. Add optional prop to AbsoluteDailyPnLChartProps
 interface AbsoluteDailyPnLChartProps {
 	data: AbsolutePnLDataPoint[];
 	portfolios?: PortfolioWithAssets[];
@@ -41,13 +42,16 @@ interface AbsoluteDailyPnLChartProps {
 	onPortfolioToggle?: (id: string) => void;
 	activeRange?: string;
 	onRangeChange?: (range: string) => void;
-	timeRanges?: string[];
 	dataMode?: "REAL" | "SIMULATED";
 	isRangeDisabled?: (range: string) => boolean;
 	// Disable header TWR pill when a parent KPI strip already shows the same values
 	showSummaryBadge?: boolean;
 	// Kept for backwards compatibility with callers like DashboardAnalytics
 	tabLayout?: boolean;
+	// Optional block (e.g. KpiStrip) rendered in fullscreen and PNG exports
+	expandedHeaderExtra?: React.ReactNode;
+	// Optional custom range buttons (defaults to TIME_RANGES)
+	timeRanges?: readonly string[];
 }
 
 interface CashFlowDotProps {
@@ -92,10 +96,11 @@ export function AbsoluteDailyPnLChart({
 	onPortfolioToggle,
 	activeRange,
 	onRangeChange,
-	timeRanges,
 	dataMode,
 	isRangeDisabled,
 	showSummaryBadge = true,
+	expandedHeaderExtra,
+	timeRanges,
 }: AbsoluteDailyPnLChartProps) {
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
@@ -317,12 +322,14 @@ export function AbsoluteDailyPnLChart({
 		);
 	});
 
+	// 3. Forward it to ChartCardLayout
 	return (
 		<ChartCardLayout
 			title="Nominalny Wynik Dzienny"
 			subtitle={`${activeRange ? `Zakres: ${activeRange} • ` : ""}Oś Y przedstawia wynik w ${currencySymbol}`}
 			icon={TrendingUp}
 			headerExtra={trendBadge}
+			expandedHeaderExtra={expandedHeaderExtra}
 			topOverlay={portfoliosOverlay}
 			footer={footerRanges}
 		>

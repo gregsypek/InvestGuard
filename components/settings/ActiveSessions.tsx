@@ -111,7 +111,13 @@ export function ActiveSessions() {
 		setIsRevokingAll(true);
 
 		try {
-			await revokeOtherSessions();
+			const res = await revokeOtherSessions();
+			if (!res?.success) {
+				toast.error(
+					res?.error || "Nie udało się wylogować pozostałych urządzeń.",
+				);
+				return;
+			}
 			toast.success("Wylogowano ze wszystkich innych urządzeń.");
 			setIsOpen(false);
 			await refreshSessions(false);
@@ -131,7 +137,13 @@ export function ActiveSessions() {
 		setRevokingId(id);
 
 		try {
-			await revokeSingleSession(id);
+			const res = await revokeSingleSession(id);
+			if (!res?.success) {
+				toast.error(
+					res?.error || "Nie udało się wylogować wybranego urządzenia.",
+				);
+				return;
+			}
 			toast.success("Urządzenie zostało wylogowane.");
 			await refreshSessions(false);
 		} catch (err: unknown) {

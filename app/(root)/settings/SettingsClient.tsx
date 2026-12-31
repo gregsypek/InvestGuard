@@ -1,13 +1,15 @@
 "use client";
 
-import { Activity, useEffect, useState } from "react";
 import {
 	AlertTriangle,
+	Check,
 	ChevronDown,
 	ChevronLeft,
 	Globe,
+	KeyRound,
 	Landmark,
 	LayoutDashboard,
+	Loader2,
 	Lock,
 	Settings2,
 	ShieldCheck,
@@ -19,7 +21,11 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
+import { type ReactNode, useState, useTransition } from "react";
+import {
+	UtilityHeaderLayout,
+	UtilityHeaderTile,
+} from "@/components/shared/UtilityHeaderLayout";
 import { ActiveSessions } from "@/components/settings/ActiveSessions";
 import { BondsAdminPanel } from "@/components/BondAdminPanel";
 import { ChangePasswordModal } from "./ChangePasswordModal";
@@ -36,7 +42,6 @@ import { toast } from "sonner";
 import { updateUserPreferences } from "@/lib/actions/user.actions";
 import { useChartContext } from "@/components/providers/ChartProvider";
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
 
 interface SettingsClientProps {
 	userId: string;
@@ -54,6 +59,24 @@ interface SettingsClientProps {
 	fromDashboard?: boolean;
 	email?: string | null;
 }
+
+const CURRENCY_OPTIONS = [
+	{ value: "PLN", shortLabel: "PLN (Złoty)", label: "PLN — Złoty polski" },
+	{ value: "USD", shortLabel: "USD (Dolar)", label: "USD — Dolar amerykański" },
+	{ value: "EUR", shortLabel: "EUR (Euro)", label: "EUR — Euro" },
+	{ value: "GBP", shortLabel: "GBP (Funt)", label: "GBP — Funt brytyjski" },
+] as const;
+
+const LANGUAGE_OPTIONS = [
+	{ value: "PL", label: "Polski" },
+	{ value: "EN", label: "English" },
+] as const;
+
+const COOKIE_OPTIONS = {
+	expires: 365,
+	path: "/",
+	sameSite: "lax" as const,
+};
 
 export default function SettingsClient({
 	userId,
@@ -78,14 +101,12 @@ export default function SettingsClient({
 	const [settings, setSettings] = useState({
 		showBulbTip: initialShowBulbTip,
 		showMarketTicker: initialShowMarketTicker,
-		showPortfolioAssetsInRadar: true,
 	});
 
 	const resolvedBackLink =
 		backLink ??
 		(fromDashboard ? { href: "/", label: "Przegląd inwestycji" } : null);
 
-	// Pobieramy początkowe wartości z bazy danych
 	const [preferences, setPreferences] = useState({
 		currency: initialCurrency || "PLN",
 		language: initialLanguage || "PL",
@@ -94,81 +115,84 @@ export default function SettingsClient({
 
 	const toggleSetting = (key: keyof typeof settings) => {
 		const newValue = !settings[key];
+		const cookieName =
+			key === "showBulbTip" ? "hide_bulbtip" : "hide_market_ticker";
 
-		if (key === "showBulbTip") {
-			if (newValue) Cookies.remove("hide_bulbtip");
-			else Cookies.set("hide_bulbtip", "true", { expires: 365 });
-			router.refresh();
-		}
-
-		if (key === "showMarketTicker") {
-			if (newValue) Cookies.remove("hide_market_ticker");
-			else Cookies.set("hide_market_ticker", "true", { expires: 365 });
-			router.refresh();
+		if (newValue) {
+			Cookies.remove(cookieName, { path: "/" });
+		} else {
+			Cookies.set(cookieName, "true", COOKIE_OPTIONS);
 		}
 
 		setSettings((prev) => ({ ...prev, [key]: newValue }));
+		router.refresh();
 	};
 
 	const isAdmin = userRole === "ADMIN";
-	const TABS = [
-		{ id: "dashboard", label: "Pulpit i Wygląd" },
+	const tabs = [
+		{ id: "dashboard", label: "Pulpit i wygląd" },
 		{ id: "preferences", label: "Preferencje" },
-		{ id: "account", label: "Konto Użytkownika" },
+		{ id: "account", label: "Konto użytkownika" },
 		{ id: "security", label: "Bezpieczeństwo" },
-		...(isAdmin ? [{ id: "bonds-admin", label: "Parametry Obligacji" }] : []),
+		...(isAdmin ? [{ id: "bonds-admin", label: "Parametry obligacji" }] : []),
 	];
 
-	// 🚀 PREMIUM UX: Aktualizacja stanu, kontekstu na żywo i zapis w tle
 	const handlePreferenceChange = (
 		key: keyof typeof preferences,
 		value: string,
 	) => {
-		// 1. Zmiana w interfejsie ustawień następuje natychmiast
+		if (preferences[key] === value || isPending) return;
+
+		const previousValue = preferences[key];
 		setPreferences((prev) => ({ ...prev, [key]: value }));
 
-		// 🚀 1.5 NOWOŚĆ: Błyskawiczna zmiana waluty w CAŁEJ aplikacji (wykresy, tabele)
 		if (key === "currency") {
 			setCurrency(value);
 		}
 
-		// 2. Cichy zapis w tle do bazy danych (żeby zapamiętać na zawsze)
 		startTransition(async () => {
-			const result = await updateUserPreferences(userId, {
-				[key === "currency" ? "mainCurrency" : "appLanguage"]: value,
-			});
+			try {
+				const result = await updateUserPreferences(userId, {
+					[key === "currency" ? "mainCurrency" : "appLanguage"]: value,
+				});
 
-			if (result.success) {
-				toast.success("Zapisano nowe preferencje!");
-			} else {
-				toast.error(result.error || "Wystąpił błąd podczas zapisu");
+				if (result.success) {
+					toast.success("Zapisano nowe preferencje.");
+					router.refresh();
+				} else {
+					// Roll back optimistic state and ChartProvider if saving failed
+					setPreferences((prev) => ({ ...prev, [key]: previousValue }));
+					if (key === "currency") setCurrency(previousValue);
+					toast.error(result.error || "Wystąpił błąd podczas zapisu.");
+				}
+			} catch {
+				setPreferences((prev) => ({ ...prev, [key]: previousValue }));
+				if (key === "currency") setCurrency(previousValue);
+				toast.error("Błąd połączenia podczas zapisu preferencji.");
 			}
 		});
 	};
 
-	// useEffect(() => {
-	// 	if (activeTab === "bonds-admin" && !isAdmin) {
-	// 		setActiveTab("dashboard");
-	// 	}
-	// }, [isAdmin, activeTab, setActiveTab]);
+	const selectedCurrency = CURRENCY_OPTIONS.find(
+		(item) => item.value === preferences.currency,
+	);
+	const selectedLanguage = LANGUAGE_OPTIONS.find(
+		(item) => item.value === preferences.language,
+	);
+
+	const tabHints: Record<string, string> = {
+		dashboard: "Widoczność modułów i radaru",
+		preferences: "Auto-zapis zmian w bazie",
+		account: "Hasło, eksport RODO i konto",
+		security: "Ochrona 2FA i aktywne sesje",
+		"bonds-admin": "Parametry globalne MF i GUS",
+	};
 
 	return (
 		<div className="max-w-7xl mx-auto w-full space-y-6 animate-in fade-in duration-500 pb-24">
-			<header className="relative overflow-hidden flex flex-col gap-6 md:gap-6 -mx-3 md:-mx-10 px-3 md:px-10 bg-slate-950 bg-gradient-to-r from-theme-primary/20 dark:from-theme-primary/10 via-slate-900 to-slate-950 text-slate-100 py-3 md:py-6 border-b border-white/10 dark:border-t-border rounded-b-2xl transition-colors shadow-lg">
-				{/* --- TEKSTURA SVG --- */}
-				<div
-					className="absolute inset-0 z-0 pointer-events-none opacity-40 dark:opacity-30 transition-opacity"
-					style={{
-						backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 100 100'%3E%3Cg stroke='%233b82f6' stroke-width='1.5' stroke-opacity='0.4'%3E%3Cline x1='15' y1='20' x2='15' y2='60'/%3E%3Crect x='11' y='30' width='8' height='20' fill='%233b82f6' fill-opacity='0.3'/%3E%3Cline x1='35' y1='40' x2='35' y2='80'/%3E%3Crect x='31' y='50' width='8' height='15' fill='none'/%3E%3Cline x1='55' y1='10' x2='55' y2='45'/%3E%3Crect x='51' y='15' width='8' height='25' fill='%2310b981' fill-opacity='0.6'/%3E%3Cline x1='75' y1='30' x2='75' y2='70'/%3E%3Crect x='71' y='45' width='8' height='10' fill='none'/%3E%3Cline x1='95' y1='50' x2='95' y2='90'/%3E%3Crect x='91' y='60' width='8' height='25' fill='%2310b981' fill-opacity='0.2'/%3E%3C/g%3E%3C/svg%3E")`,
-						WebkitMaskImage:
-							"radial-gradient(circle at 95% 2%, black 0%, transparent 20%)",
-						maskImage:
-							"radial-gradient(circle at 90% 2%, black 5%, transparent 20%)",
-					}}
-				/>
-
-				<div className="relative z-10 flex flex-col gap-2">
-					{resolvedBackLink && (
+			<UtilityHeaderLayout
+				breadcrumbs={
+					resolvedBackLink ? (
 						<nav className="flex items-center gap-1.5 text-[10px] sm:text-xs md:text-sm text-slate-400 italic">
 							<Link
 								href={resolvedBackLink.href}
@@ -178,37 +202,31 @@ export default function SettingsClient({
 								<span>{resolvedBackLink.label}</span>
 							</Link>
 							<span className="text-slate-500">/</span>
-							<span className="text-slate-200 font-medium lowercase">
-								Ustawienia
-							</span>
+							<span className="text-slate-200 font-medium">Ustawienia</span>
 						</nav>
-					)}
-
-					<div className="mt-1 sm:mt-2">
-						<h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tighter capitalize flex items-center gap-3 drop-shadow-sm text-slate-300">
-							Ustawienia Aplikacji
-						</h1>
-						<p className="text-slate-400 font-medium mt-1 text-[11px] sm:text-sm md:text-base leading-tight">
-							Zarządzaj swoim profilem, zabezpieczeniami i preferencjami
-							systemowymi.
-						</p>
-					</div>
-
-					<div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 mt-3 sm:mt-4 p-3 bg-white/5 border border-white/10 rounded-xl backdrop-blur-sm shadow-inner w-full min-w-0 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-						<span className="sticky left-0 w-max flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest shrink-0">
-							<Settings2 className="w-3 h-3 text-theme-primary" /> Sekcja:
+					) : undefined
+				}
+				title="Ustawienia aplikacji"
+				description="Zarządzaj profilem, zabezpieczeniami i preferencjami systemowymi."
+				tabs={
+					<div className="flex items-center gap-2 sm:gap-3 w-max">
+						<span className="flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest shrink-0 px-0.5">
+							<Settings2 className="w-3.5 h-3.5 text-theme-primary" /> Sekcja:
 						</span>
-
-						<div className="flex gap-1.5 sm:gap-2 flex-nowrap sm:flex-wrap pb-1 sm:pb-0 w-max sm:w-full">
-							{TABS.map((t) => (
+						<div className="flex items-center gap-1.5 sm:gap-2">
+							{tabs.map((t) => (
 								<FilterBadge
 									key={t.id}
 									id={t.id}
 									label={t.label}
 									isSelected={activeTab === t.id}
-									onToggle={(id) => setActiveTab(id)}
+									onToggle={(id) => {
+										if (tabs.some((tab) => tab.id === id)) {
+											setActiveTab(id);
+										}
+									}}
 									className={cn(
-										"py-1 px-2.5 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border",
+										"py-1.5 px-3 text-[9px] sm:text-[10px] font-bold tracking-widest rounded-lg transition-all shrink-0 border whitespace-nowrap",
 										activeTab === t.id
 											? t.id === "bonds-admin"
 												? "bg-amber-500 text-white border-transparent shadow-sm"
@@ -219,46 +237,71 @@ export default function SettingsClient({
 							))}
 						</div>
 					</div>
-				</div>
-
-				<div className="relative z-10 flex flex-col md:flex-row items-start md:items-end justify-start gap-4 md:gap-8 pb-1 border-t border-white/10 pt-4 mt-2">
-					<div className="space-y-1 shrink-0">
-						<div className="flex items-center gap-1.5 text-slate-400 font-bold tracking-widest text-[9px] sm:text-[10px] uppercase mb-1">
-							<ShieldCheck className="w-3.5 h-3.5 text-slate-300" />
-							<span>Uprawnienia systemowe</span>
-						</div>
-						<div className="flex items-center gap-2">
-							<h2 className="text-xl sm:text-2xl font-black tracking-tighter text-white drop-shadow-sm uppercase">
-								{userRole}
-							</h2>
-							{userRole === "ADMIN" && (
+				}
+				tabHint={
+					<span className="text-slate-400">{tabHints[activeTab] || ""}</span>
+				}
+				footerLead={
+					<div className="space-y-1 min-w-0">
+						<span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-slate-400">
+							Konto użytkownika
+						</span>
+						<p className="text-lg sm:text-2xl font-black tracking-tight text-white truncate max-w-[300px] sm:max-w-md leading-tight">
+							{email || "Brak przypisanego adresu"}
+						</p>
+					</div>
+				}
+				summaryTiles={
+					<>
+						<UtilityHeaderTile
+							label="Uprawnienia"
+							icon={<ShieldCheck className="w-3 h-3 text-slate-400 shrink-0" />}
+							value={
+								<>
+									<span className="text-xs sm:text-sm font-black uppercase tracking-tight">
+										{userRole}
+									</span>
+									{isAdmin && (
+										<span
+											className="flex h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)] shrink-0"
+											title="Pełen dostęp"
+										/>
+									)}
+								</>
+							}
+						/>
+						<UtilityHeaderTile
+							label="Regionalne"
+							icon={<Globe className="w-3 h-3 text-slate-400 shrink-0" />}
+							value={
+								<span className="text-xs sm:text-sm font-black uppercase tabular-nums">
+									{preferences.currency} · {preferences.language}
+								</span>
+							}
+						/>
+						<UtilityHeaderTile
+							label="Ochrona 2FA"
+							icon={<Lock className="w-3 h-3 text-slate-400 shrink-0" />}
+							value={
 								<span
-									className="flex h-2.5 w-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(243,24,96,0.8)] shrink-0"
-									title="Pełen dostęp"
-								/>
-							)}
-						</div>
-					</div>
+									className={cn(
+										"text-xs sm:text-sm font-black uppercase tracking-tight",
+										isTwoFactorEnabled ? "text-emerald-400" : "text-amber-400",
+									)}
+								>
+									{isTwoFactorEnabled ? "Aktywne" : "Wyłączone"}
+								</span>
+							}
+						/>
+					</>
+				}
+			/>
 
-					<div className="space-y-1 shrink-0">
-						<div className="flex items-center gap-1.5 text-slate-400 font-bold tracking-widest text-[9px] sm:text-[10px] uppercase mb-1">
-							<User className="w-3.5 h-3.5 text-slate-300" />
-							<span>Konto Użytkownika</span>
-						</div>
-						<div className="flex items-center gap-2">
-							<h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-200 truncate max-w-[250px] sm:max-w-md">
-								{email || "Brak przypisanego adresu"}
-							</h2>
-						</div>
-					</div>
-				</div>
-			</header>
-
-			<div className="w-full pt-2">
+			<div className="w-full pt-1">
 				{activeTab === "dashboard" && (
 					<div className="animate-in slide-in-from-right-4 duration-300 fade-in">
 						<SectionLayout
-							title="Pulpit i Wygląd"
+							title="Pulpit i wygląd"
 							titleIcon={LayoutDashboard}
 							subtitle="Personalizacja aplikacji"
 							description="Zarządzaj układem strony głównej, włączaj moduły pomocnicze oraz wybierz, które aktywa i indeksy chcesz śledzić na swoim Radarze Rynkowym."
@@ -295,130 +338,113 @@ export default function SettingsClient({
 							title="Preferencje"
 							titleIcon={Globe}
 							subtitle="Ustawienia regionalne"
-							description="Dostosuj podstawowe formatowanie walut, strefę czasową oraz domyślny język aplikacji."
+							description="Dostosuj podstawowe formatowanie walut oraz domyślny język interfejsu aplikacji."
 						>
-							<div className="space-y-4">
-								{/* EN: Interactive Currency Preference */}
-								<div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle group hover:border-blue-500/30 transition-colors">
-									<div className="space-y-1 mb-4 sm:mb-0">
-										<div className="flex items-center gap-2">
-											<p className="text-sm font-bold text-t-text-primary group-hover:text-blue-500 transition-colors">
-												Główna Waluta
-											</p>
-											{/* EN: Removed the WKRÓTCE badge to make it active */}
-										</div>
+							<div className="space-y-3">
+								{/* Currency preference */}
+								<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle hover:border-theme-primary/40 transition-colors group">
+									<div className="space-y-1 min-w-0">
+										<p className="text-sm font-bold text-t-text-primary group-hover:text-theme-primary transition-colors">
+											Główna waluta
+										</p>
 										<p className="text-xs font-medium text-t-text-tertiary">
-											Wszystkie aktywa będą przeliczane na tę walutę.
+											Wszystkie aktywa i wykresy będą przeliczane na tę walutę.
 										</p>
 									</div>
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild>
-											<button className="px-4 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-t-border-subtle text-sm font-bold text-t-text-secondary flex items-center justify-between w-full sm:w-48 outline-none hover:bg-black/10 dark:hover:bg-white/10 transition-colors">
-												<span>
-													{preferences.currency === "PLN" && "PLN (Złoty)"}
-													{preferences.currency === "USD" && "USD (Dolar)"}
-													{preferences.currency === "EUR" && "EUR (Euro)"}
-													{preferences.currency === "GBP" && "GBP (Funt)"}
+											<button
+												type="button"
+												disabled={isPending}
+												className="px-4 h-11 rounded-xl bg-black/5 dark:bg-white/5 border border-t-border-subtle text-sm font-bold text-t-text-primary flex items-center justify-between gap-2 w-full sm:w-52 outline-none hover:bg-black/10 dark:hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-theme-primary/50 transition-colors disabled:opacity-60 disabled:cursor-wait cursor-pointer shrink-0"
+											>
+												<span className="truncate">
+													{selectedCurrency?.shortLabel ?? preferences.currency}
 												</span>
-												<ChevronDown className="w-4 h-4 opacity-50" />
+												{isPending ? (
+													<Loader2 className="w-4 h-4 animate-spin opacity-60 shrink-0" />
+												) : (
+													<ChevronDown className="w-4 h-4 opacity-50 shrink-0" />
+												)}
 											</button>
 										</DropdownMenuTrigger>
-										<DropdownMenuContent className="w-full sm:w-48 bg-t-bg-panel border-t-border text-t-text-primary">
-											<DropdownMenuItem
-												className={cn(
-													"cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover",
-													preferences.currency === "PLN" &&
-														"bg-t-hover text-blue-500",
-												)}
-												onClick={() =>
-													handlePreferenceChange("currency", "PLN")
-												}
-											>
-												PLN (Złoty)
-											</DropdownMenuItem>
-											<DropdownMenuItem
-												className={cn(
-													"cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover",
-													preferences.currency === "USD" &&
-														"bg-t-hover text-blue-500",
-												)}
-												onClick={() =>
-													handlePreferenceChange("currency", "USD")
-												}
-											>
-												USD (Dolar Amerykański)
-											</DropdownMenuItem>
-											<DropdownMenuItem
-												className={cn(
-													"cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover",
-													preferences.currency === "EUR" &&
-														"bg-t-hover text-blue-500",
-												)}
-												onClick={() =>
-													handlePreferenceChange("currency", "EUR")
-												}
-											>
-												EUR (Euro)
-											</DropdownMenuItem>
-											<DropdownMenuItem
-												className={cn(
-													"cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover",
-													preferences.currency === "GBP" &&
-														"bg-t-hover text-blue-500",
-												)}
-												onClick={() =>
-													handlePreferenceChange("currency", "GBP")
-												}
-											>
-												GBP (Funt Brytyjski)
-											</DropdownMenuItem>
+										<DropdownMenuContent
+											align="end"
+											className="w-56 bg-t-bg-panel border border-t-border text-t-text-primary shadow-xl"
+										>
+											{CURRENCY_OPTIONS.map((option) => {
+												const isSelected =
+													preferences.currency === option.value;
+												return (
+													<DropdownMenuItem
+														key={option.value}
+														className={cn(
+															"cursor-pointer font-medium flex items-center justify-between hover:bg-t-hover focus:bg-t-hover",
+															isSelected && "bg-t-hover text-theme-primary",
+														)}
+														onClick={() =>
+															handlePreferenceChange("currency", option.value)
+														}
+													>
+														<span>{option.label}</span>
+														{isSelected && <Check className="w-4 h-4" />}
+													</DropdownMenuItem>
+												);
+											})}
 										</DropdownMenuContent>
 									</DropdownMenu>
 								</div>
 
-								{/* EN: Interactive Language Preference */}
-								<div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle group hover:border-blue-500/30 transition-colors">
-									<div className="space-y-1 mb-4 sm:mb-0">
-										<div className="flex items-center gap-2">
-											<p className="text-sm font-bold text-t-text-primary group-hover:text-blue-500 transition-colors">
-												Język Aplikacji
-											</p>
-										</div>
+								{/* Language preference */}
+								<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle hover:border-theme-primary/40 transition-colors group">
+									<div className="space-y-1 min-w-0">
+										<p className="text-sm font-bold text-t-text-primary group-hover:text-theme-primary transition-colors">
+											Język aplikacji
+										</p>
 										<p className="text-xs font-medium text-t-text-tertiary">
-											Wybierz język interfejsu aplikacji.
+											Wybierz domyślny język interfejsu aplikacji.
 										</p>
 									</div>
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild>
-											<button className="px-4 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-t-border-subtle text-sm font-bold text-t-text-secondary flex items-center justify-between w-full sm:w-48 outline-none hover:bg-black/10 dark:hover:bg-white/10 transition-colors">
-												<span>
-													{preferences.language === "PL" && "Polski"}
-													{preferences.language === "EN" && "English"}
+											<button
+												type="button"
+												disabled={isPending}
+												className="px-4 h-11 rounded-xl bg-black/5 dark:bg-white/5 border border-t-border-subtle text-sm font-bold text-t-text-primary flex items-center justify-between gap-2 w-full sm:w-52 outline-none hover:bg-black/10 dark:hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-theme-primary/50 transition-colors disabled:opacity-60 disabled:cursor-wait cursor-pointer shrink-0"
+											>
+												<span className="truncate">
+													{selectedLanguage?.label ?? preferences.language}
 												</span>
-												<ChevronDown className="w-4 h-4 opacity-50" />
+												{isPending ? (
+													<Loader2 className="w-4 h-4 animate-spin opacity-60 shrink-0" />
+												) : (
+													<ChevronDown className="w-4 h-4 opacity-50 shrink-0" />
+												)}
 											</button>
 										</DropdownMenuTrigger>
-										<DropdownMenuContent className="w-full sm:w-48 bg-t-bg-panel border-t-border text-t-text-primary">
-											<DropdownMenuItem
-												className={cn(
-													"cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover",
-													preferences.language === "PL" &&
-														"bg-t-hover text-blue-500",
-												)}
-												onClick={() => handlePreferenceChange("language", "PL")}
-											>
-												Polski
-											</DropdownMenuItem>
-											<DropdownMenuItem
-												className={cn(
-													"cursor-pointer font-medium hover:bg-t-hover focus:bg-t-hover",
-													preferences.language === "EN" &&
-														"bg-t-hover text-blue-500",
-												)}
-												onClick={() => handlePreferenceChange("language", "EN")}
-											>
-												English
-											</DropdownMenuItem>
+										<DropdownMenuContent
+											align="end"
+											className="w-56 bg-t-bg-panel border border-t-border text-t-text-primary shadow-xl"
+										>
+											{LANGUAGE_OPTIONS.map((option) => {
+												const isSelected =
+													preferences.language === option.value;
+												return (
+													<DropdownMenuItem
+														key={option.value}
+														className={cn(
+															"cursor-pointer font-medium flex items-center justify-between hover:bg-t-hover focus:bg-t-hover",
+															isSelected && "bg-t-hover text-theme-primary",
+														)}
+														onClick={() =>
+															handlePreferenceChange("language", option.value)
+														}
+													>
+														<span>{option.label}</span>
+														{isSelected && <Check className="w-4 h-4" />}
+													</DropdownMenuItem>
+												);
+											})}
 										</DropdownMenuContent>
 									</DropdownMenu>
 								</div>
@@ -430,22 +456,22 @@ export default function SettingsClient({
 				{activeTab === "account" && (
 					<div className="animate-in slide-in-from-right-4 duration-300 fade-in">
 						<SectionLayout
-							title="Konto Użytkownika"
+							title="Konto użytkownika"
 							titleIcon={User}
 							subtitle="Zarządzanie profilem"
-							description="Edytuj swoje dane logowania, pobierz kompletną historię inwestycji w formacie otwartym lub bezpowrotnie usuń swoje konto."
+							description="Edytuj dane logowania, pobierz kompletną historię inwestycji w otwartym formacie lub bezpowrotnie usuń konto."
 						>
 							<div className="space-y-8">
 								<SettingsSubSection
 									title="Dane autoryzacyjne"
 									desc="Zarządzaj sposobem logowania do aplikacji."
 								>
-									<div className="flex items-center justify-between p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle">
-										<div className="flex items-center gap-4">
-											<div className="w-10 h-10 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-500 flex items-center justify-center shrink-0">
-												<User className="w-5 h-5" />
+									<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle">
+										<div className="flex items-center gap-3.5 min-w-0">
+											<div className="w-10 h-10 rounded-xl bg-theme-primary/10 border border-theme-border text-theme-primary flex items-center justify-center shrink-0">
+												<KeyRound className="w-5 h-5" />
 											</div>
-											<div>
+											<div className="min-w-0">
 												<p className="text-sm font-bold text-t-text-primary">
 													Autoryzacja
 												</p>
@@ -463,12 +489,12 @@ export default function SettingsClient({
 									desc="Pobierz swoje dane zgodnie z dyrektywą RODO."
 								>
 									<div className="p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-										<div>
+										<div className="min-w-0">
 											<p className="text-sm font-bold text-t-text-primary">
 												Eksportuj portfele
 											</p>
 											<p className="text-xs text-t-text-tertiary mt-0.5">
-												Pobierz kopię swoich danych w formacie JSON.
+												Pobierz pełną kopię swoich danych w formacie JSON.
 											</p>
 										</div>
 										<ExportDataButton />
@@ -478,19 +504,20 @@ export default function SettingsClient({
 								<SettingsSubSection
 									title={
 										<span className="flex items-center gap-2 text-rose-500">
-											<AlertTriangle className="w-4 h-4" /> Strefa Niebezpieczna
+											<AlertTriangle className="w-4 h-4 shrink-0" />
+											Strefa niebezpieczna
 										</span>
 									}
 									desc="Działania wykonane w tej sekcji są natychmiastowe i nieodwracalne."
 								>
-									<div className="p-5 border border-rose-500/30 bg-rose-500/5 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-										<div className="space-y-1 pr-4">
-											<p className="text-sm font-bold text-rose-500">
+									<div className="p-4 sm:p-5 border border-rose-500/30 bg-rose-500/5 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+										<div className="space-y-1 min-w-0">
+											<p className="text-sm font-bold text-rose-600 dark:text-rose-400">
 												Trwałe usunięcie konta
 											</p>
-											<p className="text-xs font-medium text-rose-500/70 leading-relaxed">
+											<p className="text-xs font-medium text-t-text-tertiary leading-relaxed">
 												Skasuje Twoje konto, portfele, historię transakcji oraz
-												aktywa.
+												wszystkie powiązane aktywa.
 											</p>
 										</div>
 										<DeleteAccountTool
@@ -510,7 +537,7 @@ export default function SettingsClient({
 							title="Bezpieczeństwo"
 							titleIcon={Lock}
 							subtitle="Ochrona dostępu"
-							description="Zarządzaj dodatkowymi warstwami ochrony Twoich danych, takimi jak uwierzytelnianie dwuetapowe (2FA), oraz monitoruj logowania."
+							description="Zarządzaj uwierzytelnianiem dwuetapowym (2FA) oraz monitoruj aktywne sesje logowania."
 						>
 							<div className="space-y-6">
 								<TwoFactorManager initialEnabled={isTwoFactorEnabled} />
@@ -523,10 +550,10 @@ export default function SettingsClient({
 				{activeTab === "bonds-admin" && isAdmin && (
 					<div className="animate-in slide-in-from-right-4 duration-300 fade-in">
 						<SectionLayout
-							title="Parametry Obligacji"
+							title="Parametry obligacji"
 							titleIcon={Landmark}
-							subtitle="Baza MF & GUS"
-							description="Panel administracyjny do zarządzania globalnymi parametrami silnika obligacji skarbowych (odczyty inflacji oraz konfiguracje poszczególnych serii)."
+							subtitle="Baza MF i GUS"
+							description="Panel administracyjny do zarządzania globalnymi parametrami silnika obligacji skarbowych (odczyty inflacji oraz konfiguracje serii)."
 						>
 							<BondsAdminPanel />
 						</SectionLayout>
@@ -537,10 +564,20 @@ export default function SettingsClient({
 	);
 }
 
-function SettingsSubSection({ title, desc, children }: any) {
+interface SettingsSubSectionProps {
+	title: ReactNode;
+	desc?: string;
+	children: ReactNode;
+}
+
+function SettingsSubSection({
+	title,
+	desc,
+	children,
+}: SettingsSubSectionProps) {
 	return (
 		<section className="space-y-3">
-			<div className="mb-3 border-b border-t-border-subtle pb-2">
+			<div className="border-b border-t-border-subtle pb-2">
 				<h3 className="text-sm font-black tracking-tight text-t-text-primary">
 					{title}
 				</h3>
@@ -555,35 +592,54 @@ function SettingsSubSection({ title, desc, children }: any) {
 	);
 }
 
-function ToggleRow({ title, desc, isActive, onClick }: any) {
+interface ToggleRowProps {
+	title: string;
+	desc: string;
+	isActive: boolean;
+	onClick: () => void;
+}
+
+function ToggleRow({ title, desc, isActive, onClick }: ToggleRowProps) {
 	return (
-		<div
+		<button
+			type="button"
+			role="switch"
+			aria-checked={isActive}
 			onClick={onClick}
-			className="flex items-center justify-between p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle cursor-pointer hover:border-blue-500/30 transition-colors group"
+			className="w-full text-left flex items-center justify-between gap-4 p-4 rounded-2xl bg-t-bg-panel border border-t-border-subtle cursor-pointer hover:border-theme-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/50 transition-colors group"
 		>
-			<div className="space-y-1 pr-8">
-				<p className="text-sm font-bold text-t-text-primary group-hover:text-blue-500 transition-colors">
+			<span className="block space-y-1 min-w-0">
+				<span className="block text-sm font-bold text-t-text-primary group-hover:text-theme-primary transition-colors">
 					{title}
-				</p>
-				<p className="text-xs font-medium text-t-text-tertiary leading-relaxed">
+				</span>
+				<span className="block text-xs font-medium text-t-text-tertiary leading-relaxed">
 					{desc}
-				</p>
-			</div>
-			<div
-				className={cn(
-					"relative w-10 h-5 rounded-full transition-colors duration-300 shrink-0 border",
-					isActive
-						? "bg-blue-500 border-blue-500"
-						: "bg-black/10 dark:bg-white/10 border-t-border-subtle",
-				)}
-			>
-				<div
+				</span>
+			</span>
+
+			<span className="flex items-center gap-3 shrink-0">
+				<span
 					className={cn(
-						"absolute top-[1px] left-[2px] w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-300",
-						isActive ? "translate-x-5" : "translate-x-0",
+						"hidden sm:inline-block text-[10px] font-bold uppercase tracking-widest",
+						isActive ? "text-theme-primary" : "text-t-text-tertiary",
 					)}
-				/>
-			</div>
-		</div>
+				>
+					{isActive ? "Włączony" : "Wyłączony"}
+				</span>
+				<span
+					className={cn(
+						"relative block w-11 h-6 rounded-full p-0.5 transition-colors duration-200 shrink-0",
+						isActive ? "bg-theme-primary" : "bg-black/15 dark:bg-white/15",
+					)}
+				>
+					<span
+						className={cn(
+							"block w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-200",
+							isActive ? "translate-x-5" : "translate-x-0",
+						)}
+					/>
+				</span>
+			</span>
+		</button>
 	);
 }

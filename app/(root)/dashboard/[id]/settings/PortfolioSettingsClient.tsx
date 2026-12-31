@@ -99,7 +99,21 @@ export default function PortfolioSettingsClient({
 }: PortfolioSettingsClientProps) {
 	const [activeTab, setActiveTab] = useState<PortfolioSettingsTab>(initialTab);
 	const activeTabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0];
+	// Count tools available for this portfolio (adjust conditions to match PortfolioSettingsClient)
+	const availableToolsCount = [
+		true, // XTB importer
+		allCategories.includes("BONDS"), // Bond importer
+		allCategories.length > 0, // Manual add asset / bond form
+		portfolioAssets.length > 0, // Category migration
+		portfolioAssets.length > 0, // Cleanup / revert tools
+	].filter(Boolean).length;
 
+	const toolsLabel =
+		availableToolsCount === 1
+			? "narzędzie"
+			: availableToolsCount >= 2 && availableToolsCount <= 4
+				? "narzędzia"
+				: "narzędzi";
 	return (
 		<div className="max-w-7xl mx-auto w-full space-y-6 animate-in fade-in duration-500 pb-24">
 			<UtilityHeaderLayout
@@ -244,19 +258,38 @@ export default function PortfolioSettingsClient({
 						{activeTabMeta.hint}
 					</span>
 				}
+				// footerLead={
+				// 	<div className="space-y-1">
+				// 		<span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-slate-400">
+				// 			Aktywny portfel
+				// 		</span>
+				// 		<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+				// 			<span className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+				// 				{portfolioName}
+				// 			</span>
+				// 			<span className="text-xs sm:text-sm font-bold text-slate-400 tabular-nums">
+				// 				{portfolioAssets.length} pozycji
+				// 			</span>
+				// 		</div>
+				// 	</div>
+				// }
 				footerLead={
-					<div className="space-y-1">
+					<div className="space-y-1.5">
 						<span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-slate-400">
-							Aktywny portfel
+							Centrum operacji · {portfolioName}
 						</span>
 						<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-							<span className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-								{portfolioName}
+							<span className="text-2xl sm:text-3xl font-black tracking-tight text-white tabular-nums">
+								{availableToolsCount}
 							</span>
-							<span className="text-xs sm:text-sm font-bold text-slate-400 tabular-nums">
-								{portfolioAssets.length} pozycji
+							<span className="text-xs sm:text-sm font-bold text-slate-300">
+								dostępnych {toolsLabel}
 							</span>
 						</div>
+						<p className="text-[10px] sm:text-[11px] font-medium text-slate-400 tabular-nums">
+							{portfolioAssets.length} pozycji · {allCategories.length}{" "}
+							kategorii w portfelu
+						</p>
 					</div>
 				}
 			/>

@@ -3,6 +3,7 @@
 import {
 	ALLOWED_PORTFOLIO_THEME_SET,
 	RESERVED_CONSOLIDATED_THEME,
+	SELECTABLE_PORTFOLIO_THEMES,
 } from "@/app/lib/portfolio-themes";
 import { ActionResponse, Portfolio } from "@/lib/types";
 import {
@@ -28,6 +29,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Cookies from "js-cookie";
 import { Input } from "@/components/ui/input";
 import { SubmitButton } from "./ui/SubmitButton";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -37,54 +39,56 @@ import { zodResolver } from "@hookform/resolvers/zod";
 
 interface PortfolioFormProps {
 	portfolioId?: string;
-	initialData?: Omit<Portfolio, "assets">;
+	initialData?: Omit<Portfolio, "assets"> & { colorTheme?: string | null };
+	isDefault?: boolean;
 }
 
-// Map themes to their hex values and Polish labels for the picker
-const THEME_OPTIONS = [
-	{ id: "blue", color: "#3b82f6", label: "Niebieski" },
-	{ id: "indigo", color: "#6366f1", label: "Indygo" },
-	{ id: "violet", color: "#8b5cf6", label: "Fioletowy" },
-	{ id: "purple", color: "#a855f7", label: "Purpurowy" },
-	{ id: "fuchsia", color: "#d946ef", label: "Fuksja" },
-	{ id: "pink", color: "#ec4899", label: "Różowy" },
-	{ id: "emerald", color: "#10b981", label: "Szmaragdowy" },
-	{ id: "teal", color: "#14b8a6", label: "Morski" },
-	{ id: "cyan", color: "#06b6d4", label: "Cyjan" },
-	{ id: "sky", color: "#0ea5e9", label: "Błękitny" },
-	{ id: "amber", color: "#f59e0b", label: "Bursztynowy" },
-	{ id: "orange", color: "#f97316", label: "Pomarańczowy" },
-	{ id: "lime", color: "#84cc16", label: "Limonkowy" },
-	{ id: "slate", color: "#64748b", label: "Stalowy" },
-	{ id: "green", color: "#22c55e", label: "Zielony" },
-	{ id: "yellow", color: "#eab308", label: "Żółty" },
-	{ id: "zinc", color: "#71717a", label: "Cynkowy" },
-	{ id: "stone", color: "#78716c", label: "Kamienny" },
-];
+// Polish labels mapped to theme ids; hex values come from portfolio-themes.ts
+const THEME_LABELS: Record<string, string> = {
+	blue: "Niebieski",
+	indigo: "Indygo",
+	violet: "Fioletowy",
+	purple: "Purpurowy",
+	fuchsia: "Fuksja",
+	pink: "Różowy",
+	emerald: "Szmaragdowy",
+	teal: "Morski",
+	cyan: "Cyjan",
+	sky: "Błękitny",
+	amber: "Bursztynowy",
+	orange: "Pomarańczowy",
+	lime: "Limonkowy",
+	slate: "Stalowy",
+	green: "Zielony",
+	yellow: "Żółty",
+	zinc: "Cynkowy",
+	stone: "Kamienny",
+};
 
-// Exclude the fixed consolidated view theme from selectable portfolio options
-const SELECTABLE_THEME_OPTIONS = THEME_OPTIONS.filter(
-	(theme) => theme.id !== RESERVED_CONSOLIDATED_THEME,
-);
+const SELECTABLE_THEME_OPTIONS = Object.entries(
+	SELECTABLE_PORTFOLIO_THEMES,
+).map(([id, color]) => ({
+	id,
+	color,
+	label: THEME_LABELS[id] ?? id,
+}));
+
+const baseFieldStyles =
+	"w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-theme-primary rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors";
+const inputStyles = cn(baseFieldStyles, "h-12");
+const textareaStyles = cn(baseFieldStyles, "min-h-[120px] resize-none py-3");
 
 export default function PortfolioForm({
 	initialData,
 	portfolioId: initialPortfolioId,
+	isDefault: initialIsDefault = false,
 }: PortfolioFormProps) {
 	const router = useRouter();
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
 	const isEditMode = !!initialData?.id;
 
-	const effectivePortfolioId =
-		initialPortfolioId || Cookies.get("selectedPortfolioId");
-
-	const rawInitialTheme = (
-		initialData as
-			| (Omit<Portfolio, "assets"> & { colorTheme?: string | null })
-			| undefined
-	)?.colorTheme;
-
+	const rawInitialTheme = initialData?.colorTheme;
 	const isLegacyReservedTheme = rawInitialTheme === RESERVED_CONSOLIDATED_THEME;
 
 	// Fall back to "blue" so editing legacy portfolios with the reserved theme still submits cleanly
@@ -100,7 +104,7 @@ export default function PortfolioForm({
 			name: initialData?.name ?? "",
 			description: initialData?.description ?? "",
 			goal: initialData?.goal ?? 0,
-			isDefault: false,
+			isDefault: initialIsDefault,
 			colorTheme: safeInitialTheme,
 
 			targetDeveloped: initialData?.targetDeveloped ?? 0,
@@ -132,46 +136,80 @@ export default function PortfolioForm({
 		],
 	});
 
-	const totalAllocation = (targets as number[]).reduce(
-		(acc: number, val) => acc + (Number(val) || 0),
-		0,
+	const numericTargets = (targets as (number | string | undefined)[]).map(
+		(val) => {
+			const num = Number(val);
+			return Number.isFinite(num) ? num : 0;
+		},
 	);
+	const rawTotal = numericTargets.reduce((acc, val) => acc + val, 0);
+	const totalAllocation = Math.round(rawTotal * 100) / 100;
+	const hasNegativeTarget = numericTargets.some((val) => val < 0);
+	const hasFractionalTarget = numericTargets.some(
+		(val) => !Number.isInteger(val),
+	);
+	const isAllocationValid =
+		totalAllocation === 100 && !hasNegativeTarget && !hasFractionalTarget;
 
+	// Read browser cookie inside useEffect to avoid SSR/hydration mismatch
 	useEffect(() => {
 		if (isEditMode) return;
+		if (searchParams.get("portfolioId")) return;
 
-		if (effectivePortfolioId && !searchParams.get("portfolioId")) {
-			const params = new URLSearchParams(searchParams.toString());
-			params.set("portfolioId", effectivePortfolioId);
-			router.replace(`${pathname}?${params.toString()}`);
-		}
-	}, [effectivePortfolioId, pathname, router, searchParams, isEditMode]);
+		const effectivePortfolioId =
+			initialPortfolioId || Cookies.get("selectedPortfolioId");
+		if (!effectivePortfolioId) return;
+
+		const params = new URLSearchParams(searchParams.toString());
+		params.set("portfolioId", effectivePortfolioId);
+		router.replace(`${pathname}?${params.toString()}`);
+	}, [initialPortfolioId, pathname, router, searchParams, isEditMode]);
 
 	async function onSubmit(data: z.input<typeof PortfolioSchema>) {
-		const validatedValues = PortfolioSchema.parse(data);
+		if (hasNegativeTarget) {
+			toast.error("Wartości alokacji nie mogą być ujemne.");
+			return;
+		}
+		if (hasFractionalTarget) {
+			toast.error("Wartości alokacji muszą być liczbami całkowitymi.");
+			return;
+		}
+		if (totalAllocation !== 100) {
+			toast.error("Suma alokacji musi wynosić dokładnie 100%.");
+			return;
+		}
 
-		const result = (
-			initialData?.id
-				? await updatePortfolio(initialData.id, validatedValues)
-				: await createPortfolio(validatedValues)
-		) as ActionResponse;
+		const parsed = PortfolioSchema.safeParse(data);
+		if (!parsed.success) {
+			toast.error("Sprawdź poprawność wypełnionych pól.");
+			return;
+		}
 
-		if (result.success) {
-			toast.success(isEditMode ? "Zaktualizowano! ✏️" : "Utworzono! 🚀");
-			const targetId = result?.id || initialData?.id;
+		try {
+			const result = (
+				initialData?.id
+					? await updatePortfolio(initialData.id, parsed.data)
+					: await createPortfolio(parsed.data)
+			) as ActionResponse;
 
-			if (targetId) {
-				// Navigate directly to the created or updated portfolio dashboard
-				router.push(`/dashboard/${targetId}`);
-				router.refresh();
+			if (result?.success) {
+				toast.success(
+					isEditMode ? "Zaktualizowano portfel." : "Utworzono portfel.",
+				);
+				const targetId = result.id || initialData?.id;
+
+				if (targetId) {
+					// Navigate directly to the created or updated portfolio dashboard
+					router.push(`/dashboard/${targetId}`);
+					router.refresh();
+				}
+			} else {
+				toast.error(result?.error || "Błąd zapisu portfela.");
 			}
-		} else {
-			toast.error(result.error || "Błąd zapisu ❌");
+		} catch {
+			toast.error("Wystąpił błąd połączenia podczas zapisu portfela.");
 		}
 	}
-
-	const inputStyles =
-		"h-12 w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-theme-primary rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors";
 
 	const renderTargetField = (
 		name: keyof PortfolioFormValues,
@@ -189,9 +227,13 @@ export default function PortfolioForm({
 						<div className="relative">
 							<Input
 								type="number"
+								min={0}
+								max={100}
+								step={1}
+								inputMode="numeric"
 								{...field}
-								value={(field.value as number) ?? 0}
-								className={cn(inputStyles, "pr-8 font-mono")}
+								value={(field.value as number | string | undefined) ?? 0}
+								className={cn(inputStyles, "pr-8 font-mono tabular-nums")}
 							/>
 							<span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-t-text-tertiary pointer-events-none">
 								%
@@ -205,7 +247,7 @@ export default function PortfolioForm({
 	);
 
 	return (
-		<div className="w-full bg-t-bg-panel border border-t-border rounded-2xl p-4 sm:p-6 lg:p-8 shadow-sm">
+		<div className="w-full bg-t-bg-panel border border-t-border-subtle rounded-2xl p-4 sm:p-6 lg:p-8 shadow-sm">
 			<Form {...form}>
 				<form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
 					<div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
@@ -240,9 +282,17 @@ export default function PortfolioForm({
 										<div className="relative">
 											<Input
 												type="number"
+												min={0}
+												step="any"
+												inputMode="decimal"
 												{...field}
-												value={(field.value as number) ?? 0}
-												className={cn(inputStyles, "pr-12 font-mono")}
+												value={
+													(field.value as number | string | undefined) ?? 0
+												}
+												className={cn(
+													inputStyles,
+													"pr-12 font-mono tabular-nums",
+												)}
 											/>
 											<span className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary pointer-events-none">
 												PLN
@@ -268,10 +318,7 @@ export default function PortfolioForm({
 										placeholder="Jakie są Twoje główne założenia inwestycyjne?"
 										{...field}
 										value={field.value ?? ""}
-										className={cn(
-											inputStyles,
-											"min-h-[120px] resize-none py-3",
-										)}
+										className={textareaStyles}
 									/>
 								</FormControl>
 								<FormMessage className="text-xs text-rose-500" />
@@ -322,8 +369,8 @@ export default function PortfolioForm({
 									</FormControl>
 									{isLegacyReservedTheme && (
 										<p className="text-[11px] font-medium text-amber-600 dark:text-amber-400 pt-1">
-											Ten portfel miał wcześniej kolor indygo. Wybierz inny
-											kolor lub zapisz, aby przełączyć go na niebieski.
+											Ten portfel miał wcześniej kolor indygo. Zapisanie zmieni
+											go na aktualnie zaznaczony kolor.
 										</p>
 									)}
 									<FormMessage className="text-xs text-rose-500" />
@@ -345,8 +392,8 @@ export default function PortfolioForm({
 
 							<div
 								className={cn(
-									"px-4 py-1.5 rounded-lg text-[10px] uppercase tracking-widest font-black border flex items-center justify-center whitespace-nowrap",
-									totalAllocation === 100
+									"px-4 py-1.5 rounded-lg text-[10px] uppercase tracking-widest font-black border flex items-center justify-center whitespace-nowrap tabular-nums",
+									isAllocationValid
 										? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
 										: "bg-rose-500/10 text-rose-600 dark:text-rose-500 border-rose-500/20",
 								)}
@@ -368,10 +415,13 @@ export default function PortfolioForm({
 							{renderTargetField("targetCustom", "Alternatywne")}
 						</div>
 
-						{totalAllocation !== 100 && (
+						{!isAllocationValid && (
 							<p className="text-[11px] text-rose-500 font-bold uppercase tracking-wider flex items-center gap-1.5 bg-rose-500/10 p-3 rounded-lg border border-rose-500/20">
-								<span className="text-lg">⚠️</span> Suma alokacji musi wynosić
-								dokładnie 100%. Sprawdź swoje założenia.
+								{hasNegativeTarget
+									? "Wartości alokacji nie mogą być ujemne."
+									: hasFractionalTarget
+										? "Wartości alokacji muszą być liczbami całkowitymi."
+										: "Suma alokacji musi wynosić dokładnie 100%. Sprawdź swoje założenia."}
 							</p>
 						)}
 					</div>
@@ -382,25 +432,24 @@ export default function PortfolioForm({
 							control={form.control}
 							name="isDefault"
 							render={({ field }) => (
-								<FormItem className="flex flex-row items-center justify-between rounded-xl border border-t-border-subtle bg-black/5 dark:bg-white/5 p-4 shadow-sm">
-									<div className="space-y-0.5 pr-4">
+								<FormItem className="flex flex-row items-center justify-between gap-4 rounded-xl border border-t-border-subtle bg-black/5 dark:bg-white/5 p-4 shadow-sm">
+									<div className="space-y-0.5 pr-4 min-w-0">
 										<FormLabel className="text-sm font-bold text-t-text-primary">
 											Ustaw jako Portfel Domyślny
 										</FormLabel>
 										<p className="text-[10px] uppercase tracking-widest font-bold text-t-text-tertiary">
-											Ten portfel załaduje się automatycznie po zalogowaniu
+											{initialIsDefault
+												? "To jest obecnie główny portfel — aby zmienić, oznacz inny."
+												: "Ten portfel załaduje się automatycznie po zalogowaniu"}
 										</p>
 									</div>
 									<FormControl>
-										<label className="relative inline-flex items-center cursor-pointer shrink-0">
-											<input
-												type="checkbox"
-												className="sr-only peer"
-												checked={field.value as boolean}
-												onChange={field.onChange}
-											/>
-											<div className="w-11 h-6 bg-t-border-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-theme-primary" />
-										</label>
+										<Switch
+											checked={Boolean(field.value)}
+											disabled={initialIsDefault}
+											onCheckedChange={field.onChange}
+											className="shrink-0"
+										/>
 									</FormControl>
 								</FormItem>
 							)}

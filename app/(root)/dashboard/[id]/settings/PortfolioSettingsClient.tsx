@@ -377,13 +377,11 @@ export default function PortfolioSettingsClient({
 							subtitle="Konwersja danych"
 							description="Narzędzie pozwala na masową korektę błędnie przypisanych kategorii, aktualizując całą historię transakcji."
 						>
-							<div className="w-full bg-t-bg-panel border border-t-border rounded-2xl p-4 sm:p-6 shadow-sm">
-								<BulkMigrationTool
-									assets={assetsForMigration}
-									categories={allCategories}
-									portfolioId={portfolioId}
-								/>
-							</div>
+							<BulkMigrationTool
+								assets={assetsForMigration}
+								categories={allCategories}
+								portfolioId={portfolioId}
+							/>
 						</SectionLayout>
 					</div>
 				)}
@@ -411,9 +409,7 @@ export default function PortfolioSettingsClient({
 							subtitle="Całkowite usunięcie z bazy"
 							description="Bezpowrotnie usunie aktywo wraz z całą jego historią. Wykresy zostaną przeliczone na nowo."
 						>
-							<div className="w-full bg-red-500/5 border border-red-500/20 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
-								<HardEraseTool assets={portfolioAssets} />
-							</div>
+							<HardEraseTool assets={portfolioAssets} />
 						</SectionLayout>
 
 						<SectionLayout
@@ -422,9 +418,7 @@ export default function PortfolioSettingsClient({
 							subtitle="Usunięcie pojedynczej operacji"
 							description="Bezpowrotnie usunie wybraną transzę z historii aktywa. Operacja nie wpływa na inne transakcje."
 						>
-							<div className="w-full bg-red-500/5 border border-red-500/20 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
-								<RevertLastTrancheTool assets={portfolioAssets} />
-							</div>
+							<RevertLastTrancheTool assets={portfolioAssets} />
 						</SectionLayout>
 					</div>
 				)}

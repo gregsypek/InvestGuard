@@ -278,16 +278,19 @@
 /* =========================================
    MOTYWY KOLORYSTYCZNE PORTFELI
    ========================================= */
+/* Default system & consolidated view theme (indigo) */
 :root,
-[data-theme="blue"] {
-	--theme-primary: #3b82f6;
-	--theme-soft: rgba(59, 130, 246, 0.1);
-	--theme-border: rgba(59, 130, 246, 0.3);
-}
 [data-theme="indigo"] {
 	--theme-primary: #6366f1;
 	--theme-soft: rgba(99, 102, 241, 0.1);
 	--theme-border: rgba(99, 102, 241, 0.3);
+}
+
+/* Individual portfolio theme (blue) */
+[data-theme="blue"] {
+	--theme-primary: #3b82f6;
+	--theme-soft: rgba(59, 130, 246, 0.1);
+	--theme-border: rgba(59, 130, 246, 0.3);
 }
 [data-theme="violet"] {
 	--theme-primary: #8b5cf6;

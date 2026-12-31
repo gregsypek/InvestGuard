@@ -1,5 +1,9 @@
 "use client";
 
+import {
+	ALLOWED_PORTFOLIO_THEME_SET,
+	RESERVED_CONSOLIDATED_THEME,
+} from "@/app/lib/portfolio-themes";
 import { ActionResponse, Portfolio } from "@/lib/types";
 import {
 	Form,
@@ -9,6 +13,7 @@ import {
 	FormLabel,
 	FormMessage,
 } from "@/components/ui/form";
+import { Lock, Palette } from "lucide-react";
 import {
 	PortfolioFormValues,
 	PortfolioSchema,
@@ -22,7 +27,6 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import Cookies from "js-cookie";
 import { Input } from "@/components/ui/input";
-import { Palette } from "lucide-react"; // Import new icon
 import { SubmitButton } from "./ui/SubmitButton";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -36,7 +40,7 @@ interface PortfolioFormProps {
 	initialData?: Omit<Portfolio, "assets">;
 }
 
-// Map themes to their hex values for display in the picker
+// Map themes to their hex values and Polish labels for the picker
 const THEME_OPTIONS = [
 	{ id: "blue", color: "#3b82f6", label: "Niebieski" },
 	{ id: "indigo", color: "#6366f1", label: "Indygo" },
@@ -58,6 +62,11 @@ const THEME_OPTIONS = [
 	{ id: "stone", color: "#78716c", label: "Kamienny" },
 ];
 
+// Exclude the fixed consolidated view theme from selectable portfolio options
+const SELECTABLE_THEME_OPTIONS = THEME_OPTIONS.filter(
+	(theme) => theme.id !== RESERVED_CONSOLIDATED_THEME,
+);
+
 export default function PortfolioForm({
 	initialData,
 	portfolioId: initialPortfolioId,
@@ -70,6 +79,21 @@ export default function PortfolioForm({
 	const effectivePortfolioId =
 		initialPortfolioId || Cookies.get("selectedPortfolioId");
 
+	const rawInitialTheme = (
+		initialData as
+			| (Omit<Portfolio, "assets"> & { colorTheme?: string | null })
+			| undefined
+	)?.colorTheme;
+
+	const isLegacyReservedTheme = rawInitialTheme === RESERVED_CONSOLIDATED_THEME;
+
+	// Fall back to "blue" so editing legacy portfolios with the reserved theme still submits cleanly
+	const safeInitialTheme = (
+		rawInitialTheme && ALLOWED_PORTFOLIO_THEME_SET.has(rawInitialTheme)
+			? rawInitialTheme
+			: "blue"
+	) as z.input<typeof PortfolioSchema>["colorTheme"];
+
 	const form = useForm<z.input<typeof PortfolioSchema>>({
 		resolver: zodResolver(PortfolioSchema),
 		defaultValues: {
@@ -77,8 +101,7 @@ export default function PortfolioForm({
 			description: initialData?.description ?? "",
 			goal: initialData?.goal ?? 0,
 			isDefault: false,
-			// Initialize the new field
-			colorTheme: (initialData as any)?.colorTheme ?? "blue",
+			colorTheme: safeInitialTheme,
 
 			targetDeveloped: initialData?.targetDeveloped ?? 0,
 			targetEmerging: initialData?.targetEmerging ?? 0,
@@ -138,7 +161,8 @@ export default function PortfolioForm({
 			const targetId = result?.id || initialData?.id;
 
 			if (targetId) {
-				router.push(`/dashboard/${targetId}`); // 🚀 ZMIANA: Skieruj bezpośrednio do portfela
+				// Navigate directly to the created or updated portfolio dashboard
+				router.push(`/dashboard/${targetId}`);
 				router.refresh();
 			}
 		} else {
@@ -146,7 +170,6 @@ export default function PortfolioForm({
 		}
 	}
 
-	// 🚀 ZMIANA: `w-full` i `focus:border-theme-primary`
 	const inputStyles =
 		"h-12 w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-theme-primary rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors";
 
@@ -256,13 +279,19 @@ export default function PortfolioForm({
 						)}
 					/>
 
-					{/* SEKJA KOLORÓW */}
-					<div className="pt-4 space-y-4">
-						<div className="flex items-center gap-2">
-							<Palette className="w-4 h-4 text-t-text-secondary" />
-							<h3 className="text-sm font-bold text-t-text-primary">
-								Motyw Kolorystyczny
-							</h3>
+					{/* Portfolio color picker */}
+					<div className="pt-4 space-y-3">
+						<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+							<div className="flex items-center gap-2">
+								<Palette className="w-4 h-4 text-t-text-secondary" />
+								<h3 className="text-sm font-bold text-t-text-primary">
+									Motyw Kolorystyczny
+								</h3>
+							</div>
+							<span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-t-text-tertiary">
+								<Lock className="w-3 h-3 shrink-0" />
+								Indygo jest zarezerwowany dla widoku skonsolidowanego.
+							</span>
 						</div>
 
 						<FormField
@@ -272,13 +301,15 @@ export default function PortfolioForm({
 								<FormItem>
 									<FormControl>
 										<div className="flex flex-wrap gap-3">
-											{THEME_OPTIONS.map((theme) => (
+											{SELECTABLE_THEME_OPTIONS.map((theme) => (
 												<button
 													key={theme.id}
 													type="button"
+													aria-label={theme.label}
+													aria-pressed={field.value === theme.id}
 													onClick={() => field.onChange(theme.id)}
 													className={cn(
-														"w-8 h-8 rounded-full transition-all duration-200 border-2",
+														"w-8 h-8 rounded-full transition-all duration-200 border-2 cursor-pointer",
 														field.value === theme.id
 															? "scale-110 shadow-md ring-2 ring-offset-2 ring-offset-t-bg-panel ring-t-text-primary/20 border-t-text-primary"
 															: "border-transparent opacity-70 hover:opacity-100 hover:scale-105",
@@ -289,6 +320,12 @@ export default function PortfolioForm({
 											))}
 										</div>
 									</FormControl>
+									{isLegacyReservedTheme && (
+										<p className="text-[11px] font-medium text-amber-600 dark:text-amber-400 pt-1">
+											Ten portfel miał wcześniej kolor indygo. Wybierz inny
+											kolor lub zapisz, aby przełączyć go na niebieski.
+										</p>
+									)}
 									<FormMessage className="text-xs text-rose-500" />
 								</FormItem>
 							)}
@@ -338,7 +375,8 @@ export default function PortfolioForm({
 							</p>
 						)}
 					</div>
-					{/* 🚀 PRZEŁĄCZNIK PORTFELA DOMYŚLNEGO */}
+
+					{/* Default portfolio toggle */}
 					<div className="pt-4 border-t border-t-border-subtle">
 						<FormField
 							control={form.control}
@@ -361,7 +399,7 @@ export default function PortfolioForm({
 												checked={field.value as boolean}
 												onChange={field.onChange}
 											/>
-											<div className="w-11 h-6 bg-t-border-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-theme-primary"></div>
+											<div className="w-11 h-6 bg-t-border-subtle peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-theme-primary" />
 										</label>
 									</FormControl>
 								</FormItem>

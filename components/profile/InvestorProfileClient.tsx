@@ -20,6 +20,11 @@ import {
 	UserCog,
 	Wallet,
 } from "lucide-react";
+import {
+	RESERVED_CONSOLIDATED_THEME,
+	SELECTABLE_PORTFOLIO_THEMES,
+	getPortfolioThemeHex,
+} from "@/app/lib/portfolio-themes";
 import React, {
 	useEffect,
 	useId,
@@ -51,27 +56,6 @@ import { runSmartAlerts } from "@/lib/actions/alerts.actions";
 import { toast } from "sonner";
 import { useChartContext } from "../providers/ChartProvider";
 import { useRouter } from "next/navigation";
-
-const THEME_OPTIONS_MAP: Record<string, string> = {
-	blue: "#3b82f6",
-	indigo: "#6366f1",
-	violet: "#8b5cf6",
-	purple: "#a855f7",
-	fuchsia: "#d946ef",
-	pink: "#ec4899",
-	emerald: "#10b981",
-	teal: "#14b8a6",
-	cyan: "#06b6d4",
-	sky: "#0ea5e9",
-	amber: "#f59e0b",
-	orange: "#f97316",
-	lime: "#84cc16",
-	slate: "#64748b",
-	green: "#22c55e",
-	yellow: "#eab308",
-	zinc: "#71717a",
-	stone: "#78716c",
-};
 
 const ALLOWED_AVATAR_MIME_TYPES = new Set([
 	"image/jpeg",
@@ -141,9 +125,6 @@ interface InvestorProfileClientProps {
 
 const inputStyles =
 	"h-11 w-full bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-theme-primary rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors outline-none focus:ring-2 focus:ring-theme-primary/25";
-
-const getThemeHex = (theme: string): string =>
-	THEME_OPTIONS_MAP[theme] ?? THEME_OPTIONS_MAP.blue;
 
 const buildThemeSnapshot = (items: PortfolioData[]): Record<string, string> =>
 	Object.fromEntries(items.map((p) => [p.id, p.colorTheme]));
@@ -721,7 +702,9 @@ export default function InvestorProfileClient({
 														<span
 															className="w-2 h-2 rounded-full shrink-0"
 															style={{
-																backgroundColor: getThemeHex(p.colorTheme),
+																backgroundColor: getPortfolioThemeHex(
+																	p.colorTheme,
+																),
 															}}
 														/>
 														<span
@@ -837,9 +820,10 @@ export default function InvestorProfileClient({
 																	width: isAnimated
 																		? `${Math.max(0, Math.min(portProgress, 100))}%`
 																		: "0%",
+																	// Loop variable is `p` in portfoliosWithGoal.map((p) => ...)
 																	backgroundColor: isReached
 																		? "#10b981"
-																		: getThemeHex(p.colorTheme),
+																		: getPortfolioThemeHex(p.colorTheme),
 																}}
 															/>
 														</div>
@@ -1045,6 +1029,31 @@ export default function InvestorProfileClient({
 											gwiazdką ten, który otwiera się domyślnie.
 										</p>
 									</div>
+									<div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-black/[0.03] dark:bg-white/[0.03] border border-t-border-subtle">
+										<div className="flex items-center gap-3 min-w-0">
+											<span
+												className="w-6 h-6 rounded-full shrink-0 ring-2 ring-offset-2 ring-offset-t-bg-panel ring-white/20"
+												style={{
+													backgroundColor: getPortfolioThemeHex(
+														RESERVED_CONSOLIDATED_THEME,
+													),
+												}}
+											/>
+											<div className="min-w-0">
+												<p className="text-xs font-bold uppercase tracking-widest text-t-text-primary">
+													Widok skonsolidowany
+												</p>
+												<p className="text-[11px] text-t-text-tertiary">
+													Stały kolor systemowy — zarezerwowany wyłącznie dla
+													podsumowania wszystkich portfeli.
+												</p>
+											</div>
+										</div>
+										<span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/5 border border-t-border-subtle text-[10px] font-bold uppercase tracking-wider text-t-text-secondary shrink-0">
+											<Lock className="w-3 h-3" />
+											Stały
+										</span>
+									</div>
 
 									{portfolios.length === 0 ? (
 										<p className="text-xs text-t-text-tertiary italic py-4">
@@ -1067,7 +1076,7 @@ export default function InvestorProfileClient({
 																<span
 																	className="w-2.5 h-2.5 rounded-full shrink-0"
 																	style={{
-																		backgroundColor: getThemeHex(
+																		backgroundColor: getPortfolioThemeHex(
 																			portfolio.colorTheme,
 																		),
 																	}}
@@ -1121,7 +1130,7 @@ export default function InvestorProfileClient({
 														</div>
 
 														<div className="flex flex-wrap gap-2">
-															{Object.entries(THEME_OPTIONS_MAP).map(
+															{Object.entries(SELECTABLE_PORTFOLIO_THEMES).map(
 																([themeName, hexColor]) => (
 																	<button
 																		key={themeName}

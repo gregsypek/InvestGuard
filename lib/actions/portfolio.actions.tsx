@@ -1,5 +1,9 @@
 "use server";
 
+import {
+	ALLOWED_PORTFOLIO_THEME_SET,
+	RESERVED_CONSOLIDATED_THEME,
+} from "@/app/lib/portfolio-themes";
 import { PortfolioFormValues, PortfolioSchema } from "../validations/portfolio";
 
 import { Category } from "@prisma/client";
@@ -12,7 +16,6 @@ import { revalidatePath } from "next/cache";
 import { syncUserAlerts } from "../notifications/alert-engine";
 
 export async function createPortfolio(values: PortfolioFormValues) {
-	// Pamiętaj o użyciu właściwego typu PortfolioFormValues
 	const session = await auth();
 	if (!session?.user?.id) return { success: false, error: "Błąd autoryzacji" };
 
@@ -22,13 +25,26 @@ export async function createPortfolio(values: PortfolioFormValues) {
 		return { error: "Invalid data format" };
 	}
 
-	// 🚀 ZMIANA: Wyciągamy isDefault z obiektu danych, aby Prisma go nie dostała
 	const { isDefault, ...portfolioData } = validatedFields.data;
+
+	// Safe read works whether or not colorTheme is declared in PortfolioSchema
+	const requestedTheme = (portfolioData as { colorTheme?: string }).colorTheme;
+	if (
+		requestedTheme !== undefined &&
+		!ALLOWED_PORTFOLIO_THEME_SET.has(requestedTheme)
+	) {
+		return {
+			error:
+				requestedTheme === RESERVED_CONSOLIDATED_THEME
+					? "Ten kolor jest zarezerwowany dla widoku skonsolidowanego."
+					: "Wybrano nieprawidłowy motyw kolorystyczny.",
+		};
+	}
 
 	try {
 		const newPortfolio = await db.portfolio.create({
 			data: {
-				...portfolioData, // 🚀 Używamy odfiltrowanego obiektu
+				...portfolioData,
 				description: portfolioData.description || null,
 				goal: portfolioData.goal ?? null,
 				user: {
@@ -61,26 +77,47 @@ export async function createPortfolio(values: PortfolioFormValues) {
 
 export async function updatePortfolio(id: string, values: PortfolioFormValues) {
 	const session = await auth();
+	if (!session?.user?.id) {
+		return { error: "Błąd autoryzacji" };
+	}
+
 	const validatedFields = PortfolioSchema.safeParse(values);
 
 	if (!validatedFields.success) {
 		return { error: "Invalid data format" };
 	}
 
-	// 🚀 ZMIANA: Separacja isDefault od danych dla modelu Portfolio
 	const { isDefault, ...portfolioData } = validatedFields.data;
 
+	const requestedTheme = (portfolioData as { colorTheme?: string }).colorTheme;
+	if (
+		requestedTheme !== undefined &&
+		!ALLOWED_PORTFOLIO_THEME_SET.has(requestedTheme)
+	) {
+		return {
+			error:
+				requestedTheme === RESERVED_CONSOLIDATED_THEME
+					? "Ten kolor jest zarezerwowany dla widoku skonsolidowanego."
+					: "Wybrano nieprawidłowy motyw kolorystyczny.",
+		};
+	}
+
 	try {
-		await db.portfolio.update({
-			where: { id },
+		// Enforce ownership on update to prevent modifying another user's portfolio
+		const updated = await db.portfolio.updateMany({
+			where: { id, userId: session.user.id },
 			data: {
-				...portfolioData, // 🚀 Używamy odfiltrowanego obiektu
+				...portfolioData,
 				description: portfolioData.description || null,
 				goal: portfolioData.goal ?? null,
 			},
 		});
 
-		if (isDefault && session?.user?.id) {
+		if (updated.count === 0) {
+			return { error: "Portfolio not found or unauthorized" };
+		}
+
+		if (isDefault) {
 			await db.user.update({
 				where: { id: session.user.id },
 				data: { defaultPortfolioId: id },
@@ -88,12 +125,10 @@ export async function updatePortfolio(id: string, values: PortfolioFormValues) {
 		}
 
 		revalidatePath("/portfolios");
-		if (session?.user?.id) {
-			try {
-				await syncUserAlerts(session.user.id);
-			} catch (alertError) {
-				console.error("Alert sync failed:", alertError);
-			}
+		try {
+			await syncUserAlerts(session.user.id);
+		} catch (alertError) {
+			console.error("Alert sync failed:", alertError);
 		}
 		revalidatePath("/dashboard");
 		revalidatePath("/", "layout");
@@ -108,23 +143,63 @@ export async function updatePortfolio(id: string, values: PortfolioFormValues) {
 export async function updatePortfolioThemes(
 	themes: { id: string; colorTheme: string }[],
 ) {
+	const session = await auth();
+	if (!session?.user?.id) {
+		return { success: false, error: "Brak autoryzacji." };
+	}
+
+	if (!Array.isArray(themes) || themes.length === 0) {
+		return { success: false, error: "Brak zmian do zapisania." };
+	}
+
+	for (const theme of themes) {
+		if (!theme.id || typeof theme.colorTheme !== "string") {
+			return { success: false, error: "Nieprawidłowe dane motywu." };
+		}
+		if (theme.colorTheme === RESERVED_CONSOLIDATED_THEME) {
+			return {
+				success: false,
+				error: "Ten kolor jest zarezerwowany dla widoku skonsolidowanego.",
+			};
+		}
+		if (!ALLOWED_PORTFOLIO_THEME_SET.has(theme.colorTheme)) {
+			return {
+				success: false,
+				error: "Wybrano nieobsługiwany motyw kolorystyczny.",
+			};
+		}
+	}
+
 	try {
-		// Prisma nie obsługuje masowego update'u z różnymi wartościami w jednej prostej komendzie,
-		// więc opakowujemy wszystkie aktualizacje w jedną bezpieczną transakcję.
-		const updates = themes.map((theme) =>
-			db.portfolio.update({
-				where: { id: theme.id },
-				data: { colorTheme: theme.colorTheme },
-			}),
-		);
+		await db.$transaction(async (tx) => {
+			for (const theme of themes) {
+				// Atomic ownership check per portfolio without throwing P2025
+				const result = await tx.portfolio.updateMany({
+					where: {
+						id: theme.id,
+						userId: session.user.id,
+					},
+					data: { colorTheme: theme.colorTheme },
+				});
 
-		await db.$transaction(updates);
+				if (result.count === 0) {
+					throw new Error("PORTFOLIO_NOT_FOUND");
+				}
+			}
+		});
 
-		// Odświeżamy cache Next.js, aby Header i Profil od razu zaciągnęły nowe kolory
+		revalidatePath("/profile");
+		revalidatePath("/portfolios");
 		revalidatePath("/", "layout");
 
 		return { success: true };
 	} catch (error) {
+		if (error instanceof Error && error.message === "PORTFOLIO_NOT_FOUND") {
+			return {
+				success: false,
+				error: "Nie znaleziono jednego z portfeli lub brak uprawnień.",
+			};
+		}
 		console.error("Błąd zapisu motywów:", error);
 		return { success: false, error: "Nie udało się zapisać zmian." };
 	}

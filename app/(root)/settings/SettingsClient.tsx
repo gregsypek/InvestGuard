@@ -34,7 +34,7 @@ import { DeleteAccountTool } from "./DeleteAccountTool";
 import { ExportDataButton } from "@/components/settings/ExportDataButton";
 import { FilterBadge } from "@/components/shared/FilterBadge";
 import Link from "next/link";
-import { ObservedMarketsManager } from "@/components/settings/ObservedMartektsManager";
+import { ObservedMarketsManager } from "@/components/settings/ObservedMarketsManager";
 import { SectionLayout } from "@/components/shared/SectionLayout";
 import { TwoFactorManager } from "@/components/settings/TwoFactorManager";
 import { cn } from "@/lib/utils";

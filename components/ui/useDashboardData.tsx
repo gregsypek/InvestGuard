@@ -59,6 +59,7 @@ const getUtcWeekEnd = (dateStr: string): string => {
 };
 
 // Pure helper to build daily-compounded TWR and cash flows for any portfolio subset
+// Pure helper to build daily-compounded TWR and cash flows for any portfolio subset
 function buildAggregatedDailySeries(
 	dedupedAllSnapshots: SimulatedSnapshot[],
 	targetPortfolioIds: string[],
@@ -68,7 +69,8 @@ function buildAggregatedDailySeries(
 		return [];
 	}
 
-	const targetSet = new Set(targetPortfolioIds);
+	const uniqueTargetIds = Array.from(new Set(targetPortfolioIds));
+	const targetSet = new Set(uniqueTargetIds);
 	const snapsByDate = new Map<string, SimulatedSnapshot[]>();
 	dedupedAllSnapshots.forEach((snap) => {
 		if (!targetSet.has(snap.portfolioId)) return;
@@ -91,11 +93,27 @@ function buildAggregatedDailySeries(
 	const todayStr = getDateStr(new Date());
 	const dailySeries: AggregatedDailyPoint[] = [];
 
+	// Per-portfolio tracking strictly for today's live reconciliation
+	const prevBeforeToday: Record<string, { value: number; invested: number }> =
+		{};
+	const todaySnapSet = new Set<string>();
+	const todayCashFlowByPortfolio = new Map<string, number>();
+	const todayChangeByPortfolio = new Map<string, number>();
+
 	allDates.forEach((dateStr) => {
 		const snapsToday = snapsByDate.get(dateStr) || [];
 		let dayNetCashFlow = 0;
 		let dayExactChangePLN = 0;
 		let isLiveSnapshot = false;
+
+		if (dateStr === todayStr) {
+			Object.entries(lastKnownState).forEach(([pId, state]) => {
+				prevBeforeToday[pId] = {
+					value: state.value,
+					invested: state.invested,
+				};
+			});
+		}
 
 		snapsToday.forEach((snap) => {
 			if (snap.id === "LIVE" || snap.isLive) isLiveSnapshot = true;
@@ -115,6 +133,18 @@ function buildAggregatedDailySeries(
 			dayNetCashFlow += cashFlow;
 			dayExactChangePLN += exactChange;
 
+			if (dateStr === todayStr) {
+				todaySnapSet.add(snap.portfolioId);
+				todayCashFlowByPortfolio.set(
+					snap.portfolioId,
+					(todayCashFlowByPortfolio.get(snap.portfolioId) ?? 0) + cashFlow,
+				);
+				todayChangeByPortfolio.set(
+					snap.portfolioId,
+					(todayChangeByPortfolio.get(snap.portfolioId) ?? 0) + exactChange,
+				);
+			}
+
 			lastKnownState[snap.portfolioId] = {
 				value: snap.totalValue,
 				invested: snap.investedValue,
@@ -124,7 +154,7 @@ function buildAggregatedDailySeries(
 
 		let dayTotalValue = 0;
 		let dayInvestedValue = 0;
-		targetPortfolioIds.forEach((pId) => {
+		uniqueTargetIds.forEach((pId) => {
 			if (lastKnownState[pId]) {
 				dayTotalValue += lastKnownState[pId].value;
 				dayInvestedValue += lastKnownState[pId].invested;
@@ -150,50 +180,74 @@ function buildAggregatedDailySeries(
 		});
 	});
 
-	// Sync today's bar with live intraday valuations only when market assets are present
+	// Reconcile today's bar per portfolio so bonds/cash or missing-snapshot portfolios stay additive
 	const dayOfWeek = new Date(`${todayStr}T00:00:00Z`).getUTCDay();
 	const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+	const lastIdx = dailySeries.length - 1;
 
-	if (!isWeekend && portfolios.length > 0 && dailySeries.length > 0) {
-		let liveTotalVal = 0;
-		let hasMarketAssets = false;
+	if (
+		!isWeekend &&
+		portfolios.length > 0 &&
+		dailySeries.length > 0 &&
+		dailySeries[lastIdx].date === todayStr
+	) {
+		let updatedTotal = dailySeries[lastIdx].totalValue;
+		let updatedChange = dailySeries[lastIdx].exactChangePLN;
+		let anyPortfolioLiveSynced = false;
 
-		targetPortfolioIds.forEach((pId) => {
+		uniqueTargetIds.forEach((pId) => {
+			if (!todaySnapSet.has(pId)) return;
+
 			const p = portfolios.find((port) => port.id === pId);
-			if (p) {
-				p.assets.forEach((a) => {
-					liveTotalVal += a.currentValue || 0;
-					if (
-						a.category !== "BONDS" &&
-						a.category !== "CASH" &&
-						(a.quantity || 0) > 0
-					) {
-						hasMarketAssets = true;
-					}
-				});
-			}
+			if (!p) return;
+
+			let livePortfolioVal = 0;
+			let hasMarketAssets = false;
+			p.assets.forEach((a) => {
+				livePortfolioVal += a.currentValue || 0;
+				if (
+					a.category !== "BONDS" &&
+					a.category !== "CASH" &&
+					(a.quantity || 0) > 0
+				) {
+					hasMarketAssets = true;
+				}
+			});
+			console.log({
+				name: p.name,
+				hasSnapToday: todaySnapSet.has(pId),
+				hasMarketAssets,
+				livePortfolioVal,
+				snapPortVal: lastKnownState[pId]?.value ?? null,
+				prevPortVal: prevBeforeToday[pId]?.value ?? null,
+				diff: livePortfolioVal - (lastKnownState[pId]?.value ?? 0),
+			});
+			if (!hasMarketAssets || livePortfolioVal <= 0) return;
+
+			const prevPortVal = prevBeforeToday[pId]?.value ?? 0;
+			const portCashFlow = todayCashFlowByPortfolio.get(pId) ?? 0;
+			const livePortChange = livePortfolioVal - prevPortVal - portCashFlow;
+
+			const snapPortVal = lastKnownState[pId]?.value ?? 0;
+			const snapPortChange = todayChangeByPortfolio.get(pId) ?? 0;
+
+			updatedTotal += livePortfolioVal - snapPortVal;
+			updatedChange += livePortChange - snapPortChange;
+			anyPortfolioLiveSynced = true;
 		});
 
-		const lastIdx = dailySeries.length - 1;
-		if (
-			hasMarketAssets &&
-			dailySeries[lastIdx].date === todayStr &&
-			liveTotalVal > 0
-		) {
+		if (anyPortfolioLiveSynced) {
 			const prevVal = lastIdx > 0 ? dailySeries[lastIdx - 1].totalValue : 0;
 			const prevTwr = lastIdx > 0 ? dailySeries[lastIdx - 1].twrIndex : 1.0;
 			const todayCashFlow = dailySeries[lastIdx].netCashFlow;
-			const liveChange = liveTotalVal - prevVal - todayCashFlow;
 			const liveCapitalAtRisk = prevVal + todayCashFlow;
 			const liveDailyR =
-				liveCapitalAtRisk > 0.01
-					? (liveTotalVal - liveCapitalAtRisk) / liveCapitalAtRisk
-					: 0;
+				liveCapitalAtRisk > 0.01 ? updatedChange / liveCapitalAtRisk : 0;
 
 			dailySeries[lastIdx] = {
 				...dailySeries[lastIdx],
-				totalValue: liveTotalVal,
-				exactChangePLN: liveChange,
+				totalValue: updatedTotal,
+				exactChangePLN: updatedChange,
 				twrIndex: prevTwr * (1 + liveDailyR),
 				isLive: true,
 			};

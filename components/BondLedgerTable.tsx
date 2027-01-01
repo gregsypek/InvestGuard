@@ -11,7 +11,13 @@ import {
 	LayoutList,
 	Lock,
 } from "lucide-react";
-import React, { Fragment, useMemo, useState, useTransition } from "react";
+import React, {
+	Fragment,
+	useMemo,
+	useState,
+	useSyncExternalStore,
+	useTransition,
+} from "react";
 import {
 	Table,
 	TableBody,
@@ -93,12 +99,23 @@ function buildAssetFromBond(bond: ExtendedBond, portfolioId: string): Asset {
 		maturityDate: bond.maturityDate ? new Date(bond.maturityDate) : null,
 	};
 }
-
+// Module-level snapshot helpers keep render pure under React Compiler rules
+const emptySubscribe = () => () => {};
+const getTodayStartMs = (): number => {
+	const now = new Date();
+	return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+};
+const getServerNowMs = (): number | null => null;
 export default function BondLedgerTable({
 	initialBonds,
 	portfolioId,
 	allPortfolios,
 }: Props) {
+	const nowMs = useSyncExternalStore(
+		emptySubscribe,
+		getTodayStartMs,
+		getServerNowMs,
+	);
 	const { currency, convertPLN } = useChartContext();
 	const currencySymbol = getCurrencySymbol(currency);
 
@@ -147,23 +164,23 @@ export default function BondLedgerTable({
 	};
 
 	const calculateProgress = (start: Date | string, end: Date | string) => {
+		if (nowMs === null) return 0;
 		const startTime = new Date(start).getTime();
 		const endTime = new Date(end).getTime();
-		const now = Date.now();
 
-		if (endTime <= startTime || now >= endTime) return 100;
+		if (endTime <= startTime || nowMs >= endTime) return 100;
 		return Math.max(
 			0,
-			Math.min(100, ((now - startTime) / (endTime - startTime)) * 100),
+			Math.min(100, ((nowMs - startTime) / (endTime - startTime)) * 100),
 		);
 	};
 
 	const getCurrentPeriod = (purchaseDate: Date | string) => {
+		if (nowMs === null) return null;
 		const start = new Date(purchaseDate).getTime();
-		const now = Date.now();
-		if (now < start) return 1;
+		if (nowMs < start) return 1;
 
-		const yearsDiff = (now - start) / (1000 * 60 * 60 * 24 * 365.25);
+		const yearsDiff = (nowMs - start) / (1000 * 60 * 60 * 24 * 365.25);
 		return Math.floor(yearsDiff) + 1;
 	};
 
@@ -528,7 +545,7 @@ export default function BondLedgerTable({
 																			</span>
 																		)}
 																	<span className="text-[8px] sm:text-[9px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 whitespace-nowrap">
-																		Okres: {currentPeriod}
+																		Okres: {currentPeriod ?? "—"}{" "}
 																	</span>
 																</div>
 															</TableCell>
@@ -757,7 +774,7 @@ export default function BondLedgerTable({
 																	</span>
 																)}
 															<span className="text-[9px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
-																Okres: {currentPeriod}
+																Okres: {currentPeriod ?? "—"}{" "}
 															</span>
 														</div>
 													</div>

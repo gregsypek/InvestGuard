@@ -483,21 +483,16 @@ async function runRebuildPortfolioHistory(
 		}
 
 		// Pair same-day internal BONDS -> CASH transfers (tagged and legacy) to avoid double counting cash
-		const bondSellsByCents = new Map<number, string[]>();
-		for (const tx of dayTxs) {
+		const untaggedBondSells = dayTxs.filter((tx) => {
 			const rStr = (tx as { rationale?: string | null }).rationale ?? "";
-			if (
+			return (
 				isBondTransaction(tx) &&
 				String(tx.type).toUpperCase() === "SELL" &&
 				!rStr.startsWith("[WYPŁATA POZA PORTFEL]") &&
-				!rStr.startsWith("[TRANSFER ZEWNĘTRZNY")
-			) {
-				const cents = Math.round(Math.abs(tx.executedValue) * 100);
-				const list = bondSellsByCents.get(cents) ?? [];
-				list.push(tx.id);
-				bondSellsByCents.set(cents, list);
-			}
-		}
+				!rStr.startsWith("[TRANSFER ZEWNĘTRZNY") &&
+				!rStr.startsWith("[TRANSFER WEWNĘTRZNY]")
+			);
+		});
 
 		const skippedInternalCashIds = new Set<string>();
 		const internalBondSellIds = new Set<string>();
@@ -514,10 +509,25 @@ async function runRebuildPortfolioHistory(
 				}
 				if (rStr.startsWith("Wpływ ze sprzedaży obligacji")) {
 					const cents = Math.round(Math.abs(tx.executedValue) * 100);
-					const matchedSellId = bondSellsByCents.get(cents)?.shift();
-					if (matchedSellId) {
+					const txMs = tx.executedAt.getTime();
+
+					// Prefer exact timestamp + amount match when two bond sales share the same value
+					const matchedSell =
+						untaggedBondSells.find(
+							(s) =>
+								!internalBondSellIds.has(s.id) &&
+								Math.round(Math.abs(s.executedValue) * 100) === cents &&
+								s.executedAt.getTime() === txMs,
+						) ??
+						untaggedBondSells.find(
+							(s) =>
+								!internalBondSellIds.has(s.id) &&
+								Math.round(Math.abs(s.executedValue) * 100) === cents,
+						);
+
+					if (matchedSell) {
 						skippedInternalCashIds.add(tx.id);
-						internalBondSellIds.add(matchedSellId);
+						internalBondSellIds.add(matchedSell.id);
 					}
 				}
 			}
@@ -609,11 +619,9 @@ async function runRebuildPortfolioHistory(
 					const isInternalToCash =
 						rStr.startsWith("[TRANSFER WEWNĘTRZNY]") ||
 						internalBondSellIds.has(tx.id);
-					const isExternalBondSale =
-						rStr.startsWith("[WYPŁATA POZA PORTFEL]") ||
-						rStr.startsWith("[TRANSFER ZEWNĘTRZNY");
 
-					if (isInternalToCash || (!isExternalBondSale && tracksCash)) {
+					// Untyped legacy bond sales without a paired local CASH BUY must leave the portfolio
+					if (isInternalToCash) {
 						cashPln += absVal;
 					} else {
 						externalCashFlowPln -= absVal;

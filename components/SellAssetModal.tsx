@@ -8,10 +8,14 @@ import { Asset } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useChartContext } from "./providers/ChartProvider";
 
+const BELKA_TAX_RATE = 0.19;
+
 interface SellAssetModalProps {
 	asset: Asset;
 	portfoliosWithCash: { id: string; name: string }[];
 	currentPortfolioId: string;
+	// Optional flag to disable Belka tax by default (e.g., IKE/IKZE wrappers)
+	isTaxExempt?: boolean;
 	onConfirm: (data: {
 		quantity: number;
 		price: number;
@@ -35,6 +39,12 @@ function roundPriceInput(value: number): number {
 	return Number(value.toFixed(4));
 }
 
+function round2(value: number): number {
+	if (value === 0) return 0;
+	const sign = value < 0 ? -1 : 1;
+	return (sign * Math.round((Math.abs(value) + 1e-9) * 100)) / 100;
+}
+
 function formatMaxQuantity(value: number): string {
 	return Number.isInteger(value)
 		? String(value)
@@ -45,6 +55,7 @@ export function SellAssetModal({
 	asset,
 	portfoliosWithCash,
 	currentPortfolioId,
+	isTaxExempt,
 	onConfirm,
 	onClose,
 	isLoading,
@@ -53,7 +64,14 @@ export function SellAssetModal({
 	const currencySymbol = getCurrencySymbol(currency);
 
 	const isCash = asset.category === "CASH";
+	const isBond = asset.category === "BONDS";
 	const todayStr = getTodayLocalDateStr();
+
+	// Auto-detect tax-exempt account from optional prop or portfolio name (fallback)
+	const currentPortfolioName =
+		portfoliosWithCash.find((p) => p.id === currentPortfolioId)?.name ?? "";
+	const defaultTaxExempt =
+		isTaxExempt ?? /\b(ike|ikze)\b/i.test(currentPortfolioName);
 
 	// Exchange rate factor: 1 PLN -> active display currency (e.g., ~0.24 for USD, 1 for PLN)
 	const plnToActiveRate = convertPLN(1) || 1;
@@ -72,6 +90,14 @@ export function SellAssetModal({
 		isCash ? 1 : roundPriceInput(convertPLN(baseUnitPricePLN)),
 	);
 
+	// Keep early redemption fee in PLN as a string so "0" remains visible
+	const [feePerUnitInput, setFeePerUnitInput] = useState<string>(
+		isBond ? "2" : "0",
+	);
+	const [applyBelkaTax, setApplyBelkaTax] = useState<boolean>(
+		() => !defaultTaxExempt,
+	);
+
 	// Preserve up to 4 decimals so bond unit values like 101.387 do not drift on full sales
 	useEffect(() => {
 		if (!isCash) {
@@ -79,6 +105,14 @@ export function SellAssetModal({
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [currency, baseUnitPricePLN, isCash]);
+
+	useEffect(() => {
+		setFeePerUnitInput(isBond ? "2" : "0");
+	}, [isBond, asset.ticker, asset.name]);
+
+	useEffect(() => {
+		setApplyBelkaTax(!defaultTaxExempt);
+	}, [defaultTaxExempt]);
 
 	// Smart default target portfolio:
 	// Cash withdrawal -> External account ("none")
@@ -93,16 +127,46 @@ export function SellAssetModal({
 	const maxCashDisplay = Number(convertPLN(asset.quantity).toFixed(2));
 	const quantityPLN = isCash ? toPLN(quantity) : quantity;
 	const unitPricePLN = isCash ? 1 : toPLN(unitPriceDisplay);
-	const totalValuePLN = isCash ? quantityPLN : quantity * unitPricePLN;
+	const grossTotalPLN = isCash ? quantityPLN : quantity * unitPricePLN;
 
 	const avgPurchasePricePLN = isCash
 		? 1
 		: asset.quantity > 0
 			? asset.investedCapital / asset.quantity
 			: 0;
-	const estimatedProfitPLN = (unitPricePLN - avgPurchasePricePLN) * quantity;
-	const roundedProfitDisplay =
-		Math.round(convertPLN(estimatedProfitPLN) * 100) / 100;
+	const costBasisPLN = avgPurchasePricePLN * quantity;
+	const grossProfitPLN = grossTotalPLN - costBasisPLN;
+
+	// Early redemption fee and Belka tax apply strictly to bond sales
+	const normalizedFeeStr = feePerUnitInput.replace(",", ".");
+	const parsedFee =
+		normalizedFeeStr.trim() === "" ? 0 : Number(normalizedFeeStr);
+	const isFeeValid = !isBond || (Number.isFinite(parsedFee) && parsedFee >= 0);
+	const safeFeePerUnitPLN = isBond && isFeeValid ? parsedFee : 0;
+
+	const rawFeePLN = isBond ? round2(safeFeePerUnitPLN * quantity) : 0;
+	// Polish retail treasury bonds cap early redemption fees at accrued interest
+	const effectiveFeePLN = isBond
+		? Math.min(rawFeePLN, Math.max(0, round2(grossProfitPLN)))
+		: 0;
+	const isFeeCapped = isBond && rawFeePLN > effectiveFeePLN + 0.005;
+
+	const taxableBasePLN =
+		isBond && applyBelkaTax
+			? Math.max(0, round2(grossProfitPLN - effectiveFeePLN))
+			: 0;
+	const belkaTaxPLN =
+		isBond && applyBelkaTax && taxableBasePLN > 0
+			? round2(taxableBasePLN * BELKA_TAX_RATE)
+			: 0;
+
+	const netTotalPLN = isBond
+		? Math.max(0, round2(grossTotalPLN - effectiveFeePLN - belkaTaxPLN))
+		: grossTotalPLN;
+	const settlementTotalPLN = isBond ? netTotalPLN : grossTotalPLN;
+
+	const estimatedProfitPLN = settlementTotalPLN - costBasisPLN;
+	const roundedProfitDisplay = round2(convertPLN(estimatedProfitPLN));
 	const isLoss = roundedProfitDisplay < 0;
 
 	const maxTolerance = isCash ? 0.01 : 1e-4;
@@ -112,8 +176,38 @@ export function SellAssetModal({
 		quantityPLN <= asset.quantity + maxTolerance &&
 		Number.isFinite(unitPricePLN) &&
 		unitPricePLN > 0 &&
+		isFeeValid &&
 		targetId !== "" &&
 		Boolean(executedAtDate);
+
+	const handleConfirm = () => {
+		const trimmedNote = note.trim();
+		let finalNote = trimmedNote;
+
+		// Append exact cost/tax breakdown for bond auditability in transaction history
+		if (isBond && (effectiveFeePLN > 0 || belkaTaxPLN > 0)) {
+			const parts = [`brutto ${grossTotalPLN.toFixed(2)} PLN`];
+			if (effectiveFeePLN > 0) {
+				parts.push(`opłata -${effectiveFeePLN.toFixed(2)} PLN`);
+			}
+			if (belkaTaxPLN > 0) {
+				parts.push(`Belka 19% -${belkaTaxPLN.toFixed(2)} PLN`);
+			} else if (!applyBelkaTax) {
+				parts.push("bez podatku");
+			}
+			finalNote = trimmedNote
+				? `${trimmedNote} (${parts.join(", ")})`
+				: `Wykup (${parts.join(", ")})`;
+		}
+
+		onConfirm({
+			quantity: isCash ? Number(quantityPLN.toFixed(2)) : quantity,
+			price: Number(settlementTotalPLN.toFixed(2)),
+			targetId,
+			note: finalNote,
+			executedAt: `${executedAtDate}T12:00:00.000Z`,
+		});
+	};
 
 	const inputStyles =
 		"h-12 bg-black/5 dark:bg-white/5 border border-t-border-subtle hover:border-t-border focus:border-blue-500 rounded-xl px-4 text-sm font-medium text-t-text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed outline-none w-full";
@@ -208,7 +302,7 @@ export function SellAssetModal({
 
 						<div className="space-y-2">
 							<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
-								Cena / szt.
+								{isBond ? "Cena brutto / szt." : "Cena / szt."}
 							</label>
 							<div className="relative">
 								<input
@@ -224,6 +318,75 @@ export function SellAssetModal({
 								</span>
 							</div>
 						</div>
+					</div>
+				)}
+
+				{/* Bond early redemption fee & conditional Belka tax */}
+				{isBond && (
+					<div className="p-4 rounded-xl bg-black/[0.03] dark:bg-white/[0.03] border border-t-border-subtle space-y-4">
+						<div className="space-y-2">
+							<div className="flex items-center justify-between gap-2">
+								<label className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
+									Opłata za wykup / szt.
+								</label>
+								<button
+									type="button"
+									onClick={() => setFeePerUnitInput("0")}
+									className="text-[9px] font-bold text-blue-500 hover:text-blue-400 uppercase tracking-widest transition-colors"
+								>
+									Ustaw 0 zł (w terminie)
+								</button>
+							</div>
+							<div className="relative">
+								<input
+									type="number"
+									step="0.01"
+									min="0"
+									placeholder="0.00"
+									value={feePerUnitInput}
+									onChange={(e) => setFeePerUnitInput(e.target.value)}
+									className={cn(
+										inputStyles,
+										"pr-12 font-mono",
+										!isFeeValid && "border-rose-500 focus:border-rose-500",
+									)}
+								/>
+								<span className="absolute right-4 top-1/2 -translate-y-1/2 text-[10px] font-bold uppercase tracking-widest text-t-text-tertiary">
+									PLN
+								</span>
+							</div>
+							{isFeeCapped && quantity > 0 && (
+								<p className="text-[10px] text-amber-600 dark:text-amber-400">
+									Ograniczono do narosłych odsetek (ochrona nominału).
+								</p>
+							)}
+						</div>
+
+						<label className="flex items-start gap-3 cursor-pointer select-none">
+							<input
+								type="checkbox"
+								checked={applyBelkaTax}
+								onChange={(e) => setApplyBelkaTax(e.target.checked)}
+								className="mt-0.5 h-4 w-4 rounded border-t-border accent-blue-600 cursor-pointer"
+							/>
+							<div className="flex-1 space-y-0.5">
+								<div className="flex items-center gap-2 flex-wrap">
+									<span className="text-xs font-bold text-t-text-primary">
+										Uwzględnij podatek Belki (19%)
+									</span>
+									{defaultTaxExempt && !applyBelkaTax && (
+										<span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+											Auto: IKE/IKZE
+										</span>
+									)}
+								</div>
+								<p className="text-[10px] text-t-text-tertiary">
+									{applyBelkaTax
+										? "Liczone od podstawy: odsetki minus opłata za wykup."
+										: "Zwolnione z podatku (np. portfel IKE lub IKZE wewnątrz konta)."}
+								</p>
+							</div>
+						</label>
 					</div>
 				)}
 
@@ -288,7 +451,7 @@ export function SellAssetModal({
 						placeholder={
 							isCash
 								? "Np. Wypłata na wakacje, transfer..."
-								: "Np. wykup przedterminowy, opłata, rebalansowanie..."
+								: "Np. wykup przedterminowy, rebalansowanie..."
 						}
 					/>
 				</div>
@@ -297,23 +460,73 @@ export function SellAssetModal({
 				{!isCash && quantity > 0 && unitPriceDisplay > 0 && (
 					<div
 						className={cn(
-							"p-4 rounded-xl border animate-in slide-in-from-bottom-2 duration-300",
+							"p-4 rounded-xl border animate-in slide-in-from-bottom-2 duration-300 space-y-2",
 							isLoss
 								? "bg-rose-500/10 border-rose-500/20"
 								: "bg-emerald-500/10 border-emerald-500/20",
 						)}
 					>
-						<div className="flex justify-between items-center border-b border-black/5 dark:border-white/5 pb-2 mb-2">
+						{isBond && (
+							<div className="space-y-1.5 border-b border-black/5 dark:border-white/5 pb-2">
+								<div className="flex justify-between items-center text-[11px]">
+									<span className="text-t-text-secondary">Wartość brutto:</span>
+									<span className="font-mono text-t-text-primary">
+										{formatCurrency(convertPLN(grossTotalPLN), 2)}{" "}
+										{currencySymbol}
+									</span>
+								</div>
+								{effectiveFeePLN > 0 && (
+									<div className="flex justify-between items-center text-[11px]">
+										<span className="text-t-text-secondary">
+											Opłata za wykup:
+										</span>
+										<span className="font-mono text-rose-600 dark:text-rose-400">
+											-{formatCurrency(convertPLN(effectiveFeePLN), 2)}{" "}
+											{currencySymbol}
+										</span>
+									</div>
+								)}
+								{applyBelkaTax && (
+									<div className="flex justify-between items-center text-[11px]">
+										<span className="text-t-text-secondary">
+											Podatek Belki (19%):
+										</span>
+										<span
+											className={cn(
+												"font-mono",
+												belkaTaxPLN > 0
+													? "text-rose-600 dark:text-rose-400"
+													: "text-t-text-tertiary",
+											)}
+										>
+											{belkaTaxPLN > 0 ? "-" : ""}
+											{formatCurrency(convertPLN(belkaTaxPLN), 2)}{" "}
+											{currencySymbol}
+										</span>
+									</div>
+								)}
+							</div>
+						)}
+
+						<div className="flex justify-between items-center border-b border-black/5 dark:border-white/5 pb-2">
 							<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
-								Otrzymasz łącznie:
+								{isBond ? "Trafi na konto (netto):" : "Otrzymasz łącznie:"}
 							</span>
 							<span className="font-mono text-sm font-black text-t-text-primary">
-								{formatCurrency(convertPLN(totalValuePLN), 2)} {currencySymbol}
+								{formatCurrency(convertPLN(settlementTotalPLN), 2)}{" "}
+								{currencySymbol}
 							</span>
 						</div>
+
 						<div className="flex justify-between items-center">
 							<span className="text-[10px] font-bold uppercase tracking-widest text-t-text-secondary">
-								{isLoss ? "Szacowana strata:" : "Szacowany zysk:"}
+								{isLoss
+									? isBond
+										? "Szacowana strata netto:"
+										: "Szacowana strata:"
+									: isBond
+										? "Szacowany zysk netto:"
+										: "Szacowany zysk:"}
 							</span>
 							<span
 								className={cn(
@@ -336,15 +549,7 @@ export function SellAssetModal({
 				<button
 					type="button"
 					disabled={!isValid || isLoading}
-					onClick={() =>
-						onConfirm({
-							quantity: isCash ? Number(quantityPLN.toFixed(2)) : quantity,
-							price: Number(totalValuePLN.toFixed(2)),
-							targetId,
-							note,
-							executedAt: `${executedAtDate}T12:00:00.000Z`,
-						})
-					}
+					onClick={handleConfirm}
 					className={cn(
 						"w-full h-12 rounded-xl font-bold uppercase tracking-widest text-[11px] flex justify-center items-center gap-2 shadow-md transition-all",
 						isValid && !isLoading

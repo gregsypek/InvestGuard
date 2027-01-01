@@ -19,6 +19,7 @@ export interface BatchImportResult {
 }
 
 interface ExistingRangeTx {
+	externalId: string | null;
 	type: string;
 	ticker: string | null;
 	assetName: string;
@@ -26,6 +27,7 @@ interface ExistingRangeTx {
 	executedAt: Date;
 	quantity: number;
 	executedValue: number;
+	_used?: boolean;
 }
 
 function toUtcDayKey(d: Date): string {
@@ -127,6 +129,7 @@ export async function saveXtbTransactionsBatch(
 				executedAt: { gte: minDayStart, lt: maxDayEnd },
 			},
 			select: {
+				externalId: true,
 				type: true,
 				ticker: true,
 				assetName: true,
@@ -145,12 +148,13 @@ export async function saveXtbTransactionsBatch(
 
 	const dayBuckets = new Map<string, ExistingRangeTx[]>();
 	for (const row of existingInRange) {
+		const entry: ExistingRangeTx = { ...row, _used: false };
 		const key = toUtcDayKey(row.executedAt);
 		const bucket = dayBuckets.get(key);
 		if (bucket) {
-			bucket.push(row);
+			bucket.push(entry);
 		} else {
-			dayBuckets.set(key, [row]);
+			dayBuckets.set(key, [entry]);
 		}
 	}
 
@@ -184,8 +188,11 @@ export async function saveXtbTransactionsBatch(
 		const isInterest = String(item.type).toUpperCase() === "INTEREST";
 		const tickerLower = item.ticker ? item.ticker.toLowerCase() : "";
 		const nameLower = (item.assetName ?? "").toLowerCase();
+		const itemIsXtbId = externalId.startsWith("XTB_");
 
-		const isDuplicateContent = dayBucket.some((tx) => {
+		// Match 1-to-1 against pre-existing DB rows only (never against rows added earlier in the same batch)
+		const matchedDbRow = dayBucket.find((tx) => {
+			if (tx._used) return false;
 			if (tx.type !== item.type) return false;
 
 			if (isCashTx) {
@@ -195,6 +202,21 @@ export async function saveXtbTransactionsBatch(
 			} else if (
 				(tx.assetName ?? "").toLowerCase() !== nameLower ||
 				tx.category !== item.category
+			) {
+				return false;
+			}
+
+			// Distinct XTB cash operation IDs are guaranteed separate trades even in the same second or chunk
+			if (itemIsXtbId && tx.externalId?.startsWith("XTB_")) {
+				return false;
+			}
+
+			const isManualOrUntagged =
+				!tx.externalId || tx.externalId.startsWith("MANUAL_");
+			// For legacy non-XTB-ID rows, require same UTC second so distinct same-day trades do not collide across chunks
+			if (
+				!isManualOrUntagged &&
+				Math.abs(tx.executedAt.getTime() - txDate.getTime()) > 1000
 			) {
 				return false;
 			}
@@ -211,23 +233,15 @@ export async function saveXtbTransactionsBatch(
 			return sameValue && sameQty;
 		});
 
-		if (isDuplicateContent) {
+		if (matchedDbRow) {
+			matchedDbRow._used = true;
 			duplicates++;
 			duplicateUniqueKeys.push(item.uniqueKey);
 			continue;
 		}
 
+		// Intentionally do not push new items into dayBucket so identical same-day trades with distinct externalIds are preserved
 		seenExternalIds.add(externalId);
-		dayBucket.push({
-			type: item.type,
-			ticker: item.ticker ?? null,
-			assetName: item.assetName,
-			category: item.category,
-			executedAt: txDate,
-			quantity: item.quantity,
-			executedValue: item.amountPLN,
-		});
-		dayBuckets.set(dayKey, dayBucket);
 
 		toInsert.push({
 			externalId,

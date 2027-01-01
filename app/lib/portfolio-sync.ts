@@ -1,5 +1,4 @@
 import type { ActionResponse } from "@/lib/types";
-// lib/portfolio-sync.ts
 import type { Category } from "@prisma/client";
 import { db } from "@/lib/db";
 
@@ -12,15 +11,34 @@ type SyncAssetMapItem = {
 	category: Category;
 };
 
+function getTransactionPriority(type: string): number {
+	const upper = type.toUpperCase();
+	if (upper === "DEPOSIT" || upper === "BUY") return 0;
+	if (upper === "INTEREST") return 1;
+	if (upper === "SELL" || upper === "WITHDRAWAL") return 2;
+	return 3;
+}
+
 /**
- * EN: Internal non-Server-Action sync helper (caller must verify ownership or run in trusted CLI/seed).
+ * Internal non-Server-Action sync helper (caller must verify ownership or run in trusted CLI/seed).
  */
 export async function syncPortfolioAssetsInternal(
 	portfolioId: string,
 ): Promise<ActionResponse> {
-	const transactions = await db.transactionHistory.findMany({
+	const rawTransactions = await db.transactionHistory.findMany({
 		where: { portfolioId },
-		orderBy: { executedAt: "asc" },
+		orderBy: [{ executedAt: "asc" }, { id: "asc" }],
+	});
+
+	// Prevent same-timestamp SELL rows from running before BUY and getting clamped to 0
+	const transactions = [...rawTransactions].sort((a, b) => {
+		const dt = a.executedAt.getTime() - b.executedAt.getTime();
+		if (dt !== 0) return dt;
+		const dp =
+			getTransactionPriority(String(a.type)) -
+			getTransactionPriority(String(b.type));
+		if (dp !== 0) return dp;
+		return a.id.localeCompare(b.id);
 	});
 
 	const assetMap = new Map<string, SyncAssetMapItem>();
@@ -36,7 +54,8 @@ export async function syncPortfolioAssetsInternal(
 
 	for (const tx of transactions) {
 		const cashAsset = assetMap.get("CASH")!;
-		const isCashTx = tx.ticker === "CASH" || tx.category === "CASH";
+		const normalizedTicker = tx.ticker ? tx.ticker.trim().toUpperCase() : null;
+		const isCashTx = normalizedTicker === "CASH" || tx.category === "CASH";
 
 		if (isCashTx) {
 			const txType = String(tx.type).toUpperCase();
@@ -56,9 +75,9 @@ export async function syncPortfolioAssetsInternal(
 			continue;
 		}
 
-		if (tx.ticker && !assetMap.has(tx.ticker)) {
-			assetMap.set(tx.ticker, {
-				ticker: tx.ticker,
+		if (normalizedTicker && !assetMap.has(normalizedTicker)) {
+			assetMap.set(normalizedTicker, {
+				ticker: normalizedTicker,
 				name: tx.assetName,
 				totalQuantity: 0,
 				totalInvested: 0,
@@ -67,7 +86,7 @@ export async function syncPortfolioAssetsInternal(
 			});
 		}
 
-		const asset = tx.ticker ? assetMap.get(tx.ticker) : null;
+		const asset = normalizedTicker ? assetMap.get(normalizedTicker) : null;
 
 		if (asset) {
 			if (tx.type === "BUY") {
@@ -99,7 +118,10 @@ export async function syncPortfolioAssetsInternal(
 	}
 
 	const existingAssets = await db.asset.findMany({ where: { portfolioId } });
-	const existingMap = new Map(existingAssets.map((a) => [a.ticker, a]));
+	// Match existing tickers case-insensitively to avoid splitting positions on casing differences
+	const existingMap = new Map(
+		existingAssets.map((a) => [a.ticker?.trim().toUpperCase() ?? null, a]),
+	);
 
 	for (const [ticker, data] of Array.from(assetMap.entries())) {
 		if (data.totalQuantity <= 0 && ticker !== "CASH") {
@@ -112,7 +134,9 @@ export async function syncPortfolioAssetsInternal(
 			data.totalInvested = data.totalQuantity;
 		}
 
-		const existingAsset = ticker ? existingMap.get(ticker) : undefined;
+		const existingAsset = existingMap.get(ticker);
+		// Preserve existing DB casing when updating to prevent duplicate rows
+		const upsertTicker = existingAsset?.ticker ?? ticker;
 
 		let nextCurrentValue = existingAsset
 			? Number(existingAsset.currentValue)
@@ -139,7 +163,7 @@ export async function syncPortfolioAssetsInternal(
 		}
 
 		await db.asset.upsert({
-			where: { portfolioId_ticker: { portfolioId, ticker } },
+			where: { portfolioId_ticker: { portfolioId, ticker: upsertTicker } },
 			update: {
 				name: data.name,
 				quantity: data.totalQuantity,
@@ -149,7 +173,7 @@ export async function syncPortfolioAssetsInternal(
 			},
 			create: {
 				portfolioId,
-				ticker,
+				ticker: upsertTicker,
 				name: data.name,
 				quantity: data.totalQuantity,
 				investedCapital: data.totalInvested,

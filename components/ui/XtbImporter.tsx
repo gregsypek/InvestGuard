@@ -24,7 +24,6 @@ import Image from "next/image";
 import JSZip from "jszip";
 import { cn } from "@/lib/utils";
 import { inferTickersCategories } from "@/lib/actions/portfolio.actions";
-import { isDuplicateError } from "@/lib/utils/import-helpers";
 import { syncPortfolioAssets } from "@/lib/actions/asset-actions";
 import { toast } from "sonner";
 import { useChartContext } from "../providers/ChartProvider";
@@ -122,25 +121,60 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				range: headerIndex,
 			}) as Record<string, unknown>[];
 
-			const parsed = rows
-				.map((r) => parseXtbRow(r))
-				.filter(Boolean) as ParsedXtbTransaction[];
+			const parsed: ParsedXtbTransaction[] = [];
+			const skippedTradeRows: string[] = [];
+
+			for (const r of rows) {
+				const tx = parseXtbRow(r);
+				if (tx) {
+					parsed.push(tx);
+					continue;
+				}
+				const rawType = String(r.Type ?? r.Typ ?? "");
+				if (
+					/stock|akcj|buy|sell|kupno|sprzeda|close trade|transfer/i.test(
+						rawType,
+					)
+				) {
+					const sym = String(r.Symbol ?? r.Ticker ?? r.Instrument ?? "—");
+					const amt = String(r.Amount ?? r.Kwota ?? "—");
+					skippedTradeRows.push(`${rawType} | ${sym} | ${amt}`);
+				}
+			}
 
 			if (parsed.length === 0) {
-				setError("Nie znaleziono poprawnych transakcji w pliku.");
+				setError(
+					skippedTradeRows.length > 0
+						? `Nie znaleziono poprawnych transakcji. Pominięto ${skippedTradeRows.length} nierozpoznanych wierszy:\n${skippedTradeRows.slice(0, 15).join("\n")}`
+						: "Nie znaleziono poprawnych transakcji w pliku.",
+				);
 				return;
 			}
 
-			// Merge commissions and swap costs by position ID
+			if (skippedTradeRows.length > 0) {
+				setError(
+					`Pominięto ${skippedTradeRows.length} nierozpoznanych wierszy giełdowych:\n${skippedTradeRows.slice(0, 15).join("\n")}${skippedTradeRows.length > 15 ? `\n...i jeszcze ${skippedTradeRows.length - 15}` : ""}`,
+				);
+			}
+
+			// Keep distinct transaction types and real BUY/SELL trades separate (never merge BUY with SELL or swallow quantities)
 			const groupedData = parsed.reduce(
 				(acc: ParsedXtbTransaction[], current: ParsedXtbTransaction) => {
-					if (!current.positionId) {
+					if (
+						!current.positionId ||
+						current.type === "INTEREST" ||
+						current.quantity !== 0
+					) {
 						acc.push(current);
 						return acc;
 					}
 
+					// Only merge pure zero-quantity adjustments sharing both positionId and type
 					const existingIdx = acc.findIndex(
-						(item) => item.positionId === current.positionId,
+						(item) =>
+							item.positionId === current.positionId &&
+							item.type === current.type &&
+							item.quantity === 0,
 					);
 
 					if (existingIdx > -1) {
@@ -157,19 +191,21 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				[],
 			);
 
-			// Generate unique keys to prevent duplicate collisions during rapid trades
+			// Preserve clean XTB_<ID> keys; round legacy fallback keys to avoid float noise
 			const keyCounts: Record<string, number> = {};
 			const deduplicatedData = groupedData.map((tx) => {
-				const baseKey = `${tx.uniqueKey}_${tx.quantity}_${tx.amountPLN}`;
+				const baseKey = tx.uniqueKey.startsWith("XTB_")
+					? tx.uniqueKey
+					: `${tx.uniqueKey}_${Number(tx.quantity.toFixed(6))}_${Number(tx.amountPLN.toFixed(2))}`;
 
+				let nextUniqueKey = baseKey;
 				if (keyCounts[baseKey]) {
 					keyCounts[baseKey]++;
-					tx.uniqueKey = `${baseKey}_${keyCounts[baseKey]}`;
+					nextUniqueKey = `${baseKey}_${keyCounts[baseKey]}`;
 				} else {
 					keyCounts[baseKey] = 1;
-					tx.uniqueKey = baseKey;
 				}
-				return tx;
+				return { ...tx, uniqueKey: nextUniqueKey };
 			});
 
 			const uniqueTickers = Array.from(
@@ -233,6 +269,8 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 		setError(null);
 
 		const errorItems: string[] = [];
+		const duplicateKeys: string[] = [];
+		const txByUniqueKey = new Map(dataToSave.map((tx) => [tx.uniqueKey, tx]));
 		let currentSuccess = 0;
 		let currentDuplicates = 0;
 		let currentFailed = 0;
@@ -246,6 +284,7 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				currentDuplicates += res.duplicates;
 				currentFailed += res.failed;
 				errorItems.push(...res.errors);
+				duplicateKeys.push(...res.duplicateUniqueKeys);
 			} catch (err: unknown) {
 				const errMsg = err instanceof Error ? err.message : String(err);
 				currentFailed += chunk.length;
@@ -290,6 +329,18 @@ export const XtbImporter = ({ portfolioId }: { portfolioId: string }) => {
 				if (currentDuplicates > 0)
 					summaryMessage += `Pominięto (duplikaty): ${currentDuplicates}\n`;
 				if (currentFailed > 0) summaryMessage += `Nieudane: ${currentFailed}\n`;
+
+				if (duplicateKeys.length > 0) {
+					const dupLines = duplicateKeys.slice(0, 15).map((key) => {
+						const tx = txByUniqueKey.get(key);
+						if (!tx) return key;
+						return `${new Date(tx.date).toLocaleDateString("pl-PL")} | ${tx.type} | ${tx.ticker || tx.assetName} | ${tx.quantity} szt. | ${tx.amountPLN.toFixed(2)} PLN`;
+					});
+					summaryMessage += `\nPominięte duplikaty:\n${dupLines.join("\n")}`;
+					if (duplicateKeys.length > 15) {
+						summaryMessage += `\n...i jeszcze ${duplicateKeys.length - 15}`;
+					}
+				}
 
 				if (errorItems.length > 0) {
 					summaryMessage += `\nSzczegóły błędów:\n${errorItems.join("\n")}`;
